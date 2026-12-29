@@ -100,12 +100,7 @@ bool decodeSignal(const QString &path) {
 }
 
 /** 有设备时验证高采样率真正启动并消耗 PCM；无声卡的 CI 明确跳过硬件验收。 */
-bool outputRegression() {
-    const auto device = QMediaDevices::defaultAudioOutput();
-    if (device.isNull()) {
-        std::fprintf(stderr, "SKIP: no physical audio output; decoder checks still run\n");
-        return true;
-    }
+bool outputRegression(const QAudioDevice &device) {
     bool ok = true;
     for (const int sampleRate : {44100, 48000, 96000, 192000}) {
         QAudioFormat format;
@@ -138,69 +133,81 @@ bool outputRegression() {
 int main(int argc, char **argv) {
     qputenv("QT_MEDIA_BACKEND", "ffmpeg");
     QCoreApplication app(argc, argv);
-    QTemporaryDir directory;
-    bool ok = check(directory.isValid(), "Audio fixture directory must exist");
-    ok &= outputRegression();
+    if (app.arguments().contains("--device")) {
+        const auto device = QMediaDevices::defaultAudioOutput();
+        if (device.isNull()) {
+            std::fprintf(stderr, "SKIP: no audio output endpoint\n");
+            return 77;
+        }
+        bool ok = outputRegression(device);
 #ifdef Q_OS_WIN
-    const auto device = QMediaDevices::defaultAudioOutput();
-    if (!device.isNull()) {
-        const auto mix = AudioOutputFormat::systemFormat(device).format;
-        QAudioFormat sharedHint;
-        if (mix.isValid()) {
-            sharedHint = mix;
-            sharedHint.setSampleRate(mix.sampleRate() == 44100 ? 48000 : 44100);
-            if (!device.isFormatSupported(sharedHint)) {
+        {
+            const auto mix = AudioOutputFormat::systemFormat(device).format;
+            QAudioFormat sharedHint;
+            if (mix.isValid()) {
                 sharedHint = mix;
-                sharedHint.setSampleFormat(mix.sampleFormat() == QAudioFormat::Int16 ? QAudioFormat::Float
-                                                                                     : QAudioFormat::Int16);
+                sharedHint.setSampleRate(mix.sampleRate() == 44100 ? 48000 : 44100);
+                if (!device.isFormatSupported(sharedHint)) {
+                    sharedHint = mix;
+                    sharedHint.setSampleFormat(mix.sampleFormat() == QAudioFormat::Int16
+                                                   ? QAudioFormat::Float
+                                                   : QAudioFormat::Int16);
+                }
+                if (!device.isFormatSupported(sharedHint)) {
+                    std::fprintf(stderr, "SKIP: no alternate shared PCM type reported for this device\n");
+                    sharedHint = {};
+                }
             }
-            if (!device.isFormatSupported(sharedHint)) {
-                std::fprintf(stderr, "SKIP: no alternate shared PCM type reported for this device\n");
-                sharedHint = {};
+            for (bool exclusive : {false, true}) {
+                WindowsAudioOutput output;
+                const bool opened =
+                    output.open(device.id(), exclusive, exclusive ? QAudioFormat{} : sharedHint);
+                ok &= check(opened, "WASAPI shared/exclusive endpoint must open");
+                if (!opened) {
+                    continue;
+                }
+                output.setVolume(0);
+                const auto format = output.format();
+                if (!exclusive && sharedHint.isValid()) {
+                    ok &= check(format == mix,
+                                "WASAPI shared default must use the live mix format over the PCM hint");
+                }
+                // Shared WASAPI can queue a full device buffer before its clock starts.
+                QAudioBuffer buffer(QByteArray(format.bytesForDuration(800000), '\0'), format);
+                output.enqueue(buffer);
+                // Deliberately block the GUI: native consumption must continue.
+                QThread::msleep(180);
+                ok &= check(output.consumedFrames() > 0 && output.error() == 0,
+                            "WASAPI consumes PCM while GUI event processing is blocked");
+                output.setPaused(true);
+                QThread::msleep(50);
+                const auto paused = output.consumedFrames();
+                const auto queued = output.queuedBytes();
+                output.enqueue(buffer);
+                QThread::msleep(50);
+                ok &= check(queued > 0 && output.queuedBytes() == queued && output.consumedFrames() == paused,
+                            "Paused output keeps buffered PCM and discards late PCM");
+                output.setPaused(false);
+                ok &= check(waitFor([&] { return output.consumedFrames() > paused; }),
+                            "WASAPI resumes with preserved buffered PCM");
+                output.reset();
+                const auto beforeTail = output.consumedFrames();
+                const QAudioBuffer tail(QByteArray(format.bytesForDuration(20000), '\0'), format);
+                output.enqueue(tail);
+                output.finish();
+                ok &= check(waitFor([&] { return output.drained(); }) &&
+                                output.consumedFrames() >= beforeTail + quint64(tail.frameCount()),
+                            "Sub-prefill final packets drain completely");
             }
         }
-        for (bool exclusive : {false, true}) {
-            WindowsAudioOutput output;
-            const bool opened = output.open(device.id(), exclusive, exclusive ? QAudioFormat{} : sharedHint);
-            ok &= check(opened, "WASAPI shared/exclusive endpoint must open");
-            if (!opened) {
-                continue;
-            }
-            output.setVolume(0);
-            const auto format = output.format();
-            if (!exclusive && sharedHint.isValid()) {
-                ok &= check(format == mix,
-                            "WASAPI shared default must use the live mix format over the PCM hint");
-            }
-            // Shared WASAPI can queue a full device buffer before its clock starts.
-            QAudioBuffer buffer(QByteArray(format.bytesForDuration(800000), '\0'), format);
-            output.enqueue(buffer);
-            // Deliberately block the GUI: native consumption must continue.
-            QThread::msleep(180);
-            ok &= check(output.consumedFrames() > 0 && output.error() == 0,
-                        "WASAPI consumes PCM while GUI event processing is blocked");
-            output.setPaused(true);
-            QThread::msleep(50);
-            const auto paused = output.consumedFrames();
-            const auto queued = output.queuedBytes();
-            output.enqueue(buffer);
-            QThread::msleep(50);
-            ok &= check(queued > 0 && output.queuedBytes() == queued && output.consumedFrames() == paused,
-                        "Paused output keeps buffered PCM and discards late PCM");
-            output.setPaused(false);
-            ok &= check(waitFor([&] { return output.consumedFrames() > paused; }),
-                        "WASAPI resumes with preserved buffered PCM");
-            output.reset();
-            const auto beforeTail = output.consumedFrames();
-            const QAudioBuffer tail(QByteArray(format.bytesForDuration(20000), '\0'), format);
-            output.enqueue(tail);
-            output.finish();
-            ok &= check(waitFor([&] { return output.drained(); }) &&
-                            output.consumedFrames() >= beforeTail + quint64(tail.frameCount()),
-                        "Sub-prefill final packets drain completely");
-        }
-    }
 #endif
+        return ok ? 0 : 1;
+    }
+    QTemporaryDir directory;
+    if (!check(directory.isValid(), "Audio fixture directory must exist")) {
+        return 1;
+    }
+    bool ok = true;
     for (const int sampleRate : {44100, 48000, 96000, 192000}) {
         for (const int bitDepth : {16, 24}) {
             ok &= decodeSignal(toneFile(directory.path(), sampleRate, bitDepth));

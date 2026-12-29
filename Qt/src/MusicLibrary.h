@@ -1,5 +1,6 @@
 #pragma once
 #include "MusicPlayer.h"
+#include "MusicSearchBrowse.h"
 #include "CommentsController.h"
 #include "LocalMusicLibrary.h"
 #include "LocalCollections.h"
@@ -17,11 +18,13 @@ struct MusicDirectory {
     std::shared_ptr<MusicDirectory> parent;
     QJsonObject item;
     QJsonArray songs;
+    QJsonArray manualOrder;
     QString sortField = "none";
     bool sortDescending = false;
     QJsonArray orderedSongs() const;
     int movementToSlot(int lane, int row) const;
-    void updateSongs(QJsonArray values, QString field, std::optional<bool> descending = std::nullopt);
+    void updateSongs(QJsonArray values, QString field, std::optional<bool> descending = std::nullopt,
+                     std::optional<QJsonArray> order = std::nullopt);
     mutable QJsonArray cachedSongs;
     mutable QJsonArray sortedSongs;
     mutable QString cachedSortField;
@@ -46,6 +49,27 @@ struct MusicDirectory {
     bool albumsLoading = false;
 };
 
+// Apple Music 的歌单目录和歌曲共用个人库请求。只持久化完整目录的时间，不持久化待办请求。
+struct ApplePlaylistRefresh {
+    qint64 fetchedMs = 0;
+    bool pending = false;
+
+    bool begin(bool force, bool loading, qint64 now, qint64 lifetime) {
+        // 已有请求时合并自动校验；写入之后的强制刷新必须晚于旧请求。
+        if (!force && (loading || (fetchedMs > 0 && fetchedMs <= now && now - fetchedMs < lifetime))) {
+            return false;
+        }
+        fetchedMs = 0;
+        pending = loading;
+        return !pending;
+    }
+
+    void received(const QJsonObject &page, qint64 now) {
+        const bool complete = page["items"].isArray() && !page["incomplete"].toBool() && !page["more"].toBool();
+        fetchedMs = complete && !pending ? now : 0;
+    }
+};
+
 class MusicLibrary : public QObject {
     Q_OBJECT
   public:
@@ -62,12 +86,16 @@ class MusicLibrary : public QObject {
         int total = -1;
         QString collection;
         QString cover;
+        bool liked = false;
+        int sourceLane = 0;
+        QJsonObject sourceItem;
     };
     void restoreArchivePlaybackSelection();
     void refreshArchive();
     bool archiveViewing() const;
     quint64 archiveContentRevision() const { return m_archiveContentRevision; }
-    QVector<ArchiveColumn> archiveColumns() const;
+    QVector<ArchiveColumn> archiveColumns(bool savedOnly = false) const;
+    bool openSavedColumn(const QString &key, bool details);
     QHash<int, QJsonObject> archiveSlotSpines() const;
     int archiveColumnPosition() const;
     int archiveColumnStepOffset(bool forward) const;
@@ -80,6 +108,7 @@ class MusicLibrary : public QObject {
     bool archiveMoveDetailTrack(int step, TrackAction action);
     int archiveTrackIndex() const;
     int archiveSourceLane() const;
+    int archiveTrackLane() const;
     enum class ArchivePlaylistState { None, Loading, RetryableFailure };
     ArchivePlaylistState archivePlaylistState() const;
     bool retryArchivePlaylist();
@@ -89,7 +118,7 @@ class MusicLibrary : public QObject {
     PluginArchivePreload pluginArchivePreloadStage() const;
     void finishPluginArchivePreload();
     bool archiveMoveColumn(int step, bool fromDetail = false, bool play = false);
-    bool archiveSelectColumnAtPosition(int position);
+    bool archiveSelectColumnAtPosition(int position, const QString &expectedKey = {});
     bool archiveMoveTrack(int step, bool play);
     bool archiveCommitTrackTarget(qint64 index, bool play);
     bool archivePlayPendingTrack();
@@ -133,7 +162,7 @@ class MusicLibrary : public QObject {
         return provider == "siren";
     }
     void refreshLocal();
-    void refreshApplePlaylists();
+    void refreshApplePlaylists(bool force = true);
     void ensureLocalCollections();
     static QString localLikedPlaylistId();
     static bool isLocalLikedItem(const QJsonObject &value);
@@ -171,6 +200,7 @@ class MusicLibrary : public QObject {
     quint64 searchPlaylistRevision() const { return m_searchPlaylistRevision; }
     bool openSearchPlaylistTrack(const QJsonObject &song, const QString &playlistId);
     void suggest(QString text);
+    void removeSearchHistory(int index);
     void showSource(int lane);
     void selectResult(int index, int lane, bool open = true);
     void selectLibraryIndex(int index);
@@ -243,8 +273,12 @@ class MusicLibrary : public QObject {
     bool canRegenerateLogin() const;
     void mutate(QString route, QJsonObject values, std::function<void(QJsonObject)> success,
                 Completion done = {});
-    void like(QJsonObject value = {});
+    bool viewingFavoriteSongs() const;
+    enum class LikeAction { Toggle, Remove };
+    void like(QJsonObject value = {}, LikeAction action = LikeAction::Toggle, Completion done = {});
+    void removeArchiveTrack(const QJsonObject &song);
     void subscribe(QJsonObject value = {});
+    int playlistNameMaxLength() const;
     void playlistForm(QString kind, QString name, QString id = {}, Completion done = {});
     void playlistTrack(QString id, QJsonObject value = {}, bool remove = false, Completion done = {});
     void enterDirectory(QJsonObject value, bool playWhenLoaded = false);
@@ -257,6 +291,9 @@ class MusicLibrary : public QObject {
                          bool explicitSelection = true);
     void navigateDirectory(int step, QString axis = {});
     void loadDirectoryPage(std::optional<int> selectAfter = std::nullopt, bool explicitSelection = true);
+    void setManualOrder(const QJsonArray &ordered);
+    bool canSyncPlaylistOrder() const;
+    void syncPlaylistOrder(const QJsonArray &ordered, Completion done);
     void setDirectorySort(QString field, bool descending);
     void showDirectoryInfo(bool refreshPlaylist = true);
     void returnToDirectory(bool allowCollectionDetails = true);
@@ -272,6 +309,7 @@ class MusicLibrary : public QObject {
     MusicPlayer player;
     CommentsController comments;
     std::unique_ptr<MusicDiscover> discover;
+    MusicSearchBrowse searchBrowse{this};
     std::array<QJsonArray, 5> lists;
     std::array<int, 5> totals{};
     std::array<int, 5> offsets{};
@@ -324,6 +362,13 @@ class MusicLibrary : public QObject {
     bool trackLoad = false;
     bool albumLoaded = false;
     bool writeLoading = false;
+    bool favoritePending(const QJsonObject &track) const {
+        return writeLoading && !m_syncingFavoriteId.isEmpty() && track["id"] == m_syncingFavoriteId &&
+               track["provider"].toString(provider) == provider;
+    }
+    QString pendingUnfavoriteRow() const {
+        return writeLoading && directory && directory == m_removingFrom.lock() ? m_syncingFavoriteId : QString{};
+    }
     bool privateSelection = false;
     int searchCursor = 0;
     int playlistCursor = 0;
@@ -354,7 +399,10 @@ class MusicLibrary : public QObject {
     }
 #endif
     void refreshAccountFeatures();
+    bool canCreatePlaylist() const;
+    bool canRenamePlaylist(const QJsonObject &value) const;
     bool canEditPlaylist(const QJsonObject &value) const;
+    bool canRemovePlaylistTrack(const QJsonObject &value) const;
     bool canMutate(const QString &route) const;
     bool supportsOperation(const QString &operation) const;
     bool commentsAvailable() const;
@@ -378,6 +426,7 @@ class MusicLibrary : public QObject {
     void archiveCollectionCacheCleared();
     void pluginLoginSucceeded();
     void favoriteFeedback(QString message);
+    void favoriteAnnouncement(QString message);
 
   private:
     enum class Change { General, ArchiveSelection };
@@ -403,6 +452,8 @@ class MusicLibrary : public QObject {
         bool needsRevalidation = false;
         ArchivePlaylistState retryState = ArchivePlaylistState::None;
         bool refreshing = false;
+        QSet<QString> removedAppleTrackIds;
+        int removalReadAttempt = 0;
     };
     bool m_archiveInitialized = false;
     bool m_archiveRefreshScheduled = false;
@@ -420,6 +471,9 @@ class MusicLibrary : public QObject {
     std::array<QJsonArray, 4> m_archiveSourceItems;
     QHash<QString, ArchiveEntry> m_archiveEntries;
     QJsonObject m_restoredArchiveCollections;
+    QHash<QString, QJsonObject> m_archiveManualOrders;
+    void rememberArchiveOrder();
+    void restoreArchiveOrder(const QString &key, MusicDirectory &folder) const;
     QSet<int> m_archiveRequestedLanes;
     QHash<int, int> m_archiveRequestedCursors;
     QString m_archiveKey;
@@ -463,7 +517,14 @@ class MusicLibrary : public QObject {
     void archivePlaylistEdited(const QString &id, bool tracksChanged);
     void appleFavoriteAdded(const QJsonObject &song);
     void scheduleAppleFavorites(int attempt = 0);
+    QString m_syncingFavoriteId;
     QJsonArray m_pendingAppleFavorites;
+    QSet<QString> m_removedAppleFavorites;
+    std::weak_ptr<MusicDirectory> m_removingFrom;
+    MusicApi::Valid m_pendingLikedRefresh;
+    bool discardOldLikedRead(int lane);
+    void resumeLikedRefresh();
+    ApplePlaylistRefresh m_applePlaylists;
     quint64 m_appleFavoriteRefresh = 0;
     void activateArchiveColumn(const QString &key, bool play = false, bool preserveDetail = false,
                                Change change = Change::General, const QJsonObject &playbackSong = {},
@@ -523,6 +584,7 @@ class MusicLibrary : public QObject {
     QJsonArray sirenArtistMatches(const QString &query) const;
     void mergeSearchResults();
     void rememberSearch(const QString &query);
+    void saveSearchHistory();
 
     void maintainSearchIndex();
     void resetSearchIndex();
@@ -576,6 +638,7 @@ class MusicLibrary : public QObject {
 #ifdef RHINE_MUSICKIT
     quint64 m_vipRequest = 0;
     bool m_canBecomeSubscriber = false;
+    bool m_cloudLibraryEnabled = false;
 #endif
     /// 插件重载时递增：只作废旧来源的在途请求，不代表账号发生变化。
     quint64 m_sourceGeneration = 0;
@@ -596,6 +659,7 @@ class MusicLibrary : public QObject {
     void loadLikedIDs(int lane, quint64 token, QString user);
     void replaceSourceList(int lane, QJsonArray nextItems);
     void refreshPersonalInPlace(int lane);
+    void completePersonalPage(int lane, const MusicReply &result);
     void completePersonal(int lane, QString error = {});
     QTimer *m_stayRefreshTimer = nullptr;
     int m_stayRefreshLane = -1;

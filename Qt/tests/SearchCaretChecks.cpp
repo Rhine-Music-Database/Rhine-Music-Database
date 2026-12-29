@@ -1,5 +1,6 @@
 #include <QDebug>
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -42,6 +43,11 @@ public:
             {"modalOffset", 0.0},
             {"compactAggregateSearch", false},
             {"desktopMusicSearch", !compact},
+            {"resultListHasRows", !compact},
+            {"searchListX", 100.},
+            {"searchListY", 300.},
+            {"searchListWidth", 600.},
+            {"searchListHeight", 220.},
             {"localMusic", false},
             {"closing", false},
             {"compactUnit", unit},
@@ -58,9 +64,43 @@ public:
             {"detailQuery", "seed"},
         };
     }
+    void setBrowseQuery(const QString &value) {
+        m_state["playlistSearchActive"] = false;
+        m_state["playlistSearchScoped"] = false;
+        m_state["compactAggregateSearch"] = true;
+        const auto unit = m_state["compactUnit"].toDouble();
+        m_state["inputX"] = 20. * unit;
+        m_state["inputWidth"] = 353. * unit;
+        m_state["aggregateSearch"] = true;
+        m_state["query"] = value;
+        m_state["compactScrollRect"] = QVariantMap{{"x", 24.}, {"y", 240.}, {"width", 450.}, {"height", 620.}};
+        emit stateChanged();
+    }
     QVariantMap state() const { return m_state; }
     QVariantMap performance() const { return {{"idle", m_idle}}; }
-    QVariantList hits() const { return {}; }
+    Q_INVOKABLE bool stopCompactFlick() { return false; }
+    Q_INVOKABLE void dragCompactScroll(double, QString) { actions.append("drag"); }
+    Q_INVOKABLE void flickCompactScroll(double, QString) {}
+    QVariantList hits() const {
+        if (m_state["compactAggregateSearch"].toBool()) {
+            return {QVariantMap{{"x", 24.}, {"y", 244.}, {"width", 210.}, {"height", 118.},
+                                {"action", "browse:category:0"}, {"label", "摇滚"}}};
+        }
+        return {QVariantMap{{"x", 100.}, {"y", 540.}, {"width", 600.}, {"height", 180.},
+                            {"action", "detail:copy"}, {"label", "Copy"}}};
+    }
+    Q_INVOKABLE void hoverPlayerOverflow(bool, double, double) {}
+    Q_INVOKABLE void pointer(QString, double, double) {}
+    Q_INVOKABLE void action(QString route) { actions.append(route); }
+    Q_INVOKABLE void wheelInput(double, double, double, double) { actions.append("wheel"); }
+    Q_INVOKABLE bool railPointer(QString type, double x, double) {
+        if (type == "pointerdown" && (x < 686. || x > 700.)) {
+            return false;
+        }
+        actions.append(type);
+        return true;
+    }
+    QStringList actions;
     bool idle() const { return m_idle; }
     void setIdle(bool value) {
         if (m_idle == value) {
@@ -189,6 +229,58 @@ bool checkLayout(const QString &overlayPath, bool compact) {
                     qFuzzyCompare(input->height(), heightBefore),
                 "Renderer wake does not move or resize the search input");
     ok &= check(backend.state() == stateBefore, "Renderer wake leaves compact search geometry unchanged");
+    const auto send = [&](QEvent::Type type, QPointF point) {
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, point, view.mapToGlobal(point.toPoint()), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(&view, &event);
+        QCoreApplication::processEvents();
+    };
+    if (compact) {
+        backend.setBrowseQuery({});
+        QCoreApplication::processEvents();
+        const QPointF point = input->mapToScene(input->boundingRect().center());
+        backend.actions.clear();
+        send(QEvent::MouseButtonPress, point);
+        send(QEvent::MouseButtonRelease, point);
+        ok &= check(backend.actions == QStringList{"browse:edit"} && input->hasActiveFocus(),
+                    "Tapping the portrait search field enters editing and keeps input focus");
+        backend.actions.clear();
+        send(QEvent::MouseButtonPress, {41., point.y()});
+        send(QEvent::MouseButtonRelease, {41., point.y()});
+        ok &= check(backend.actions == QStringList{"browse:edit"} && input->hasActiveFocus(),
+                    "The magnifier is part of the portrait search field");
+        backend.setBrowseQuery("摇滚现场");
+        QCoreApplication::processEvents();
+        ok &= check(input->property("text").toString() == "摇滚现场", "Suggestion updates the visible query");
+        backend.setBrowseQuery({});
+        QCoreApplication::processEvents();
+        ok &= check(input->property("text").toString().isEmpty(), "Cancelling clears the visible query");
+        backend.actions.clear();
+        send(QEvent::MouseButtonPress, {100., 272.});
+        send(QEvent::MouseButtonRelease, {100., 272.});
+        ok &= check(backend.actions == QStringList{"browse:category:0"},
+                    "Touch layer activates a category exactly once");
+        backend.actions.clear();
+        send(QEvent::MouseButtonPress, {100., 272.});
+        send(QEvent::MouseMove, {100., 328.});
+        send(QEvent::MouseButtonRelease, {100., 328.});
+        ok &= check(backend.actions == QStringList{"drag"}, "Scrolling a category card never opens it");
+    } else {
+        // 实际 Overlay 堆叠中，按下滑块后即使移出轨道也应持续拖动。
+        for (double y : {340., 560.}) {
+            backend.actions.clear();
+            send(QEvent::MouseButtonPress, {698., y});
+            send(QEvent::MouseMove, {480., y + 80.});
+            send(QEvent::MouseButtonRelease, {480., y + 80.});
+            ok &= check(backend.actions == QStringList{"pointerdown", "pointermove", "pointerup"},
+                        "Production overlay keeps rail priority over search and copy actions");
+        }
+        backend.actions.clear();
+        send(QEvent::MouseButtonPress, {440., 610.});
+        send(QEvent::MouseButtonRelease, {440., 610.});
+        ok &= check(backend.actions == QStringList{"detail:copy"}, "Body outside rail stays clickable");
+    }
     return ok;
 }
 } // namespace

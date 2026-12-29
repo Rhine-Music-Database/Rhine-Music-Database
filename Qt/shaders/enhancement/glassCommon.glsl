@@ -1,5 +1,5 @@
 // 透明（玻璃）主题专用着色器公共函数，与原莱茵主题着色器完全隔离。
-#include "opticalCommon.glsl"
+// 入口直接包含 opticalCommon.glsl，确保 qsb 增量构建跟踪共享着色器。
 
 // 暗场以冷色顶光勾勒倒角，环境光只抬起内托的暗部。
 vec3 glassIrradiance(vec3 n, float visibility) {

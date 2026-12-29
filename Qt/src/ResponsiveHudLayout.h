@@ -114,9 +114,13 @@ class ResponsiveHudLayout {
     }
     QRectF settingsViewport() const;
     QRectF searchArea() const;
+    QRectF scrollViewport() const;
+    double scrollMaximum(const QString &discoverRail = {}) const;
+    double scrollOffset(const QString &discoverRail = {}) const;
     double unit() const { return m_unit; }
     double touchHeight() const { return m_settingsTouchSize * m_unit; }
     double searchOffset() const { return m_scroll * m_unit; }
+    void setSearchOffset(double offset);
     void resetSearchScroll();
     void revealSearchRow(double top, double bottom, double viewportHeight);
     std::optional<double> settingsScroll() const {
@@ -137,8 +141,9 @@ class ResponsiveHudLayout {
     QJsonObject state(QJsonObject source) const;
     bool scroll(double distance, const QString &discoverRail = {});
     bool stopFlick();
-    bool startFlick(double stageVelocity, const QString &discoverRail);
-    double advanceFlick();
+    bool startFlick(double stageVelocity, const QString &discoverRail,
+                    std::optional<double> settingsOffset = std::nullopt);
+    double advanceFlick(double *settingsOffset = nullptr);
     bool scrollToTop();
     bool nearEnd() const;
     bool animating(double time) const;
@@ -178,7 +183,14 @@ class ResponsiveHudLayout {
     bool m_compact = false;
     bool m_appleGlass = false;
     bool m_queueModesExpanded = false;
+    static constexpr double SavedCompactTop = 174.;
+    static constexpr double SavedHeaderTravel = 80.;
+    static constexpr double SavedRowHeight = 76.;
+    double savedListTop() const;
+    double savedViewportTop() const;
     bool m_savedOverview = true;
+    QString m_savedScope;
+    double m_savedOffset = 0.;
     bool m_songOptionsExpanded = false;
     bool m_lyricsPage = false;
     bool m_followLyrics = true;
@@ -211,12 +223,11 @@ class ResponsiveHudLayout {
     double m_scroll = 0;
     double m_maximum = 0;
     double archiveScrollMaximum() const;
-    double scrollMaximum(const QString &discoverRail) const;
-    double scrollOffset(const QString &discoverRail) const;
     void scrollDiscoverRail(const QString &group, double designDistance);
     struct ScrollFlick {
         HudScroll::Flick curve;
         QString discoverRail;
+        bool settings = false;
     };
     std::optional<ScrollFlick> m_scrollFlick;
     QString m_scope;
@@ -305,7 +316,13 @@ class ResponsiveHudLayout {
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archiveListTop(bool appleGlass = false) const;
     double song(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source);
-    double collection(ResponsiveHudCanvas &c);
+    void collectionHeader(ResponsiveHudCanvas &c, const QString &title);
+    double collectionSummary(ResponsiveHudCanvas &c);
+    double profileSummary(ResponsiveHudCanvas &c);
+    double collectionRows(ResponsiveHudCanvas &c, double y);
+    double m_collectionSummaryHeight = 0.;
+    bool m_collectionSelecting = false;
+    double m_collectionScroll = 0.;
     double discover(ResponsiveHudCanvas &c);
     double queue(ResponsiveHudCanvas &c, bool newScope, const QJsonObject &source);
     double qualityPage(ResponsiveHudCanvas &c, const QJsonObject &source);
@@ -314,6 +331,7 @@ class ResponsiveHudLayout {
     double pluginsPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginDetailPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginInstallPage(ResponsiveHudCanvas &c, const QJsonObject &source);
+    void savedHeader(ResponsiveHudCanvas &c, const QJsonObject &s);
     double library(ResponsiveHudCanvas &c, const QJsonObject &source);
     double lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source, double viewTop,
                   double viewBottom);

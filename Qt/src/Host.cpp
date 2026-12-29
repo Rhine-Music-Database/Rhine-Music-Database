@@ -13,6 +13,7 @@
 #include "SentryTelemetry.h"
 #endif
 #include "ProviderRegistry.h"
+#include "SearchArtwork.h"
 #include "PoolTaskGuard.h"
 #include "MusicProviders.h"
 #include "AccountService.h"
@@ -54,6 +55,11 @@
 
 static QString hash(QByteArray value) {
     return QCryptographicHash::hash(value, QCryptographicHash::Sha256).toHex();
+}
+
+static QJsonObject requestFailure(const char *layer, const char *reason) {
+    return {{QStringLiteral("failureLayer"), QString::fromLatin1(layer)},
+            {QStringLiteral("failureReason"), QString::fromLatin1(reason)}};
 }
 
 constexpr qint64 CoverCacheBudgetBytes = 256LL * 1024 * 1024;
@@ -129,10 +135,14 @@ static QUrl coverRequestUrl(const QUrl &url, int maximumDimension) {
     if (host != QLatin1String("music.126.net") && !host.endsWith(QLatin1String(".music.126.net"))) {
         return url;
     }
+    QUrlQuery query(url);
+    // 分类歌单封面已带 imageView 处理链，混用 param 会让 CDN 返回 HTTP 400。
+    if (query.hasQueryItem(QStringLiteral("imageView"))) {
+        return url;
+    }
     const auto dimension = maximumDimension <= CoverListRequestDimension ? CoverListRequestDimension
                                                                          : CoverLargeRequestDimension;
     auto requestUrl = url;
-    QUrlQuery query(requestUrl);
     query.removeAllQueryItems(QStringLiteral("param"));
     query.addQueryItem(QStringLiteral("param"),
                        QString::number(dimension) + QLatin1Char('y') + QString::number(dimension));
@@ -550,12 +560,14 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     if (offline || remote) {
         interval = 0;
     }
+#if !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
     if (!offline && !remote) {
         platformMediaCommands([this](QString action) {
             QMetaObject::invokeMethod(
                 this, [this, action] { emit mediaAction(action); }, Qt::QueuedConnection);
         });
     }
+#endif
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
             [this] { emit invalidated(); });
     m_musicProviders->bind(this, {
@@ -590,14 +602,14 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
                         if (requestEpoch == epoch) {
                             send(key);
                         } else {
-                            finish(key, {}, QStringLiteral("音乐服务已退出，请重试"));
+                            finish(key, requestFailure("bridge", "bridge.unavailable"), QStringLiteral("音乐服务已退出，请重试"));
                         }
                     });
                     return;
                 }
             }
 #endif
-            finish(key, {}, QStringLiteral("音乐服务已退出，请重试"));
+            finish(key, requestFailure("bridge", "bridge.unavailable"), QStringLiteral("音乐服务已退出，请重试"));
         },
     });
 }
@@ -664,6 +676,10 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
         remote->request("host.request", {{"route", route}, {"values", values}},
                         [owner, callback = std::move(callback)](QJsonObject result, QString error) {
                             if (owner && !owner->stopped) {
+                                if (!error.isEmpty() && !result.contains(QStringLiteral("failureLayer"))) {
+                                    result.insert(QStringLiteral("failureLayer"), QStringLiteral("host"));
+                                    result.insert(QStringLiteral("failureReason"), QStringLiteral("host.remote-unavailable"));
+                                }
                                 callback(result, error);
                             }
                         });
@@ -675,13 +691,17 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
 #ifdef RHINE_ECHO_SIREN_TEST
     // 测试只放行固定源，完全绕过插件运行时和其请求队列。
     if (offline || !route.startsWith("/native/siren/")) {
-        callback({}, QStringLiteral("当前测试仅支持塞壬唱片在线请求"));
+        callback(requestFailure("host", "host.unsupported-route"),
+                 QStringLiteral("当前测试仅支持塞壬唱片在线请求"));
         return;
     }
     sirenTest.request(route.mid(QStringLiteral("/native/siren/").size()), values["args"].toArray(),
                       [this, callback = std::move(callback)](QJsonValue value, QString error) {
                           if (!stopped) {
-                              callback({{"body", QJsonObject{{"code", 200}, {"value", value}}}}, error);
+                              callback(error.isEmpty()
+                                           ? QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}}
+                                           : requestFailure("upstream", "upstream.invalid-response"),
+                                       error);
                           }
                       });
 #elif defined(RHINE_MUSICKIT)
@@ -690,11 +710,12 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
     const auto nativeOperation = route.section('/', 3, 3);
     if (offline || route != "/native/apple/" + nativeOperation || provider != "apple" ||
         !ProviderRegistry::instance().descriptor("apple")["operations"].toObject()[nativeOperation].toBool()) {
-        callback({}, QStringLiteral("此版本仅支持 Apple Music"));
+        callback(requestFailure("host", "host.unsupported-route"),
+                 QStringLiteral("此版本仅支持 Apple Music"));
         return;
     }
     if (!authenticated() && nativeOperation != "loginBegin" && nativeOperation != "account") {
-        callback({}, QStringLiteral("请先连接 Apple Music"));
+        callback(requestFailure("host", "auth.required"), QStringLiteral("请先连接 Apple Music"));
         return;
     }
     const auto args = values["args"].toArray();
@@ -735,7 +756,8 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                                                                    {"musicKitError", body["musicKitError"]}});
                                         }
                                         if (body.isEmpty()) {
-                                            callback({}, QStringLiteral("Apple Music 响应无效"));
+                                            callback(requestFailure("upstream", "upstream.invalid-response"),
+                                                     QStringLiteral("Apple Music 响应无效"));
                                         } else {
                                             callback({{"body", body}}, {});
                                         }
@@ -762,7 +784,8 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
         route != "/local/cantonese" &&
         !(route.startsWith("/native/") &&
           QStringList{"search", "lyrics", "songs"}.contains(route.section('/', 3, 3)))) {
-        callback({}, QStringLiteral("本地模式已禁用在线平台操作"));
+        callback(requestFailure("host", "host.capability-disabled"),
+                 QStringLiteral("本地模式已禁用在线平台操作"));
         return;
     }
     const bool playbackRequest =
@@ -935,7 +958,8 @@ void Host::pump() {
     if (blockedUntil[service] > QDateTime::currentMSecsSinceEpoch()) {
         const auto key = active;
         QTimer::singleShot(0, this, [=, this] {
-            finish(key, {}, QStringLiteral("音乐服务提示访问频繁，已暂停该平台的新请求；缓存仍可浏览"));
+            finish(key, requestFailure("host", "host.rate-limited"),
+                   QStringLiteral("音乐服务提示访问频繁，已暂停该平台的新请求；缓存仍可浏览"));
         });
         return;
     }
@@ -959,14 +983,15 @@ void Host::send(QString key) {
             if (fixture) {
                 finish(key, fixture(work.route, work.params));
             } else {
-                finish(key, {}, "Offline: no local fixture for " + work.route);
+                finish(key, requestFailure("host", "host.offline-fixture"),
+                       "Offline: no local fixture for " + work.route);
             }
         });
         return;
     }
     const auto state = m_musicProviders->begin(work.id, key);
     if (state == MusicProviders::RequestState::Failed) {
-        finish(key, {}, "无法创建音乐服务临时目录");
+        finish(key, requestFailure("bridge", "bridge.start-failed"), "无法创建音乐服务临时目录");
         return;
     }
     if (state == MusicProviders::RequestState::Waiting) {
@@ -989,7 +1014,7 @@ void Host::send(QString key) {
     m_musicProviders->send(service, serviceVariant, std::move(envelope));
     QTimer::singleShot(30000, this, [=, this] {
         if (m_musicProviders->expire(work.id)) {
-            finish(key, {}, "音乐请求超时，请重试");
+            finish(key, requestFailure("bridge", "bridge.timeout"), "音乐请求超时，请重试");
         }
     });
 }
@@ -1087,6 +1112,10 @@ void Host::finish(QString key, QJsonObject response, QString error) {
 void Host::respond(const Waiter &waiter, QJsonObject response, QString error) {
     if (stopped) {
         return;
+    }
+    if (!error.isEmpty() && !response.contains(QStringLiteral("failureLayer"))) {
+        response["failureLayer"] = QStringLiteral("bridge");
+        response["failureReason"] = QStringLiteral("bridge.unavailable");
     }
     response["_epoch"] = waiter.epoch;
     waiter.callback(response, error);
@@ -1498,7 +1527,7 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
     if (input == "mock://cover/blue" || input == "mock://cover/orange") {
         QImage cover(256, 256, QImage::Format_RGB32);
         cover.fill(input.endsWith("blue") ? 0xff295ca6 : 0xffed7738);
-        images.insert(input, new QImage(cover), int(cover.sizeInBytes()));
+        images.insert(input, new QImage(cover), int(cover.sizeInBytes() / 1024));
         callback(input);
         return;
     }
@@ -1732,6 +1761,29 @@ QString Host::qr(QString text) {
     return name;
 }
 QImage Host::image(const QString &key) const {
+    if (key == "hud:profile-avatar") {
+        // 图标四边各有 15px 透明留白。先取内框，再由头像控件做圆形裁剪。
+        static const auto avatar = QImage(QStringLiteral(":/icons/icon-256.png")).copy(16, 16, 224, 224);
+        return avatar;
+    }
+    if (key.startsWith("search-art:") || key.startsWith("search-charts:")) {
+        if (const auto cached = images.object(key)) {
+            return *cached;
+        }
+        QImage cover;
+        if (key.startsWith("search-charts:")) {
+            cover = SearchArtwork::charts(key.endsWith("glass"), key.endsWith("dark"));
+        } else {
+            bool ok = false;
+            const int index = key.mid(11).toInt(&ok);
+            if (!ok || index < 0) {
+                return {};
+            }
+            cover = SearchArtwork::render(index);
+        }
+        images.insert(key, new QImage(cover), int(cover.sizeInBytes() / 1024));
+        return cover;
+    }
     if (key == ":/hud/quality-disc.png") {
         static const QImage disc(QStringLiteral(":/hud/quality-disc.png"));
         return disc;
@@ -1853,8 +1905,8 @@ void Host::ensureAudioPlayer() {
     audio->enableSpectrum(audioSpectrumEnabled);
 }
 
-bool Host::mediaLoad(QString url, bool alternative, double position, bool paused) {
-    return mediaLoadWithCache(std::move(url), alternative, position, paused, {});
+bool Host::mediaLoad(QString url, double position, bool paused) {
+    return mediaLoadWithCache(std::move(url), position, paused, {});
 }
 
 #if RHINE_REHEARSAL
@@ -1879,11 +1931,11 @@ bool Host::loadContinuousMix(const QString &path, const QString &preset, double 
         position = duration * pendingFraction;
     }
     ensureAudioPlayer();
-    return audio->load(QUrl::fromLocalFile(file).toString(), offline, false, "local", position, paused);
+    return audio->load(QUrl::fromLocalFile(file).toString(), offline, "local", position, paused);
 }
 #endif
 
-bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
+bool Host::mediaLoadWithCache(QString url, double position, bool paused,
                               AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
 #ifdef RHINE_MUSICKIT
     return false;
@@ -1892,7 +1944,6 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
         lastMediaLoad = MediaLoadFailure::None;
         return remote
             ->call("host.mediaLoad", {{"url", url},
-                                      {"alternative", alternative},
                                       {"position", position},
                                       {"paused", paused}})["value"]
             .toBool();
@@ -1901,13 +1952,13 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
+        audio->load(url, offline, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
+        audio->load(url, offline, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     return prepared;
 #endif
@@ -1927,10 +1978,8 @@ void Host::setAppleTransitionPreparation(AppleTransitionPreparation preparation)
     }
 }
 
-bool Host::prepareAppleTransition(const QUrl &next, bool alternative,
-                                  AudioPlayer::CacheOptions nextCacheOptions) {
-    if (!audio ||
-        !audio->prepareAppleTransition(next, offline, alternative, provider, std::move(nextCacheOptions))) {
+bool Host::prepareAppleTransition(const QUrl &next, AudioPlayer::CacheOptions nextCacheOptions) {
+    if (!audio || !audio->prepareAppleTransition(next, offline, provider, std::move(nextCacheOptions))) {
         setAppleTransitionPreparation(AppleTransitionPreparation::PlaybackUnavailable);
         return false;
     }
@@ -1978,7 +2027,7 @@ void Host::mediaControl(QString action, double value) {
     emit mediaChanged();
 }
 void Host::mediaMetadata(QString title, QString artist, QString album, const QString &coverUrl) {
-#if defined(Q_OS_IOS) && defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
     // ApplicationMusicPlayer 自行维护锁屏信息，平台没有文件消费者。缓存命中时
     // refreshMediaCover 会在调用栈内完成 PNG 编码和落盘，整个分支都无需执行。
     Q_UNUSED(title);
@@ -2064,7 +2113,7 @@ QVariantMap Host::platformMediaReport() const {
 }
 
 void Host::pushMediaState() {
-#if !defined(Q_OS_IOS) || !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
+#if !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
     if (remote || offline) {
         return;
     }
@@ -2082,7 +2131,7 @@ QVariantMap Host::mediaState() const {
 #else
     auto state = audio ? audio->state() : QVariantMap();
 #endif
-#if !defined(Q_OS_IOS) || !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
+#if !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
     auto now = QDateTime::currentMSecsSinceEpoch();
     if (!offline && now - lastMediaUpdate >= 1000) {
         lastMediaUpdate = now;
@@ -2320,7 +2369,6 @@ const QStringList &preferenceKeys() {
 #endif
         "volume",
         "quality",
-        "alternate-source",
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
         "audio-output-policy",
 #endif
@@ -2624,10 +2672,12 @@ void Host::shutdown() {
     }
 #endif
     coverFlights.clear();
+#if !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
     if (!offline) {
         platformMediaCommands({});
         platformMediaInfo({}, {}, {}, {});
     }
+#endif
     audio.reset();
     m_audioCacheProxy.reset();
     m_audioCacheStore.reset();

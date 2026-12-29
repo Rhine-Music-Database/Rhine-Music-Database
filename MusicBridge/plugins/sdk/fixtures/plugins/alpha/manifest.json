@@ -124,7 +124,6 @@
         "likedAlbums": false,
         "mv": false,
         "officialPlayback": true,
-        "alternativeSource": true,
         "mutations": { "likeSong": true, "subscribePlaylist": true },
         "playlistManagement": { "createPlaylist": true, "renamePlaylist": true, "deletePlaylist": true }
     },
@@ -162,7 +161,6 @@
     },
     "media": {
         "hosts": ["media.alpha.example"],
-        "alternativeHosts": [],
         "coverHosts": ["cover.alpha.example"],
         "allowHttp": false,
         "schemePolicy": "https",

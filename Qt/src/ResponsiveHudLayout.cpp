@@ -56,6 +56,10 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGla
         m_scrollCurve.reset();
         stopFlick();
     }
+    if (m_scope.startsWith("mine:")) {
+        m_savedScope = m_scope;
+        m_savedOffset = m_scroll;
+    }
     m_scope = scope;
     m_scopeChanged = true;
     m_discoverHorizontal.clear();
@@ -63,7 +67,7 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGla
     m_discoverSwipeZones = {};
     m_discoverTabKey.clear();
     if (!home) {
-        m_scroll = 0;
+        m_scroll = scope == m_savedScope ? m_savedOffset : 0.;
     }
     m_queueModesExpanded = false;
     m_songOptionsExpanded = false;
@@ -81,6 +85,15 @@ QRectF ResponsiveHudLayout::searchArea() const {
 void ResponsiveHudLayout::resetSearchScroll() {
     stopFlick();
     m_scroll = 0.;
+}
+
+void ResponsiveHudLayout::setSearchOffset(double offset) {
+    if (!m_compact || m_unit <= 0. || !std::isfinite(offset)) {
+        return;
+    }
+    stopFlick();
+    m_scrollCurve.reset();
+    m_scroll = std::clamp(offset / m_unit, 0., m_maximum);
 }
 
 void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double viewportHeight) {
@@ -122,7 +135,12 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const bool glassCase = source["glassCase"].toBool();
     ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool() || glassCase, glassCase,
                           appleGlass);
+    QJsonObject sheetColors;
     if (lyricVisual && modal != "quality") {
+        // 歌词随封面取色，操作面板使用固定主题底色和与之配套的文字色。
+        if (m_songOptionsExpanded) {
+            sheetColors = {{"ink", c.ink}, {"muted", c.muted}, {"line", c.line}, {"amber", c.amber}};
+        }
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }
     if (source["viewer"].toBool()) {
@@ -239,12 +257,13 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             m_scroll = std::clamp(m_scrollCurve->sample(m_time)[0], 0., m_maximum);
         }
     }
+    const bool savedIndex = modal == "saved" && m_savedOverview;
     const bool terminalPage = modal == "discover" || modal == "search";
     const bool aggregateSearch = source["compactAggregateSearch"].toBool();
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
     if (!home && !songPage && !lyric && !m_settings) {
-        if ((modal == "discover" || modal == "audio-cache" || aggregateSearch || quality) &&
+        if ((savedIndex || modal == "discover" || modal == "audio-cache" || aggregateSearch || quality) &&
             !source["dark"].toBool() && !glassCase) {
             // 发现页浅色主题使用规范中的精确语义色，深色主题保留现有可读性配色。
             c.paper = {241. / 255., 240. / 255., 231. / 255., 1.};
@@ -272,14 +291,21 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                                    : m_collection->kind == "artist" ? "歌手档案"
                                                                                     : "歌单详情")
                                                 : "音乐档案";
+    const bool trackCollection = m_collection && modal.isEmpty() && MusicData::isTrackCollection(m_collection->kind);
+    if (modal == "playlist-picker") {
+        title = "收藏到歌单";
+    } else if (modal == "confirm") {
+        title = "操作确认";
+    }
     if (modal == "saved" && !m_savedOverview) {
         title = source["collectionTitle"].toString("我的音乐");
     } else if (modal == "rehearsal-terms") {
         title = QStringLiteral("音乐工作室");
     }
     const bool scopedPlaylistSearch = modal == "search" && source["playlistSearchScoped"].toBool();
+    const auto subject = source["playlistSearchSubject"].toString("歌单");
     if (scopedPlaylistSearch) {
-        title = "歌单内搜索";
+        title = subject + "内搜索";
     }
     if (songPage) {
         m_songLayout = songLayout(glyphs);
@@ -340,25 +366,35 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.hit({10, 64, 46, 50}, "close-modal", "返回");
         c.text(RHINE_HUD_BRAND " / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
         c.text("播放音质", 57, 81, 26, 310, "demibold");
+    } else if (savedIndex) {
+        savedHeader(c, source);
     } else if (terminalPage) {
         if (scopedPlaylistSearch) {
             const double center = c.glass() ? 66. + c.textBounds(title, 27., 300., "bold").center().y() : 76.;
             c.icon("back", 20, center - 10., 20);
-            c.hit({10, c.glass() ? center - 22. : 55., 44, 44}, "close-modal", "返回歌单");
+            c.hit({10, c.glass() ? center - 22. : 55., 44, 44}, "close-modal", "返回" + subject);
         }
         if (modal == "discover") {
             c.terminalHeader(title, "01", "DISCOVER / 音乐观察");
+        } else if (aggregateSearch) {
+#ifndef Q_OS_IOS
+            c.text(RHINE_HUD_BRAND, 23., 39., 11., 115., "demibold", c.muted);
+#endif
+            c.text(title, 20., 66., 27., 185., "bold");
+            const auto provider = source["providerName"].toString();
+            const auto width = std::min(155., c.measure(provider, 13., "regular"));
+            c.text(provider, 373. - width, 78., 13., width + 1., "regular", c.muted);
         } else {
             const auto identifier = scopedPlaylistSearch
-                                        ? "PLAYLIST SEARCH / " + source["playlistSearchTitle"].toString()
+                                        ? "TRACK SEARCH / " + source["playlistSearchTitle"].toString()
                                         : "SEARCH / 档案检索";
             c.terminalHeader(title, "02", identifier, scopedPlaylistSearch ? 56. : 20.);
         }
+    } else if (trackCollection) {
+        collectionHeader(c, title);
     } else if (!home && !m_settings) {
-        c.header(title, modal != "saved" || !m_savedOverview, m_collection.has_value(), !comments);
-        if (comments && !c.glass()) {
-            c.text("COMMENT ARCHIVE / 评论档案", 20, 126, 8, 353, "regular", c.muted);
-        }
+        const bool fromSaved = source["savedDetail"].toBool() && modal.isEmpty();
+        c.header(title, true, m_collection.has_value() && !fromSaved, !comments && !fromSaved);
     }
     if (modal == "saved" && !m_savedOverview) {
         for (int index = 0; index < c.hits.size(); ++index) {
@@ -406,11 +442,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         settings(c, source);
     } else {
         const auto searchViewport = source["compactSearchViewport"].toObject();
-        const double contentTop = aggregateSearch ? searchViewport["y"].toDouble() / m_unit
+        const double contentTop = aggregateSearch             ? searchViewport["y"].toDouble() / m_unit
+                                  : comments                  ? (glassCase ? 114. : 130.)
+                                  : savedIndex                ? savedViewportTop()
                                   : (terminalPage || quality) ? 130
-                                  : songPage   ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
-                                  : lyric      ? lyricsTop
-                                               : 158;
+                                  : songPage                  ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
+                                  : lyric                     ? lyricsTop
+                                  : trackCollection           ? (glassCase && m_collection->selecting ? 148. : 136.)
+                                                              : 158;
         c.beginContent(contentTop);
         if (quality) {
             end = qualityPage(c, source);
@@ -435,7 +474,11 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (m_song && modal.isEmpty()) {
             end = song(c, glyphs, source);
         } else if (m_collection && modal.isEmpty()) {
-            end = collection(c);
+            if (trackCollection && m_collection->selecting && newScope && m_collectionSelecting) {
+                m_scroll = m_collectionScroll;
+            }
+            const auto rowsTop = trackCollection ? collectionSummary(c) : profileSummary(c);
+            end = collectionRows(c, rowsTop);
         } else {
             // 登录、确认等辅助弹层沿用其现有动作；主页面均有明确的设计版式。
             double y = 158 - m_scroll;
@@ -446,7 +489,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                     c.field(entry.field, {20, y, 353, 50});
                     y += 62;
                 } else if (!entry.action.isEmpty()) {
-                    c.button({20, y, 353, 44}, entry.title, entry.action, entry.primary);
+                    if (y + 44. >= contentTop && y < c.interactionBottom()) {
+                        c.button({20, y, 353, 44}, entry.title, entry.action, entry.primary);
+                    }
                     y += 54;
                 } else if (!entry.image.isEmpty()) {
                     c.image(entry.image, {20, y, 180, 180});
@@ -457,17 +502,36 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             }
             end = y + m_scroll + 20;
         }
+        if (trackCollection && glassCase && !m_collection->selecting && c.interactionBottom() > contentTop) {
+            // 原生底栏下保留少量封面色彩，普通底栏在裁剪边界前淡到页底色。
+            const auto start = std::max(contentTop, c.interactionBottom() - 24.);
+            auto shade = c.paper;
+            shade[3] = appleGlass ? .93 : 1.;
+            c.commands.append(QJsonArray{"vertical-mask", shade, 0, start, m_pageWidth, c.contentBottom - start,
+                                         appleGlass ? 40. : 18.});
+        }
         c.endContent();
         const auto interactionBottom = aggregateSearch
             ? contentTop + searchViewport["height"].toDouble() / m_unit : c.interactionBottom();
         m_maximum = std::max(0., end - interactionBottom);
         m_scroll = std::clamp(m_scroll, 0., m_maximum);
+        if (trackCollection) {
+            m_collectionScroll = m_scroll;
+        } else if (modal.isEmpty()) {
+            m_collectionSelecting = false;
+            m_collectionSummaryHeight = 0.;
+        }
         if (aggregateSearch) {
             c.field("compactScrollRect", {searchViewport["x"].toDouble() / m_unit, contentTop,
                 searchViewport["width"].toDouble() / m_unit, searchViewport["height"].toDouble() / m_unit});
         } else if (!songPage) {
             c.field("compactScrollRect",
                     {0, contentTop, 393, std::max(0., c.interactionBottom() - contentTop)});
+            if (savedIndex) {
+                // MouseArea 用本地坐标计算增量，手势接收范围要独立于移动的列表裁剪框。
+                c.field("savedGestureRect",
+                        {0, TopSafeInset, 393, std::max(0., c.interactionBottom() - TopSafeInset)});
+            }
         } else if (lyric && !m_songOptionsExpanded && playerModeProgress > .001) {
             const double bottom = c.fields.value("playerBounds").toObject().value("y").toDouble() / m_unit;
             c.field("compactScrollRect", {0, lyricsTop, 393, std::max(0., bottom - lyricsTop)});
@@ -493,15 +557,23 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             activeTab = QStringLiteral("discover");
         } else if (modal == "search") {
             activeTab = QStringLiteral("search");
-        } else if (modal == "saved") {
+        } else if (modal == "saved" || modal == "settings" || modal == "tuning" || qualityFromSettings ||
+                   source["savedDetail"].toBool()) {
             activeTab = QStringLiteral("saved");
-        } else if (modal == "settings" || modal == "tuning" || qualityFromSettings) {
-            activeTab = QStringLiteral("settings");
+        }
+        // 在加入共用播放器和导航栏前标记本页独有的原生按钮。
+        if (trackCollection) {
+            for (auto &surface : c.glassSurfaces) {
+                surface.collectionControl = true;
+            }
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
                source["discoverAvailable"].toBool(true));
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
+        if (!sheetColors.isEmpty()) {
+            c.setForeground(sheetColors);
+        }
         optionsSheet(c, source);
     }
     c.finish();
@@ -559,8 +631,12 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             c.rightText(remaining, 355., timeY, 10., "demibold", timeColor);
         }
         const double cy = dockTop + 86.;
-        c.icon(m_player.liked ? "heart-filled" : "heart", 48., cy - 10., 20.,
-               m_player.liked ? c.likedColor() : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
+        if (m_player.favoriteProgressTime) {
+            PlayerBar::appendFavoriteProgress(c.commands, {58., cy}, 20., c.likedColor(), *m_player.favoriteProgressTime);
+        } else {
+            c.icon(m_player.liked ? "heart-filled" : "heart", 48., cy - 10., 20.,
+                   m_player.liked ? c.likedColor() : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
+        }
         GlassPlayerBar::appendSkipIcon(c.commands, {125., cy}, 18.5, -1., {.97, .98, 1., .96});
         GlassPlayerBar::appendPlayIcon(c.commands, {196.5, cy}, 29., m_player, {.97, .98, 1., 1.});
         GlassPlayerBar::appendSkipIcon(c.commands, {268., cy}, 18.5, 1., {.97, .98, 1., .96});
@@ -597,7 +673,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         } else if (route == "search") {
             captions.append("SEARCH");
         } else {
-            captions.append("SETTINGS");
+            captions.append("ME");
         }
     }
     if (nativeTabs && !immersive) {
@@ -741,6 +817,9 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             const double x = 26 + index * (292. / (controlCount - 1));
             if (index == 2) {
                 PlayerBar::appendPlayButton(c.commands, m_player, {x + 22, top + 90}, 52, c.ink, c.paper);
+            } else if (index == 0 && m_player.favoriteProgressTime) {
+                PlayerBar::appendFavoriteProgress(c.commands, {x + 22., top + 90.}, 23., c.ink,
+                                                  *m_player.favoriteProgressTime);
             } else {
                 const auto color = index == 0 && m_player.liked && c.glass() ? c.likedColor() : c.ink;
                 c.icon(icons[index], x + 10, top + 79, 23, color);
@@ -819,7 +898,8 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     s["lyricsContentTop"] = (m_song ? m_songLayout.lyricsTop : TopSafeInset + 112.) * m_unit;
     s["archiveListY"] = m_archiveListY;
     s["archiveHeaderButton"] = m_fields.value("archiveHeaderButton");
-    s["compactScrollRect"] = m_fields.value("compactScrollRect");
+    s["compactScrollRect"] = m_fields.contains("savedGestureRect") ? m_fields.value("savedGestureRect")
+                                                                   : m_fields.value("compactScrollRect");
     s["discoverSwipeZones"] = m_discoverSwipeZones;
     QJsonObject discoverOffsets;
     for (auto it = m_discoverHorizontal.cbegin(); it != m_discoverHorizontal.cend(); ++it) {
@@ -841,7 +921,7 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
             ? m_fields.value("settingsScroll")
             : QJsonValue(QJsonValue::Null);
     if (s["compactAggregateSearch"].toBool()) {
-        s["compactInputVisible"] = true;
+        s["compactInputVisible"] = !s["searchBrowseDetail"].toBool();
         return s;
     }
     s["searchListWidth"] = 0;
@@ -884,6 +964,15 @@ bool ResponsiveHudLayout::nearEnd() const {
 
 double ResponsiveHudLayout::archiveScrollMaximum() const {
     return std::max(0., (m_archiveCount - 1) * ArchiveRowHeight);
+}
+
+QRectF ResponsiveHudLayout::scrollViewport() const {
+    if (m_archiveActive) {
+        const double bottom = m_fields.value("playerBounds").toObject().value("y").toDouble();
+        return {0., m_archiveListY, 393. * m_unit, std::max(0., bottom - m_archiveListY)};
+    }
+    const auto rect = m_fields.value(m_settings ? "settingsScroll" : "compactScrollRect").toObject();
+    return {rect["x"].toDouble(), rect["y"].toDouble(), rect["width"].toDouble(), rect["height"].toDouble()};
 }
 
 double ResponsiveHudLayout::scrollMaximum(const QString &discoverRail) const {
@@ -957,32 +1046,38 @@ bool ResponsiveHudLayout::stopFlick() {
     return true;
 }
 
-bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discoverRail) {
-    if (!m_compact || m_reduced || (!m_archiveActive && !m_fields.contains("compactScrollRect"))) {
+bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discoverRail,
+                                     std::optional<double> settingsOffset) {
+    const bool settings = settingsOffset.has_value();
+    if (!m_compact || m_reduced ||
+        (!settings && !m_archiveActive && !m_fields.contains("compactScrollRect"))) {
         return false;
     }
     m_scrollCurve.reset();
-    const double offset = scrollOffset(discoverRail);
-    const double maximum = scrollMaximum(discoverRail);
+    const double offset = settings ? *settingsOffset : scrollOffset(discoverRail);
+    const double maximum = settings ? m_settingsMaximum : scrollMaximum(discoverRail);
     if (const auto curve = HudScroll::Flick::begin(offset, maximum, stageVelocity / m_unit, m_time)) {
-        m_scrollFlick = ScrollFlick{*curve, discoverRail};
+        m_scrollFlick = ScrollFlick{*curve, discoverRail, settings};
         return true;
     }
     return false;
 }
 
-double ResponsiveHudLayout::advanceFlick() {
-    if (!m_scrollFlick || m_reduced) {
+double ResponsiveHudLayout::advanceFlick(double *settingsOffset) {
+    if (!m_scrollFlick || m_reduced || m_scrollFlick->settings != (settingsOffset != nullptr)) {
         stopFlick();
         return 0.;
     }
     const auto &flick = *m_scrollFlick;
-    const bool vertical = flick.discoverRail.isEmpty();
-    const double offset = scrollOffset(flick.discoverRail);
-    const double maximum = scrollMaximum(flick.discoverRail);
+    const bool vertical = !settingsOffset && flick.discoverRail.isEmpty();
+    const double offset = settingsOffset ? *settingsOffset : scrollOffset(flick.discoverRail);
+    const double maximum = settingsOffset ? m_settingsMaximum : scrollMaximum(flick.discoverRail);
     const double next = flick.curve.sample(m_time);
-    const double distance = std::clamp(next, 0., maximum) - offset;
-    if (distance != 0.) {
+    const double position = std::clamp(next, 0., maximum);
+    const double distance = position - offset;
+    if (settingsOffset) {
+        *settingsOffset = position;
+    } else if (distance != 0.) {
         scroll(distance * m_unit, flick.discoverRail);
     }
     if (flick.curve.finished(m_time, next, maximum)) {
@@ -1060,7 +1155,7 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
         // 封面查看页接管后收起操作面板，否则从 viewer 返回会停在铺开的操作页。
         m_songOptionsExpanded = false;
     }
-    if (action.startsWith("music:") || action.startsWith("tab:")) {
+    if (action.startsWith("music:") || action.startsWith("tab:") || action.startsWith("player:lyrics-source:")) {
         m_songOptionsExpanded = false;
     }
     if (action == "mobile:queue-modes") {
@@ -1080,7 +1175,22 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     return false;
 }
 
+// 页头收起后列表从分类控件下方滑过。近方形窗口为首行保留空间。
+double ResponsiveHudLayout::savedListTop() const {
+    return SavedCompactTop + (m_height < 500. ? 0. : SavedHeaderTravel) - m_scroll;
+}
+
+double ResponsiveHudLayout::savedViewportTop() const {
+    return std::max(SavedCompactTop, savedListTop());
+}
+
 QPair<int, int> ResponsiveHudLayout::resultWindow(int count, bool search, bool gallery, bool liked) const {
+    if (!search && m_savedOverview) {
+        const double top = savedListTop();
+        const int first = std::clamp(int(std::floor((savedViewportTop() - top) / SavedRowHeight)), 0, count);
+        const int last = std::clamp(int(std::ceil((m_height - top) / SavedRowHeight)), first, count);
+        return {first, last};
+    }
     const double top = search ? 266 : liked ? 413 : gallery ? 211 : 294;
     const int columns = gallery ? 2 : 1;
     const double stride = gallery ? 224 : 68;

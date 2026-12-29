@@ -248,10 +248,17 @@ struct AppleMusicImportBackend: PlaylistImportBackend {
         onProgress: @Sendable (Int, String) -> Void = { _, _ in }
     ) async throws -> PlaylistWriteResult {
         try await ensureCloudLibraryAvailable()
+#if os(macOS)
+        let item = try await LibraryWrites.createPlaylist(name: name, description: description)
+        let id = item.text("id")
+        let result = try await appendToPlaylist(playlistID: id, candidates: candidates, onProgress: onProgress)
+        return PlaylistWriteResult(playlistID: id, playlistName: name,
+            succeededCount: result.succeededCount, failed: result.failed)
+#else
         let library = MusicLibrary.shared
         var playlist = try await library.createPlaylist(name: name, description: description)
         let rawPlaylistID = playlist.id.rawValue
-        Resources.recordCreation(rawPlaylistID)
+        LibraryWrites.recordCreation(playlist)
 
         var succeeded = 0
         var processed = 0
@@ -328,6 +335,7 @@ struct AppleMusicImportBackend: PlaylistImportBackend {
             succeededCount: succeeded,
             failed: failed
         )
+#endif
     }
 
     func appendToPlaylist(
@@ -337,15 +345,17 @@ struct AppleMusicImportBackend: PlaylistImportBackend {
     ) async throws -> BatchWriteResult {
         try await ensureCloudLibraryAvailable()
         let rawPlaylistID = try Resources.rawPlaylistID(playlistID)
-        let library = MusicLibrary.shared
 
         var succeeded = 0
         var processed = 0
         var failed = [FailedWriteEntry]()
         var writtenIDs = Set<String>()
         var libraryCandidateIDs = [String]()
+#if os(iOS)
+        let library = MusicLibrary.shared
         var cachedNativePlaylist: Playlist?
         var triedNativeLookup = false
+#endif
 
         for start in stride(from: 0, to: candidates.count, by: Self.playlistWriteChunkSize) {
             try Task.checkCancellation()
@@ -392,7 +402,7 @@ struct AppleMusicImportBackend: PlaylistImportBackend {
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch let restError {
-                        var addedNatively = false
+#if os(iOS)
                         if !triedNativeLookup {
                             triedNativeLookup = true
                             cachedNativePlaylist = try? await LibraryWrites.nativePlaylist(playlistID)
@@ -409,19 +419,20 @@ struct AppleMusicImportBackend: PlaylistImportBackend {
                                 writtenIDs.insert(candidate.catalogId)
                                 libraryCandidateIDs.append(candidate.catalogId)
                                 succeeded += 1
-                                addedNatively = true
+                                processed += 1
+                                onProgress(processed, candidate.title)
+                                continue
                             } catch is CancellationError {
                                 throw CancellationError()
                             } catch {
                                 // 原生兜底同样失败时记录原始错误，避免掩盖 REST 失败原因。
                             }
                         }
-                        if !addedNatively {
-                            failed.append(FailedWriteEntry(
-                                candidate: candidate,
-                                message: restError.localizedDescription
-                            ))
-                        }
+#endif
+                        failed.append(FailedWriteEntry(
+                            candidate: candidate,
+                            message: restError.localizedDescription
+                        ))
                     }
                     processed += 1
                     onProgress(processed, candidate.title)
@@ -471,7 +482,11 @@ struct AppleMusicImportBackend: PlaylistImportBackend {
     private func ensureCloudLibraryAvailable() async throws {
         let subscription = try await MusicSubscription.current
         guard subscription.hasCloudLibraryEnabled else {
+#if os(macOS)
+            throw MusicFailure.message("请先在“音乐 → 设置 → 通用”中开启“同步资料库”。")
+#else
             throw MusicFailure.message("请先在系统“设置 → App → 音乐”中开启“同步资料库”，再执行写入。")
+#endif
         }
     }
 

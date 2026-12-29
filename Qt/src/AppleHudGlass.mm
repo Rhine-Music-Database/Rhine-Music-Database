@@ -279,6 +279,7 @@ struct Panel {
 #ifdef Q_OS_IOS
     UIViewPropertyAnimator *effectAnimator = nil;
     bool effectStartsVisible = false;
+    bool collectionControl = false;
 #endif
 };
 
@@ -526,7 +527,8 @@ void paintContent(CALayer *layer, const QRectF &bounds, const QJsonArray &comman
 API_AVAILABLE(ios(26.0))
 void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduced) {
     auto *glass = (UIVisualEffectView *)panel.glass;
-    const double opacity = surface.opacity;
+    // 页面交叉淡化时保留完整材质，透明度只在外层视图应用一次。
+    const double opacity = surface.fadeAsGroup ? 1. : surface.opacity;
     // 资料库工具栏来回切换时共用同一个交互动画。换向只改变进度，
     // 避免在同一拍为每枚胶囊拆除和重建 UIKit 材质树。
     const bool visible = opacity > 0.;
@@ -569,6 +571,14 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         removePanel(panel);
         return;
     }
+#ifdef Q_OS_IOS
+    // extras 按绘制顺序分配。跨页时同一槽位可能从资料库工具栏变成歌单返回键，
+    // 不能把前一页正在交互淡出的 UIGlassEffect 连同动画一起交给新控件。
+    if (panel.container && panel.collectionControl != surface.collectionControl) {
+        removePanel(panel);
+    }
+    panel.collectionControl = surface.collectionControl;
+#endif
     if (!panel.container) {
         createPanel(panel, target, interactive);
         if (timings) {
@@ -583,8 +593,13 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.container.alphaValue = surface.opacity;
     }
 #else
-    if (panel.foreground.opacity != float(surface.opacity)) {
-        panel.foreground.opacity = surface.opacity;
+    const CGFloat groupAlpha = surface.fadeAsGroup ? surface.opacity : 1.;
+    const float foregroundOpacity = surface.fadeAsGroup ? 1.f : float(surface.opacity);
+    if (panel.container.alpha != groupAlpha) {
+        panel.container.alpha = groupAlpha;
+    }
+    if (panel.foreground.opacity != foregroundOpacity) {
+        panel.foreground.opacity = foregroundOpacity;
     }
 #endif
 
@@ -1039,7 +1054,8 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
         !state["lyricsMode"].toBool()) {
         while (retained < m_state->extras.size() && retained < 4) {
             auto &panel = m_state->extras[retained];
-            if (panel.bounds.height() > 64. || panel.bounds.width() > 400. || !panel.images.isEmpty()) {
+            if (panel.collectionControl || panel.bounds.height() > 64. || panel.bounds.width() > 400. ||
+                !panel.images.isEmpty()) {
                 break;
             }
             if (!panel.container.hidden) {

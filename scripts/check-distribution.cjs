@@ -1,6 +1,7 @@
 // 核对实际桌面应用和播放服务。静态 SDK 不会出现在动态库清单里，同时检查业务入口和随包文件。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { readDistribution } = require('./distribution.cjs');
 const layout = require('./app-layout.cjs');
@@ -50,7 +51,30 @@ function checkBinary(file, updater) {
 }
 
 checkBinary(layout.executable, config.updater);
-checkBinary(service, false);
+if (config.profile === 'appstore') {
+    assert(mac && !config.updater && !config.sentry, 'Unexpected Mac App Store profile');
+    for (const file of [
+        service, 'Contents/Helpers/RhinePlaybackService.app', 'Contents/MacOS/RhinePlaybackService',
+        'Contents/Resources/MusicBridge', 'Contents/PlugIns/multimedia/libffmpegmediaplugin.dylib',
+        'Contents/MacOS/crashpad_handler', 'Contents/Resources/MockLibrary.json', 'Contents/Resources/EchoTone.wav',
+    ]) {
+        assert(!fs.existsSync(path.join(app, file)), `Unexpected store payload: ${file}`);
+    }
+    for (const file of ['PrivacyInfo.xcprivacy', 'slots.json', 'fonts/HarmonyOS_Sans_SC_Regular.ttf']) {
+        assert(fs.existsSync(path.join(app, layout.resourceDirectory, file)), `Missing store resource: ${file}`);
+    }
+    const info = JSON.parse(execFileSync('plutil', [
+        '-convert', 'json', '-o', '-', path.join(app, 'Contents/Info.plist'),
+    ]));
+    assert(info.NSAppleMusicUsageDescription && !info.CFBundleDocumentTypes && !info.UIBackgroundModes);
+    const libraries = execFileSync('otool', ['-L', path.join(app, layout.executable)], { encoding: 'utf8' });
+    assert.match(libraries, /MusicKit\.framework/);
+    assert.match(libraries, /MetalFX\.framework/);
+    // otool 首行是待检查文件自身的路径，仅检查缩进的依赖行。
+    assert.doesNotMatch(libraries, /^\s+(?:.*NodeMobile|.*Sentry|\/Users\/)/m);
+} else {
+    checkBinary(service, false);
+}
 const helpers = mac
     ? ['Contents/MacOS/sentry-crash', 'Contents/Resources/Sentry-LICENSE']
     : ['sentry-crash.exe', 'sentry-wer.dll', 'Sentry-LICENSE'];

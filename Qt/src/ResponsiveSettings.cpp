@@ -497,18 +497,19 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         animate();
     }
     double titleLeft = Left;
-    if (!page.showCategories) {
+    if (!page.showCategories || source["modal"] == "settings") {
         titleLeft = 10. + touchSize + 2.;
         const auto bounds = c.textBounds(title, c.glass() ? 27. : 23., 356. - titleLeft,
                                          c.glass() ? "bold" : "demibold");
         const double centerY = 66. + bounds.center().y();
         const QRectF back{10., centerY - touchSize / 2., touchSize, touchSize};
-        const auto route = page.searching                ? QStringLiteral("settings:clear-search")
+        const auto route = page.showCategories           ? QStringLiteral("saved")
+                           : page.searching              ? QStringLiteral("settings:clear-search")
                            : source["modal"] == "tuning" ? QStringLiteral("settings")
                                                          : QStringLiteral("settings:index");
-        const auto label = page.searching                ? QStringLiteral("退出搜索")
-                           : source["modal"] == "tuning" ? QStringLiteral("返回设置")
-                                                         : QStringLiteral("返回设置");
+        const auto label = page.showCategories ? QStringLiteral("返回我的")
+                           : page.searching    ? QStringLiteral("退出搜索")
+                                               : QStringLiteral("返回设置");
         if (page.focus == route) {
             c.border({14., centerY - 16., 32., 32.}, c.amber);
         }

@@ -18,6 +18,9 @@ class LyricsController : public QObject {
     bool hasNeteaseLyrics() const;
     QString localSource = "auto";
     QString sirenSource = "siren";
+    QString appleSource = "auto";
+    static const QList<QPair<QString, QString>> &appleSources();
+    static bool canSelectSource(const QString &provider);
     void sync(double positionMs);
     void adjustOffset(double deltaMs);
     void resetOffset();
@@ -84,6 +87,7 @@ class LyricsController : public QObject {
     QJsonArray m_cache;
     QJsonObject m_localSources;
     QJsonObject m_sirenSources;
+    QJsonObject m_appleSources;
     bool remoteCommand(const QString &method, QJsonObject arguments = {});
     void rebuildProviders();
     MusicApi &api(const QString &provider);

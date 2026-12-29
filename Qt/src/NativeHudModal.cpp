@@ -70,6 +70,8 @@ QString modalSubtitle(const QString &modal, const MusicLibrary &music) {
 
 /** 弹窗共用一次绘制栈与命中表，关闭曲线结束后才释放当前面板。 */
 void NativeHud::modalDraw(double width) {
+    // modalDraw 期间绘制出的轨道才属于模态层；draw() 在 modalDraw 之前绘制的底层页仍是非模态。
+    QScopedValueRollback<bool> modalLayer(m_drawingModal, true);
     if (spotlightSearchOpen()) {
         drawSpotlight(width);
         return;
@@ -319,8 +321,12 @@ void NativeHud::paintModal(double width, bool glass) {
             fill(bounds.x(), bounds.y(), bounds.width(), bounds.height(),
                  dark ? QJsonArray{0.15, 0.15, 0.15, 1} : QJsonArray{0.929, 0.922, 0.894, 1});
         }
-        const auto &fields = MusicData::trackSortFields();
-        const QStringList labels{"默认排序", "按歌曲名排序", "按专辑名排序", "按歌手名排序"};
+        auto fields = MusicData::trackSortFields();
+        QStringList labels{"默认排序", "按歌曲名排序", "按专辑名排序", "按歌手名排序"};
+        if (music.directory && !music.directory->manualOrder.isEmpty()) {
+            fields.append("manual");
+            labels.append("本机顺序");
+        }
         for (int index = 0; index < fields.size(); ++index) {
             const auto label = (detailSort == fields[index] ? QString("✓ ") : QString()) + labels[index];
             button(label, bounds.x() + 8, bounds.y() + 8 + index * 42, bounds.width() - 16, 42,
@@ -340,39 +346,29 @@ void NativeHud::paintModal(double width, bool glass) {
         hits = {};
         m_modalControls = true;
         const bool isSirenTrack = music.player.current.value("provider") == "siren";
-        const QStringList sources = [&] {
-            if (isSirenTrack) {
-                return QStringList{"siren", "netease"};
-            }
-            QStringList values{"auto", "local"};
+        const bool isAppleTrack = music.player.current.value("provider") == "apple";
+        QList<QPair<QString, QString>> sources;
+        auto activeSource = music.player.lyrics.localSource;
+        if (isAppleTrack) {
+            sources = LyricsController::appleSources();
+            activeSource = music.player.lyrics.appleSource;
+        } else if (isSirenTrack) {
+            sources = {{"siren", "塞壬唱片"}, {"netease", "网易云音乐"}};
+            activeSource = music.player.lyrics.sirenSource;
+        } else {
+            sources = {{"auto", "自动（本地优先）"}, {"local", "本地歌词"}};
             const auto &registry = ProviderRegistry::instance();
             for (const auto &id : registry.ids()) {
                 if (id != "local" && registry.capability(id, "lyrics", false)) {
-                    values.append(id);
+                    sources.append({id, registry.name(id)});
                 }
             }
-            return values;
-        }();
-        const QStringList labels = [&] {
-            if (isSirenTrack) {
-                return QStringList{QStringLiteral("塞壬唱片"), QStringLiteral("网易云音乐")};
-            }
-            QStringList values{"自动（本地优先）", "本地歌词"};
-            const auto &registry = ProviderRegistry::instance();
-            for (const auto &id : registry.ids()) {
-                if (id != "local" && registry.capability(id, "lyrics", false)) {
-                    values.append(registry.name(id));
-                }
-            }
-            return values;
-        }();
-        const auto activeSource =
-            isSirenTrack ? music.player.lyrics.sirenSource : music.player.lyrics.localSource;
+        }
         for (int index = 0; index < sources.size(); ++index) {
-            const auto label =
-                (activeSource == sources[index] ? QStringLiteral("✓ ") : QString()) + labels[index];
+            const auto &[id, name] = sources.at(index);
+            const auto label = (activeSource == id ? QStringLiteral("✓ ") : QString()) + name;
             button(label, bounds.x() + 10, bounds.y() + 11 + index * 42, bounds.width() - 20, 42,
-                   "player:lyrics-source:" + sources[index], 15);
+                   "player:lyrics-source:" + id, 15);
         }
         if (PlatformFeatures::ExternalPlugins && isSirenTrack && !lyricsSourceNotice.isEmpty()) {
             limited(lyricsSourceNotice, bounds.x() + 14, bounds.y() + 110, 13, bounds.width() - 28);
@@ -508,35 +504,59 @@ void NativeHud::modalBody(double x, double y, double usable) {
                "confirm:yes", 16);
         button("取消", x + 270, y + 450, 150, 45, "close-modal", 16);
     } else if (modal == "playlist-picker") {
-        text("选择我的歌单", x + 53, y + 240, 18);
-        const auto canAdd = [&music](QJsonValue entry) {
+        const bool batch = m_collectionEdit.selecting && sameCollection();
+        const auto prefix = batch ? QStringLiteral("playlist:pick:") : QStringLiteral("music:playlist-pick:");
+        const auto title = batch ? QStringLiteral("将 %1 首收藏到歌单").arg(m_collectionEdit.checked.size())
+                                 : QStringLiteral("选择我的歌单");
+        text(title, x + 53, y + 240, 18);
+        const auto canAdd = [&music, batch](QJsonValue entry) {
             const auto value = entry.toObject();
+            if (batch && music.current["kind"] == "playlist" && value["id"] == music.current["id"]) {
+                return false;
+            }
             return music.isAppleMusic() ? value["canAddTracks"].toBool() : music.canEditPlaylist(value);
         };
         if (std::none_of(music.lists[2].begin(), music.lists[2].end(), canAdd)) {
             text("暂无可编辑的自建普通歌单，请先创建歌单。", x + 53, y + 320, 16);
         }
-        for (int index = 0; index < 7 && listOffset + index < music.lists[2].size(); ++index) {
+        // 竖屏由外层连续列表裁剪，不嵌入桌面分页与轨道。
+        if (m_contentSink) {
+            for (const auto &entry : music.lists[2]) {
+                if (canAdd(entry)) {
+                    const auto value = entry.toObject();
+                    m_contentSink->action(value["title"].toString(),
+                                          prefix + value["id"].toString());
+                }
+            }
+            m_contentSink->text(music.status);
+            return;
+        }
+        const int pickerMax = std::max(0, int(music.lists[2].size()) - 7);
+        const double pickerShift = m_pickerRowScroll.sync(listOffset, 60., pickerMax);
+        const QRectF pickerClip(x + 53, y + 290, usable - 106, 7 * 60.);
+        const auto pickerFirstHit = hits.size();
+        const int pickerRows = 7 + (pickerShift > 1e-6 ? 1 : 0);
+        save();
+        clip(pickerClip.x(), pickerClip.y(), pickerClip.width(), pickerClip.height());
+        for (int index = 0; index < pickerRows && listOffset + index < music.lists[2].size(); ++index) {
             const auto value = music.lists[2].at(listOffset + index).toObject();
             if (!canAdd(value)) {
                 continue;
             }
-            button(fit(value["title"].toString(), 18, usable - 106), x + 53, y + 290 + index * 60,
-                   usable - 106, 52, "music:playlist-pick:" + value["id"].toString(), 18);
+            button(fit(value["title"].toString(), 18, usable - 106), x + 53,
+                   y + 290 + index * 60 - pickerShift, usable - 106, 52,
+                   prefix + value["id"].toString(), 18);
         }
+        restore();
+        HudScroll::clipHits(hits, pickerFirstHit, pickerClip);
+        drawRail(HudRail::Picker, {pickerClip.right() + 12, pickerClip.top(), 2, pickerClip.height()},
+                 pickerMax * 60., m_pickerRowScroll.position, 60.);
         button("↑ 上一页", x + usable - 330, y + 758, 120, 32, "music:picker-prev", 12);
         button("下一页 ↓", x + usable - 190, y + 758, 120, 32, "music:picker-next", 12);
         limited(music.status, x + 53, y + 775, 12, usable - 420);
     } else if (modal == "playlist-form") {
-        if (m_contentSink) {
-            m_contentSink->field("account", formKind == "create" ? "歌单名称" : "新歌单名称");
-            m_contentSink->field("submit", "提交歌单");
-        }
         text(formKind == "create" ? "歌单名称" : "新歌单名称", x + 53, y + 240, 15);
-        const auto maximum = ProviderRegistry::instance()
-                                 .descriptor(music.provider)["library"]
-                                 .toObject()["playlistNameMaxLength"]
-                                 .toInt(100);
+        const auto maximum = music.playlistNameMaxLength();
         text(QStringLiteral("1–%1 字 / 按 ENTER 提交").arg(maximum), x + 53, y + 420, 12);
         limited(music.status, x + 53, y + 775, 12, usable - 106);
     } else if (modal == "local") {
@@ -694,20 +714,9 @@ void NativeHud::pluginsPanel(double x, double y, double width) {
         HudScroll::clipHits(hits, int(firstMarketHit), marketViewport);
     }
 
-    auto railTrack = ink();
-    railTrack[3] = 0.10;
-    auto railThumb = ink();
-    railThumb[3] = 0.45;
-    const auto marketRailTrack =
-        QRectF(marketRight - 8, marketViewport.top() + 8, 3, marketViewport.height() - 16);
-    const auto marketRail = HudScroll::rail(marketRailTrack, double(market.size()) * PluginMarketRowHeight,
-                                            marketViewport.height(), pluginMarketScroll, 30.);
-    fill(marketRailTrack.x(), marketRailTrack.y(), marketRailTrack.width(), marketRailTrack.height(),
-         railTrack);
-    if (marketRail.visible) {
-        fill(marketRail.thumb.x(), marketRail.thumb.y(), marketRail.thumb.width(), marketRail.thumb.height(),
-             railThumb);
-    }
+    drawRail(HudRail::PluginMarket,
+             {marketRight - 8, marketViewport.top() + 8, 3, marketViewport.height() - 16},
+             market.size() * PluginMarketRowHeight - marketViewport.height(), pluginMarketScroll);
 
     const auto installedViewport =
         QRectF(installedLeft, y + PluginListTop, columnWidth - 18, PluginListBottom - PluginListTop);
@@ -764,17 +773,9 @@ void NativeHud::pluginsPanel(double x, double y, double width) {
         HudScroll::clipHits(hits, int(firstInstalledHit), installedViewport);
     }
 
-    const auto installedRailTrack =
-        QRectF(installedRight - 8, installedViewport.top() + 8, 3, installedViewport.height() - 16);
-    const auto installedRail =
-        HudScroll::rail(installedRailTrack, double(installed.size()) * PluginInstalledRowHeight,
-                        installedViewport.height(), pluginInstalledScroll, 30.);
-    fill(installedRailTrack.x(), installedRailTrack.y(), installedRailTrack.width(),
-         installedRailTrack.height(), railTrack);
-    if (installedRail.visible) {
-        fill(installedRail.thumb.x(), installedRail.thumb.y(), installedRail.thumb.width(),
-             installedRail.thumb.height(), railThumb);
-    }
+    drawRail(HudRail::PluginInstalled,
+             {installedRight - 8, installedViewport.top() + 8, 3, installedViewport.height() - 16},
+             installed.size() * PluginInstalledRowHeight - installedViewport.height(), pluginInstalledScroll);
 
     QString footer = pluginManagerMessage;
     if (footer.isEmpty()) {
@@ -1033,7 +1034,7 @@ void NativeHud::qualityPanel(double x, double y, double width) {
             return;
         }
         text("当前播放 · " + actual, left, y + 195, 18, "demibold");
-        text("设置 → App → 音乐 → 音频质量", left, y + 239, 15, "demibold");
+        text(PlatformFeatures::MusicQualityPath, left, y + 239, 15, "demibold");
         double top = y + 280;
         for (const auto &option : model.options) {
             rule(left, top, usable, 0.25);

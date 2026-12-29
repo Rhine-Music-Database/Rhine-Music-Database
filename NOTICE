@@ -151,11 +151,6 @@ Qt 6 Core / Gui / Qml / Quick / Network / Multimedia 通过官方 Qt 安装包�
 
 Qt 6.8.3 的 LGPL v3 与 GPL v3 完整文本保留在 licenses/Qt/；来源为 https://github.com/qt/qtbase/tree/v6.8.3/LICENSES 。构建时同时保留实际 Qt SDK 提供的许可证。
 
-Optional alternative audio matching uses the unchanged @unblockneteasemusic/server
-0.28.0 dependency from the locked API package (LGPL-3.0-only).
-Source: https://github.com/UnblockNeteaseMusic/server
-Its source and licenses are preserved in the packaged dependency directory.
-
 ## FFmpeg
 
 Linux 部署包随附自编的 FFmpeg：Qt 6 Multimedia 的 FFmpeg 后端只用于音频解码，而发行版 libavcodec

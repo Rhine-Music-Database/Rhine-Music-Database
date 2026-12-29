@@ -40,6 +40,7 @@ layout(std140, binding = 0) uniform GlobalBlock {
     vec4 opticalLight;
     vec4 emissionColor;
     vec4 normalParams;
+    vec4 archiveHoverLight;
 #ifdef RHINE_SINGLE_PASS_MOTION
     // 运动矢量随主渲染单趟输出所需的两台相机矩阵；顺序必须与 C++ 侧 Globals 尾部一致。
     mat4 previousViewProjection;
@@ -64,8 +65,24 @@ float srgb(float v) {
 vec3 linearColor(vec3 v) {
     return vec3(srgb(v.x), srgb(v.y), srgb(v.z));
 }
-// 每个图块只存文字覆盖率。选中位与边缘淡出权重随实例提交，滚动高亮和淡出不触发图块重绘。
 #ifdef RHINE_SURFACE_FRAGMENT
+// 资料库相邻排的柔光。沿唱片排列方向扩散，在架位边界内收束，不染亮前景遮挡物。
+vec3 archiveHoverGlow(vec3 color, vec3 world) {
+    if (archiveHoverLight.z <= 0.0) {
+        return color;
+    }
+    vec2 offset = world.xz - archiveHoverLight.xy;
+    float edge = 1.0 - smoothstep(2.3, 2.65, abs(offset.x));
+    float halo = exp2(-dot(offset * vec2(0.07, 0.14), offset));
+    // 暗部提高基础照度并保留材质明暗差，浅色亮面通过暖色反射区分悬停排。
+    vec3 tint = mix(vec3(1.0, 0.76, 0.46), vec3(0.46, 0.75, 1.0), archiveHoverLight.w);
+    float luminance = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+    vec3 night = color + tint * (0.14 + 0.85 * luminance) / (1.0 + 2.0 * luminance);
+    vec3 day = color * vec3(1.0, 0.70, 0.32) + vec3(0.62, 0.28, 0.08);
+    return mix(color, mix(day, night, g.viewport.z), archiveHoverLight.z * edge * halo);
+}
+
+// 每个图块只存文字覆盖率。选中位与边缘淡出权重随实例提交，滚动高亮和淡出不触发图块重绘。
 vec4 archiveHudColor(sampler2D atlas, float state, float fade, vec2 uv, float opacity) {
     float row = mod(floor(state + 0.5), 8.0);
     vec2 atlasSize = vec2(textureSize(atlas, 0));

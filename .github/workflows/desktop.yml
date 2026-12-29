@@ -14,6 +14,18 @@ on:
         required: false
       SENTRY_AUTH_TOKEN:
         required: false
+      APPLE_DEVELOPER_ID_P12_BASE64:
+        required: false
+      APPLE_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      APPLE_NOTARY_KEY_BASE64:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_NOTARY_ISSUER_ID:
+        required: false
+      RHINE_TEAM_ID:
+        required: false
 
 permissions:
   contents: read
@@ -38,6 +50,8 @@ jobs:
             node-platform: darwin-arm64
             artifact: macOS-arm64
             distribution: '*.zip'
+            # 正式发布包含 Apple 公证等待时间，保留充足余量。
+            timeout: 60
           - name: Linux x86_64
             os: ubuntu-24.04
             qt-arch: linux_gcc_64
@@ -192,9 +206,12 @@ jobs:
           # 探测后端，缺头文件会静默跳过 FSR3 的 Vulkan 实现。
           # gcc/g++/binutils 不是多余的：镜像默认预装，但 LTO 是硬需求（插件在 gcc 包里、
           # gcc-ar/gcc-ranlib 也来自它），写进依赖清单才不会因为镜像裁剪工具链而静默失效。
+          # Linux 的 Qt offscreen 平台在 xlib+OpenGL 下通过 GLX 建立上下文：测试阶段需 xvfb-run
+          # 提供 DISPLAY（xauth 做显示认证），libgl1-mesa-dri 提供无物理 GPU 时的 Mesa 软件光栅。
           sudo apt-get install --yes --no-install-recommends \
             cmake ninja-build file gcc g++ binutils libgl1-mesa-dev libxkbcommon-dev \
-            libxkbcommon-x11-0 libxcb-cursor0 libvulkan-dev fontconfig fonts-noto-cjk
+            libxkbcommon-x11-0 libxcb-cursor0 libvulkan-dev fontconfig fonts-noto-cjk \
+            xvfb xauth libgl1-mesa-dri
           # 裁剪的 MiSans 不含韩文字形，歌词通过 Qt 的系统字体回退绘制。
           # --no-install-recommends 不会自动带上 CJK 字体，需显式安装并刷新缓存。
           fc-cache -f
@@ -321,20 +338,118 @@ jobs:
                   github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) &&
                 secrets.RHINE_SENTRY_DSN || '' }}
           RHINE_SENTRY_ENVIRONMENT: ${{ inputs.release_version != '' && (vars.RHINE_SENTRY_ENVIRONMENT || 'production') || 'development' }}
+      # 仅在正式发布时导入签名证书与公证 API Key，避免普通推送或 PR 访问敏感凭据。
+      - name: Import macOS signing and notarization credentials
+        if: runner.os == 'macOS' && inputs.release_version != ''
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APPLE_DEVELOPER_ID_P12_BASE64" ]]; then
+            echo "::notice::APPLE_DEVELOPER_ID_P12_BASE64 is not configured; skipping macOS signing and notarization"
+            exit 0
+          fi
+          for var in APPLE_DEVELOPER_ID_P12_PASSWORD APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [[ -z "${!var}" ]]; then
+              echo "::error::Missing required macOS signing or notarization secret: $var"
+              exit 1
+            fi
+          done
+          keychain_path="$RUNNER_TEMP/rhine-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          p12_path="$RUNNER_TEMP/rhine-signing.p12"
+          key_path="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_DEVELOPER_ID_P12_BASE64" | base64 --decode > "$p12_path"
+          printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 --decode > "$key_path"
+          chmod 600 "$p12_path" "$key_path"
+          security create-keychain -p "$keychain_password" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_password" "$keychain_path"
+          security import "$p12_path" -P "$APPLE_DEVELOPER_ID_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain_path"
+          security list-keychains -d user -s "$keychain_path"
+          security default-keychain -d user -s "$keychain_path"
+          echo "RHINE_SIGNING_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
+          echo "RHINE_NOTARY_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+          echo "RHINE_MACOS_NOTARIZE=1" >> "$GITHUB_ENV"
       # Linux 在 build 中已生成 AppImage。先封装桌面交付文件，再启动可能写入运行数据的测试。
       - name: Create distribution
         if: runner.os != 'Linux'
-        run: npm run share
+        shell: bash
+        env:
+          RHINE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          RHINE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          RHINE_TEAM_ID: ${{ secrets.RHINE_TEAM_ID }}
+        run: |
+          if [ "${RHINE_MACOS_NOTARIZE:-}" = "1" ]; then
+            npm run share -- --notarize
+          else
+            npm run share
+          fi
+      - name: Clean up macOS signing credentials
+        if: always() && runner.os == 'macOS' && inputs.release_version != ''
+        shell: bash
+        run: |
+          if [ -n "${RHINE_SIGNING_KEYCHAIN:-}" ]; then
+            security delete-keychain "$RHINE_SIGNING_KEYCHAIN" || true
+          fi
+          rm -f "$RUNNER_TEMP/rhine-signing.p12" "$RUNNER_TEMP/AuthKey.p8"
       - name: Check plugin SDK contract (report-only)
         if: runner.os == 'Linux'
         continue-on-error: true
         run: npm run check:contract-freeze
+      - name: Restore test timings and recent results
+        id: test-history
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            output/test-history/
+            output/qt-build/Testing/Temporary/CTestCostData.txt
+          key: test-history-v1-${{ matrix.artifact }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-history-v1-${{ matrix.artifact }}-
       - name: Test and verify distribution
         shell: bash
         run: |
           node scripts/check-distribution.cjs --expect default
           node scripts/check-packaged-core.cjs
-          npm test
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a npm test
+          else
+            npm test
+          fi
+      - name: Save timings including failed tests
+        if: always() && !cancelled() && steps.test-history.outputs.cache-primary-key != '' && hashFiles('output/test-results/ctest.json') != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          key: ${{ steps.test-history.outputs.cache-primary-key }}
+          path: |
+            output/test-history/
+            output/qt-build/Testing/Temporary/CTestCostData.txt
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.artifact }}
+          path: output/test-results/
+          if-no-files-found: warn
+      - name: Build and verify Mac App Store distribution
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          QT_ROOT: ${{ env.QT_ROOT_DIR }}
+          RHINE_DISTRIBUTION: appstore
+        run: |
+          npm run build
+          node scripts/check-distribution.cjs output/appstore/mac-build "output/appstore/RHINE MUSIC DATABASE.app"
+          codesign --verify --deep --strict "output/appstore/RHINE MUSIC DATABASE.app"
       - name: Upload Sentry debug symbols
         if: inputs.release_version != '' && (runner.os == 'Windows' || runner.os == 'macOS')
         shell: bash
@@ -392,11 +507,20 @@ jobs:
           cache: true
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check MusicKit mock, lyrics and playback
+      - name: Check MusicKit creation records, mock, lyrics and playback
         shell: bash
         run: |
-          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
-          "$RUNNER_TEMP/MusicKitChecks"
+          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
+          python3 scripts/testing/run-suite.py "MusicKit 模拟服务" "$RUNNER_TEMP/MusicKitChecks"
+          swiftc Qt/appstore/MusicKit/{Resources,MusicService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitResourceChecks"
+          python3 scripts/testing/run-suite.py "MusicKit 资源与播放" "$RUNNER_TEMP/MusicKitResourceChecks"
+      - name: Upload Swift test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-ios
+          path: output/test-results/
+          if-no-files-found: warn
       - name: Prepare iOS DSP compiler
         run: rustup target add aarch64-apple-ios
       - name: Build and audit unsigned IPA

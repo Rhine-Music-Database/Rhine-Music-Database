@@ -586,14 +586,12 @@ FocusScope {
                 font.pixelSize: Math.round(desk.size * 1.85)
                 font.weight: Font.DemiBold
             }
-            Flickable {
+            PanelFlickable {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 contentWidth: width
                 contentHeight: options.implicitHeight + 2
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
                 ColumnLayout {
                     id: options
                     width: parent.width - 14
@@ -1586,14 +1584,12 @@ FocusScope {
                     color: desk.ink
                     implicitHeight: 2
                 }
-                Flickable {
+                PanelFlickable {
                     Layout.fillHeight: true
                     Layout.fillWidth: true
                     contentWidth: width
                     contentHeight: audioSettings.implicitHeight
-                    boundsBehavior: Flickable.StopAtBounds
                     clip: true
-                    ScrollBar.vertical: ScrollBar {}
                     ColumnLayout {
                         id: audioSettings
                         width: parent.width - 12

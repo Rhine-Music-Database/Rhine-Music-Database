@@ -145,6 +145,10 @@ int indexOfId(const QJsonArray &values, const QString &id) {
 }
 
 int cursor(const QJsonArray &songs, const QJsonArray &ids) {
+    // 已返回完整列表时，末曲可能也出现在前面，不能回退到它第一次出现的位置。
+    if (songs.size() == ids.size()) {
+        return int(songs.size());
+    }
     const auto index = songs.isEmpty() ? -1 : indexOf(ids, songs.last().toObject()["id"]);
     return index < 0 ? int(songs.size()) : index + 1;
 }

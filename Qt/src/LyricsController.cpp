@@ -1,4 +1,7 @@
 #include "LyricsController.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleMusic.h"
+#endif
 #include <QCryptographicHash>
 #include "ProviderRegistry.h"
 #include <QDateTime>
@@ -329,6 +332,7 @@ void LyricsController::clear() {
 void LyricsController::clearCache(StorageCoordinator::Completion done) {
 #ifdef RHINE_MUSICKIT
     m_host->appleResponses.clear();
+    AppleMusic::control("clearLyricMatches", 0);
 #endif
     ++m_cacheGeneration;
     const auto entries = m_cache.size();
@@ -415,7 +419,20 @@ void LyricsController::loadCandidateCover(const Pending &pending, const QJsonObj
         valid(pending));
 }
 
-/** 本地与塞壬歌曲的歌词来源选择。 */
+/** 仅正式 MusicKit 路径提供在线歌词来源，离线测试模式不发起第三方查询。 */
+const QList<QPair<QString, QString>> &LyricsController::appleSources() {
+    static const QList<QPair<QString, QString>> sources{
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+        {"auto", "自动"}, {"netease", "网络来源"}, {"amll", "AMLL"}, {"lrclib", "LRCLIB"}
+#endif
+    };
+    return sources;
+}
+
+bool LyricsController::canSelectSource(const QString &provider) {
+    return provider == "local" || provider == "siren" || (provider == "apple" && !appleSources().isEmpty());
+}
+
 void LyricsController::selectLocalSource(const QJsonObject &track, const QString &source) {
     if (remoteCommand("source", {{"track", track}, {"source", source}})) {
         return;
@@ -423,6 +440,18 @@ void LyricsController::selectLocalSource(const QJsonObject &track, const QString
     const auto provider = track["provider"].toString();
     const auto trackId = track["id"].toString();
     if (trackId.isEmpty()) {
+        return;
+    }
+    if (provider == "apple") {
+        const auto &sources = appleSources();
+        if (std::none_of(sources.begin(), sources.end(), [&](const auto &entry) { return entry.first == source; })) {
+            return;
+        }
+        if (m_appleSources.size() >= 200 && !m_appleSources.contains(trackId)) {
+            m_appleSources = {};
+        }
+        m_appleSources[trackId] = source;
+        load(track, true);
         return;
     }
     if (provider == "siren") {
@@ -469,16 +498,18 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
     if (track["provider"] != "apple" || track["kind"] != "song") {
         return;
     }
-    const auto request = newLoad(track, "apple");
+    appleSource = m_appleSources.value(track["id"].toString()).toString("auto");
+    const auto request = newLoad(track, appleSource);
     status = "loading";
     message = QStringLiteral("正在读取歌词…");
     emit changed();
-    api("apple").call("lyrics", {track}, [this, request, retry](MusicReply reply) {
+    api("apple").call("lyrics", {track, appleSource, retry}, [this, request, retry](MusicReply reply) {
         auto doc = reply.value.toObject();
 #ifdef USE_MUSICKIT_MOCK
         const bool allowed = doc["source"] == "mock";
 #else
-        const bool allowed = doc["source"] == "amll" || doc["source"] == "lrclib" || doc["source"] == "netease";
+        const bool allowed = (request->selection == "auto" || doc["source"] == request->selection) &&
+                             (doc["source"] == "amll" || doc["source"] == "lrclib" || doc["source"] == "netease");
 #endif
         if (!reply.ok() || !validDocument(doc) || !allowed) {
             request->networkFailed = !reply.ok();

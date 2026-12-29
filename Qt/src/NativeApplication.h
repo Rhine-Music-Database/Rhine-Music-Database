@@ -31,6 +31,7 @@ class NativeApplication : public QObject {
                      double trailingInset = 0.);
     void poll(double time, bool force = false);
     void mediaAction(QString action);
+    bool draggingRail() const { return m_railDrag != 0; }
     void pointer(QString type, double x, double y);
     MusicLibrary music;
     GlobalShortcuts shortcuts;

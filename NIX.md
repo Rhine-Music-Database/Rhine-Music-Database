@@ -8,7 +8,7 @@ nix-build --cores 6
 ```
 
 The build uses the local source tree and pins nixpkgs to
-`177d0540942fb205af6993b1d5fa0b57799e09f8` (Qt 6.12.0, Node 26).
+`177d0540942fb205af6993b1d5fa0b57799e09f8` (Qt 6.12.0, Node.js 24).
 It does not change the system configuration. `nix-shell` provides an interactive
 development environment, but is not required for `nix-build`.
 
@@ -34,7 +34,7 @@ Both npm lockfiles are fetched with fixed hashes, then installed offline inside
 the Nix build. The package uses Nix Qt and FFmpeg libraries rather than producing
 an AppImage. Node is linked from the Nix store into the bridge resource directory.
 
-The build runs upstream's core offline CTest selection, the packaged-core layout
+The build runs the full configured desktop CTest suite, the packaged-core layout
 check, and local lyrics IPC checks. To repeat the installed application's self-test:
 
 ```sh

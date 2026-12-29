@@ -157,7 +157,7 @@ int main(int argc, char **argv) {
     QRhiD3D12InitParams parameters;
     if (!QRhi::probe(QRhi::D3D12, &parameters)) {
         std::fprintf(stderr, "SKIP: no D3D12 device available\n");
-        return 0;
+        return 77;
     }
     auto backend = RhineRender::createPresentationBackend(QStringLiteral("d3d12"));
     if (!backend || !backend->initialize(QSize(960, 540), true)) {

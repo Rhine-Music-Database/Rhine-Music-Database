@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -38,6 +39,7 @@ class PlaybackQueue : public QObject {
     void select(int row);
     /// 保持已选中的同一首歌，否则查找或追加到队尾。
     void selectTrack(const QJsonObject &track);
+    bool enqueueNext(const QJsonArray &tracks);
     bool enqueue(const QJsonObject &track, bool next = false);
     bool remove(int row);
     /// 用同一首歌的新元数据刷新当前项，身份不一致时忽略。
@@ -98,4 +100,6 @@ class PlaybackQueue : public QObject {
     bool m_loading = false;
     bool m_shuffle = false;
     bool m_pendingShuffle = false;
+    // 补页期间用户指定的下一首，顺序仍以队列为准。
+    QSet<QString> m_pendingNext;
 };

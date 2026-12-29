@@ -48,6 +48,7 @@ class ResponsiveHudCanvas {
     void fill(QRectF rect, QJsonArray color);
     void fillSurface(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
     void selection(QRectF rect, QJsonArray color, QJsonArray stripe, double stripeWidth = 2.);
+    void trackSelection(double top, double height);
     void roundedFill(QRectF rect, double radius, QJsonArray color);
     void ellipseOutline(QRectF rect, QJsonArray color, double width = 1.);
     void border(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
@@ -90,6 +91,7 @@ class ResponsiveHudCanvas {
              bool hasImage = false, const QString &titleNote = {});
     void indexRow(double y, QString title, QString subtitle, QString action, QString iconName);
     void beginContent(double top = 158);
+    double contentTop() const { return m_clipTop; }
     void endContent();
     void terminalHeader(const QString &title, const QString &code, const QString &identifier, double titleLeft = 20.);
     void terminalSearchField(QRectF bounds, bool focused = false, bool canSubmit = true);

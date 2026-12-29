@@ -581,8 +581,8 @@ QJsonObject PlaybackService::acquireRehearsal(Client &client, const QJsonObject 
     const auto trackId = arguments["trackId"].toString();
     // 单曲和连续分轨各允许一次读取，并为取消与新请求的交错保留余量。
     if (client.rehearsalPins.size() >= 4 || arguments["epoch"].toInteger(-1) != m_host.epoch ||
-        arguments["alternative"] != m_player.alternative || provider.isEmpty() || provider == "local" ||
-        provider != m_api.provider || trackId.isEmpty() || m_player.previewRequested || m_player.trial) {
+        provider.isEmpty() || provider == "local" || provider != m_api.provider || trackId.isEmpty() ||
+        m_player.previewRequested || m_player.trial) {
         return {};
     }
     const auto matches = [&](const QJsonObject &track) {
@@ -607,8 +607,7 @@ QJsonObject PlaybackService::acquireRehearsal(Client &client, const QJsonObject 
     if (!cache) {
         return {};
     }
-    const auto pin = cache->pinForAnalysis(provider, trackId, arguments["quality"].toString(),
-                                           m_player.alternative);
+    const auto pin = cache->pinForAnalysis(provider, trackId, arguments["quality"].toString());
     if (!pin) {
         return {};
     }
@@ -824,8 +823,8 @@ QJsonObject PlaybackService::hostCommand(const QString &method, const QJsonObjec
             return result;
         }
 #endif
-        result["value"] = m_host.mediaLoad(arguments["url"].toString(), arguments["alternative"].toBool(),
-                                           arguments["position"].toDouble(), arguments["paused"].toBool());
+        result["value"] = m_host.mediaLoad(arguments["url"].toString(), arguments["position"].toDouble(),
+                                           arguments["paused"].toBool());
     } else if (method == "invalidateMetadata") {
         m_host.invalidateMetadata();
     } else if (method == "clearCache") {
@@ -854,6 +853,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
                                                                collection["restart"].toBool(),
                                                                collection["temporary"].toBool()}),
             arguments["loadPaused"].toBool());
+    } else if (method == "enqueueNext") {
+        m_player.enqueueNext(arguments["tracks"].toArray());
     } else if (method == "enqueue") {
         m_player.enqueue(arguments["track"].toObject(), arguments["next"].toBool());
     } else if (method == "loadQueue") {
@@ -887,8 +888,6 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
     } else if (method == "provideContinuousMix") {
         m_player.provideContinuousMix(quint64(arguments["ticket"].toInteger()), arguments["path"].toString());
 #endif
-    } else if (method == "alternative") {
-        m_player.setAlternative(arguments["enabled"].toBool());
     } else if (method == "pauseAfterTrack") {
         m_player.setPauseAfterCurrentTrack(arguments["enabled"].toBool());
     } else if (method == "clearHistory") {

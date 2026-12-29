@@ -90,7 +90,6 @@ class Painter {
             canvas.command({"translate", 0, -model.scroll});
             recommendations();
             canvas.command({"restore"});
-            scrollIndicator();
         }
         footer();
     }
@@ -396,20 +395,6 @@ class Painter {
         label(entry.artist.isEmpty() ? kind(entry) : entry.artist, left, top + size + 78, 10, size, "regular",
               muted);
         open(entry);
-    }
-
-    void scrollIndicator() {
-        const auto geometry = layout(model.bounds, model.loadedCount);
-        if (geometry.maximumScroll <= 0) {
-            return;
-        }
-        const auto height = geometry.viewport.height();
-        const auto thumb = std::max(28., height * height / (height + geometry.maximumScroll));
-        const auto top = geometry.viewport.top() + (height - thumb) * model.scroll / geometry.maximumScroll;
-        auto track = muted;
-        track[3] = 0.16;
-        canvas.fill(x + width + 16, geometry.viewport.top(), 2, height, track);
-        canvas.fill(x + width + 16, top, 2, thumb, muted);
     }
 
     void categories() {

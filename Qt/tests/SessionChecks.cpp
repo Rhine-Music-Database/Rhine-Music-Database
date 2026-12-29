@@ -248,6 +248,8 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
         for (const bool inLibrary : {true, false}) {
             // 同一首曲目先从已载入的歌单恢复，再覆盖仅在播放队列中的情况。
             savedApp.music.lists[1] = inLibrary ? queue : QJsonArray{first};
+            // 旧布局中的无效槽位只影响浏览定位，不得阻止恢复歌曲与队列。
+            savedApp.music.selectedPhysical = inLibrary ? 40 : -1;
             savedApp.saveSession();
             startupHost.setPreference("startup-animation", inLibrary ? "off" : "on");
             NativeScene restartedScene(root);
@@ -366,6 +368,11 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
     invalidLibrary["provider"] = "beta";
     invalid["library"] = invalidLibrary;
     ok &= check(!restored.restoreSessionState(invalid), "provider isolation");
+
+    invalidLibrary = saved["library"].toObject();
+    invalidLibrary["uid"] = "another-account";
+    invalid["library"] = invalidLibrary;
+    ok &= check(!restored.restoreSessionState(invalid), "account isolation");
 
     // 用同一账号会话恢复歌单列表和已缓存的曲目页，且保留待分页的原始 ID。
     NativeScene archiveScene(root);

@@ -11,6 +11,10 @@ const root = path.resolve(__dirname, '..');
 process.chdir(root);
 const win = process.platform === 'win32';
 const mac = process.platform === 'darwin';
+const macStore = mac && (process.argv[2] === '--cmake-package'
+    ? process.argv[6] === '--appstore'
+    : process.argv[2] !== '--resources-only' && process.env.RHINE_DISTRIBUTION === 'appstore');
+const desktopBuild = macStore ? 'output/appstore/mac-build' : 'output/qt-build';
 const linux = process.platform === 'linux';
 if (!win && !mac && !linux) {
     throw Error('Supported platforms: macOS, Linux and Windows');
@@ -100,7 +104,7 @@ function prepareResources() {
         recursive: true,
     });
     run(python, ['scripts/check-qt-project.py']);
-    const store = process.argv[2] === '--resources-only' && process.argv.includes('--appstore');
+    const store = macStore || (process.argv[2] === '--resources-only' && process.argv.includes('--appstore'));
     const args = store ? ['--appstore'] : [];
     const resources = store ? 'output/appstore/resources' : 'output/resources';
     run(python, ['scripts/export-assets.py', ...args]);
@@ -272,7 +276,7 @@ function prepareResources() {
  * 验证 Qt kit 后串行配置和编译，返回部署所需的路径与构建类型。
  */
 function buildQt() {
-    if (win || mac) {
+    if (win || (mac && !macStore)) {
         run(process.execPath, ['scripts/prepare-crash-tools.cjs']);
     }
     // Linux 的 Qt 通常由发行版装在 /usr，其余平台从 kit 目录读取。
@@ -290,7 +294,7 @@ function buildQt() {
         '-S',
         '.',
         '-B',
-        'output/qt-build',
+        desktopBuild,
         '-G',
         'Ninja',
         `-DCMAKE_PREFIX_PATH=${qt}`,
@@ -300,14 +304,14 @@ function buildQt() {
         `-DRHINE_VERSION=${version.version}`,
         `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
     ];
-    if (win || mac) {
+    if (win || (mac && !macStore)) {
         // CMake 生成符号时使用当前运行的 Node，避免依赖 PATH 里的系统安装。
         configure.push(`-DRHINE_CRASH_NODE=${process.execPath}`);
         configure.push(`-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`);
     }
     run('cmake', configure);
-    run('cmake', ['--build', 'output/qt-build']);
-    if (win || mac) {
+    run('cmake', ['--build', desktopBuild]);
+    if (win || (mac && !macStore)) {
         // 符号生成只在打包流程执行一次，避免每次增量链接都重跑 dsymutil/dump_syms。
         run('cmake', ['--build', 'output/qt-build', '--target', 'RhineCrashSymbols']);
     }
@@ -1167,8 +1171,12 @@ function prepareLinuxAppDir(app) {
  * 组装独立应用并执行平台部署和签名，所有文件沿用原资源清单。
  */
 function deployApp(qt, config, buildDirectory, existingBundle = '') {
-    const { sentry: withSentry } = readDistribution(buildDirectory);
-    const app = path.resolve(existingBundle || defaultAppPath);
+    const { sentry: withSentry, profile } = readDistribution(buildDirectory);
+    if ((profile === 'appstore') !== macStore) {
+        throw new Error('Distribution does not match the deployment directory');
+    }
+    const output = macStore ? path.join('output/appstore', path.basename(defaultAppPath)) : defaultAppPath;
+    const app = path.resolve(existingBundle || output);
     if (!existingBundle && fs.existsSync(app)) {
         fs.renameSync(app, app + '.previous-' + Date.now());
     }
@@ -1176,7 +1184,7 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
     // Linux 先备好自编的 FFmpeg，再进入依赖闭包，避免把发行版的编码器库收进来。
     const ffmpegLibraries = linux ? prepareLinuxFFmpeg(qt) : new Map();
     if (mac && !existingBundle) {
-        fs.cpSync('output/qt-build/RhineMusicDatabase.app', app, {
+        fs.cpSync(path.join(buildDirectory, 'RhineMusicDatabase.app'), app, {
             recursive: true,
         });
     } else if (linux) {
@@ -1216,13 +1224,19 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
         }
     }
     if (mac) {
-        fs.mkdirSync('output/qt-icon', {
-            recursive: true,
-        });
-        run(path.join(app, 'Contents/MacOS/RhineMusicDatabase'), ['--make-icon', 'output/qt-icon'], {
-            QT_QPA_PLATFORM: 'offscreen',
-        });
-        run(python, ['scripts/package-icon.py', 'output/qt-icon', path.join(resources, 'AppIcon.icns')]);
+        const icons = macStore ? path.join(buildDirectory, 'qt-icon') : 'output/qt-icon';
+        fs.mkdirSync(icons, { recursive: true });
+        if (macStore) {
+            for (const size of [16, 32, 64, 128, 256, 512, 1024]) {
+                run('sips', ['-Z', String(size), 'Assets/appstore/AppIcon.png',
+                    '--out', path.join(icons, `icon-${size}.png`)]);
+            }
+        } else {
+            run(path.join(app, 'Contents/MacOS/RhineMusicDatabase'), ['--make-icon', icons], {
+                QT_QPA_PLATFORM: 'offscreen',
+            });
+        }
+        run(python, ['scripts/package-icon.py', icons, path.join(resources, 'AppIcon.icns')]);
         for (const plugin of [
             'platforms/libqcocoa.dylib',
             'platforms/libqoffscreen.dylib',
@@ -1232,7 +1246,7 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
             'tls/libqsecuretransportbackend.dylib',
             'networkinformation/libqapplenetworkinformation.dylib',
             'multimedia/libdarwinmediaplugin.dylib',
-            'multimedia/libffmpegmediaplugin.dylib',
+            ...(macStore ? [] : ['multimedia/libffmpegmediaplugin.dylib']),
         ]) {
             const dest = path.join(app, 'Contents/PlugIns', plugin);
             fs.mkdirSync(path.dirname(dest), {
@@ -1246,8 +1260,10 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
             fs.mkdirSync(path.dirname(destination), { recursive: true });
             fs.copyFileSync(sqliteDriver, destination);
         }
-        deployMacAudioLibraries(qt, app);
-        if (config === 'Debug') {
+        if (!macStore) {
+            deployMacAudioLibraries(qt, app);
+        }
+        if (!macStore && config === 'Debug') {
             for (const plugin of ['local', 'server', 'preview', 'quickprofiler', 'quickeventreplay']) {
                 const dest = path.join(app, 'Contents/PlugIns/qmltooling', `libqmldbg_${plugin}.dylib`);
                 fs.mkdirSync(path.dirname(dest), {
@@ -1260,14 +1276,12 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
             app,
             '-qmldir=' + path.join(root, 'Qt/qml'),
             '-always-overwrite',
-            '-executable=' +
-                path.join(
-                    app,
-                    'Contents/Helpers/RhinePlaybackService.app/Contents/MacOS/RhinePlaybackService',
-                ),
+            ...(macStore ? ['-appstore-compliant'] : [
+                '-executable=' + path.join(app, 'Contents/Helpers/RhinePlaybackService.app/Contents/MacOS/RhinePlaybackService'),
+            ]),
             '-no-plugins',
             // 资源尚未装入，嵌套 helper 也未封装签名；部署完成后统一由下方签名流程处理。
-            '-no-codesign',
+            ...(macStore ? ['-codesign=' + (process.env.EXPANDED_CODE_SIGN_IDENTITY || '-')] : ['-no-codesign']),
         ]);
         fs.writeFileSync(
             path.join(resources, 'qt.conf'),
@@ -1321,7 +1335,7 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
         reportLinuxBundle(app, ffmpegLibraries);
     }
     // 先部署 Qt，再装入大量 SDK 文件，避免部署工具逐个扫描非原生依赖。
-    run(process.execPath, ['scripts/package-resources.cjs', resources]);
+    run(process.execPath, ['scripts/package-resources.cjs', resources, ...(macStore ? ['--appstore'] : [])]);
     fs.copyFileSync('LICENSE', path.join(resources, 'LICENSE'));
     // 只复制第三方库的许可证文件，不复制源码包。
     const thirdParty = path.join(resources, 'third-party');
@@ -1357,7 +1371,34 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
             recursive: true,
         });
     }
-    if (mac) {
+    const removePreviousBackups = () => {
+        if (existingBundle) {
+            return;
+        }
+        // 新包通过签名校验后，再清除当前和历次构建留下的备份。
+        const directory = path.dirname(app);
+        const prefix = path.basename(app) + '.previous-';
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            if (
+                entry.isDirectory() &&
+                entry.name.startsWith(prefix) &&
+                /^\d+$/.test(entry.name.slice(prefix.length))
+            ) {
+                fs.rmSync(path.join(directory, entry.name), { recursive: true, force: true });
+            }
+        }
+    };
+    if (macStore) {
+        if (!existingBundle) {
+            run(process.execPath, ['scripts/check-distribution.cjs', buildDirectory, app]);
+        }
+        // 正式归档由 Xcode 在构建阶段结束后签主包，保留描述文件注入的权限。
+        if (!process.env.EXPANDED_CODE_SIGN_IDENTITY || process.env.EXPANDED_CODE_SIGN_IDENTITY === '-') {
+            run('codesign', ['--force', '--sign', '-', '--entitlements', 'packaging/macos/appstore.entitlements', app]);
+            run('codesign', ['--verify', '--deep', '--strict', app]);
+        }
+        removePreviousBackups();
+    } else if (mac) {
         run('codesign', ['--force', '--sign', '-', path.join(resources, 'MusicBridge/node')]);
         if (withSentry) {
             run('codesign', ['--force', '--sign', '-', path.join(app, 'Contents/MacOS/sentry-crash')]);
@@ -1371,20 +1412,7 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
         ]);
         run('codesign', ['--force', '--deep', '--sign', '-', app]);
         run('codesign', ['--verify', '--deep', '--strict', app]);
-        if (!existingBundle) {
-            // 新包通过签名校验后，再清除当前和历次构建留下的备份。
-            const directory = path.dirname(app);
-            const prefix = path.basename(app) + '.previous-';
-            for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-                if (
-                    entry.isDirectory() &&
-                    entry.name.startsWith(prefix) &&
-                    /^\d+$/.test(entry.name.slice(prefix.length))
-                ) {
-                    fs.rmSync(path.join(directory, entry.name), { recursive: true, force: true });
-                }
-            }
-        }
+        removePreviousBackups();
     }
     if (linux) {
         const image = packageAppImage(app);
@@ -1397,12 +1425,16 @@ if (process.argv[2] === '--resources-only') {
     console.log('Resources prepared');
 } else if (process.argv[2] === '--cmake-package') {
     // Qt Creator 的链接产物原地打包，不再次启动 CMake 或覆盖其他构建目录。
-    const [, , , bundle, qt, config] = process.argv;
+    // Xcode Archive 会把待归档应用输出到 TARGET_BUILD_DIR/WRAPPER_NAME，优先取该路径。
+    const [, , , argBundle, qt, config] = process.argv;
+    const bundle = (process.env.TARGET_BUILD_DIR && process.env.WRAPPER_NAME)
+        ? path.join(process.env.TARGET_BUILD_DIR, process.env.WRAPPER_NAME)
+        : argBundle;
     if (!mac || !bundle || !qt || !config) {
         throw new Error('CMake packaging requires a macOS bundle, Qt kit and build configuration');
     }
     // 原地打包不会经过 buildQt，仍要生成与当前二进制匹配的采集器、解析器和符号。
-    let buildDirectory = path.dirname(path.resolve(bundle));
+    let buildDirectory = macStore ? process.argv[7] : path.dirname(path.resolve(bundle));
     while (!fs.existsSync(path.join(buildDirectory, 'CMakeCache.txt'))) {
         const parent = path.dirname(buildDirectory);
         if (parent === buildDirectory) {
@@ -1410,9 +1442,11 @@ if (process.argv[2] === '--resources-only') {
         }
         buildDirectory = parent;
     }
-    run('cmake', ['--build', buildDirectory, '--target', 'RhineCrashSymbols']);
+    if (!macStore) {
+        run('cmake', ['--build', buildDirectory, '--target', 'RhineCrashSymbols']);
+    }
     console.log(deployApp(qt, config, buildDirectory, path.resolve(bundle)));
 } else {
     const { qt, config } = buildQt();
-    console.log(deployApp(qt, config, 'output/qt-build'));
+    console.log(deployApp(qt, config, desktopBuild));
 }
