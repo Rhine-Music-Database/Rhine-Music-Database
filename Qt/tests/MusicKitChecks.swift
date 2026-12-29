@@ -68,7 +68,32 @@ struct MusicKitChecks {
         alias["artists"] = [["name": "小夏", "alia": ["Summer"]]]
         precondition(NeteaseSong.sameRecording(track("Song", "Summer", "Other"), candidate: alias))
 
-        print("NetEase bilingual titles, artist credits, version and credit checks passed")
+        func selected(_ rows: [Object]) async throws -> String {
+            var result = ""
+            let api = NeteaseSong { request in
+                let url = request.url!
+                if url.path == "/api/search/get/web" {
+                    return try JSONSerialization.data(withJSONObject: ["result": ["songs": rows]])
+                }
+                precondition(url.path == "/api/song/play/about/block/page")
+                result = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+                    .first { $0.name == "songId" }!.value!
+                return Data(#"{"data":{"blocks":[]}}"#.utf8)
+            }
+            _ = try await api.wiki(source)
+            return result
+        }
+        let ambiguous = try await selected([translated, song("晚风 Other Wind", id: 2)])
+        precondition(ambiguous.isEmpty)
+        let direct = try await selected([translated, song("晚风", delta: 20, id: 2)])
+        precondition(direct == "2")
+        let close = try await selected([song("晚风", delta: 3600), song("晚风", "Group", "Other", delta: 1, id: 3)])
+        precondition(close == "3")
+        var exact = song("晚风", id: 77)
+        exact["artists"] = [["name": "Group", "alias": ["别名"]] as Object]
+        let preferred = try await selected([song("晚风", "Group", "Other", delta: 3900, id: 78), exact])
+        precondition(preferred == "77")
+        print("NetEase bilingual titles, artist credits, ambiguity and ranking checks passed")
     }
 
     static func checkNeteaseLifecycle() async throws {
@@ -97,6 +122,35 @@ struct MusicKitChecks {
             precondition(next == "cancelled")
             signal.finish()
         }
+
+        // A cancelled lyric subscriber must not cancel an overview still using the same query.
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (release, resume) = AsyncStream<Void>.makeStream()
+        var start = started.makeAsyncIterator()
+        var lookups = 0
+        let shared = NeteaseSong { request in
+            if request.url?.path == "/api/search/get/web" {
+                lookups += 1
+                signal.yield()
+                for await _ in release { break }
+                return Data(#"{"result":{"songs":[{"id":7,"name":"Rain","artists":[{"name":"Group"}],"duration":180000}]}}"#.utf8)
+            }
+            precondition(request.url?.path == "/api/song/play/about/block/page")
+            return Data(#"{"data":{"blocks":[]}}"#.utf8)
+        }
+        let overview = Task { try await shared.wiki(track) }
+        _ = await start.next()
+        let subscriber = Task { try await shared.lyrics(track) }
+        await Task.yield()
+        subscriber.cancel()
+        resume.finish()
+        do {
+            _ = try await subscriber.value
+            preconditionFailure("Cancelled subscriber returned normally")
+        } catch is CancellationError { }
+        _ = try await overview.value
+        signal.finish()
+        precondition(lookups == 1)
 
         var searches = 0
         let retry = NeteaseSong { request in
@@ -139,12 +193,12 @@ struct MusicKitChecks {
             await limited.clearMatches()
             time += 59
             do {
-                _ = try await limited.lyrics(other)
+                _ = try await limited.wiki(other)
                 preconditionFailure("Cooldown missing on another song")
             } catch is NeteaseSong.RateLimit { }
             precondition(attempts == 1)
             time += 2
-            _ = try await limited.lyrics(other)
+            _ = try await limited.wiki(other)
             precondition(attempts > 1)
         }
         print("NetEase cancellation, cache invalidation, retry and cooldown checks passed")

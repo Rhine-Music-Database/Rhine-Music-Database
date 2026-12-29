@@ -453,4 +453,28 @@ actor NeteaseSong {
         if let failure { throw failure }
         return nil
     }
+
+    func wiki(_ track: Object) async throws -> String {
+        let empty = "暂无歌曲百科。基础歌曲信息仍可查看。"
+        guard let id = try await match(track).ids.first else { return empty }
+        let body = try await api("song/play/about/block/page", ["songId": id])
+        guard let blocks = body.object("data")["blocks"] as? [Object] else {
+            throw MusicFailure.message("网易云音乐百科暂不可用")
+        }
+        let basic = blocks.first { $0.text("code") == "SONG_PLAY_ABOUT_SONG_BASIC" }
+        let fields = ["songTag", "songBizTag", "language", "bpm", "songAward", "entertainment", "songAuthor"]
+        func title(_ row: Object) -> String {
+            row.object("uiElement").object("mainTitle").text("title").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var lines = [String]()
+        for field in basic?["creatives"] as? [Object] ?? [] where fields.contains(field.text("creativeType")) {
+            var values = (field["resources"] as? [Object] ?? []).map(title).filter { !$0.isEmpty }
+            if values.isEmpty {
+                let links = field.object("uiElement")["textLinks"] as? [Object] ?? []
+                values = links.map { $0.text("text") }.filter { !$0.isEmpty }
+            }
+            if !title(field).isEmpty && !values.isEmpty { lines.append(title(field) + "：" + values.joined(separator: " / ")) }
+        }
+        return lines.isEmpty ? empty : lines.joined(separator: "\n") + "\n来源：网易云音乐百科"
+    }
 }

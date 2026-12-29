@@ -1067,17 +1067,7 @@ void MusicLibrary::choose(QJsonObject input, bool containerDetails, std::optiona
                 loadCover(value);
                 changed();
                 if (value["kind"] == "song" && value["wiki"].toString().isEmpty() && wantsSongDetails) {
-                    api.call(
-                        "wiki", {value["id"]},
-                        [this, input](MusicReply wiki) {
-                            current["wiki"] = wiki.ok() ? wiki.value.toString()
-                                                        : QStringLiteral("百科暂时无法读取：") + wiki.error;
-                            if (wiki.ok()) {
-                                details[input.value("key").toString()] = current;
-                            }
-                            changed();
-                        },
-                        alive);
+                    loadSongWiki();
                 }
             },
             alive);
@@ -2101,7 +2091,7 @@ void MusicLibrary::loadSongWiki() {
     const auto selected = valid(token, &m_selectionGeneration);
     const auto wiki = valid(wikiToken, &m_wikiGeneration);
     api.call(
-        "wiki", {value["id"]},
+        "wiki", {isAppleMusic() ? QJsonValue(value) : value["id"]},
         [this, value](MusicReply result) {
             if (result.ok()) {
                 current["wiki"] = result.value;
