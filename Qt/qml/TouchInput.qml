@@ -158,6 +158,8 @@ Item {
         readonly property bool archive: root.backend.state.mode === "archive" && !root.backend.state.modal &&
             !root.backend.state.lyricsMode && !root.backend.state.commentsMode
         readonly property bool discover: root.backend.state.modal === "discover"
+        readonly property bool browse: root.backend.state.compactAggregateSearch === true &&
+                                       !(root.backend.state.query || "").trim()
         readonly property var region: settings ? root.backend.state.settingsScrollRect
                                                : root.backend.state.compactScrollRect
         readonly property string gestureScope: [root.backend.state.modal, root.backend.state.mode,
@@ -185,8 +187,9 @@ Item {
         DragSpeed { id: speed }
         property rect pressedBounds
         Rectangle {
-            visible: compactScrollInput.settings && compactScrollInput.pressed &&
-                compactScrollInput.pressedAction !== "" && root.backend.state.glassCase === true
+            visible: compactScrollInput.pressed && compactScrollInput.pressedAction !== "" &&
+                ((compactScrollInput.settings && root.backend.state.glassCase === true) ||
+                 (compactScrollInput.browse && compactScrollInput.pressedAction.startsWith("browse:")))
             x: compactScrollInput.pressedBounds.x
             y: compactScrollInput.pressedBounds.y
             width: compactScrollInput.pressedBounds.width
@@ -266,7 +269,7 @@ Item {
                 const hit = hits[index];
                 if (stageX >= hit.x && stageX <= hit.x + hit.width &&
                     stageY >= hit.y && stageY <= hit.y + hit.height) {
-                    if (settings) {
+                    if (settings || browse) {
                         const scale = root.stage.stageScale;
                         pressedBounds = Qt.rect(hit.x * scale - x, hit.y * scale - y,
                                                 hit.width * scale, hit.height * scale);
@@ -305,6 +308,8 @@ Item {
                 return;
             }
             if (axisLock === "" && action !== "") {
+                if (action.startsWith("browse:") && hitAt(mouseX, mouseY).action !== action)
+                    return;
                 root.backend.action(action);
             } else if (axisLock === "" && action === "" && !outsideTolerance &&
                        Math.hypot(mouseX - originX, mouseY - originY) <= 6 &&

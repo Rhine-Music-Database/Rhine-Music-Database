@@ -227,6 +227,15 @@ struct MusicKitChecks {
                 precondition(scenario == .timeout)
                 continue
             }
+            let genres = try await service.perform("categories", []) as! [[String: String]]
+            precondition(genres.isEmpty == (scenario == .empty))
+            if let genre = genres.first?["id"] {
+                for (tab, kind) in [("charts", "song"), ("albums", "album"), ("playlists", "playlist")] {
+                    let result = try await service.perform("discover", [tab, 0, "genre:" + genre]) as! Object
+                    let items = result["items"] as! [Object]
+                    precondition(!items.isEmpty && items.allSatisfy { $0.text("kind") == kind })
+                }
+            }
             for id in ["201", "301"] {
                 let detail = try await service.perform("detail", [["id": id]]) as! [Any]
                 precondition(!(detail[1] as! [Object]).isEmpty)

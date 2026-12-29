@@ -1,5 +1,6 @@
 #pragma once
 #include "MusicPlayer.h"
+#include "MusicSearchBrowse.h"
 #include "CommentsController.h"
 #include "LocalMusicLibrary.h"
 #include "LocalCollections.h"
@@ -192,6 +193,7 @@ class MusicLibrary : public QObject {
     quint64 searchPlaylistRevision() const { return m_searchPlaylistRevision; }
     bool openSearchPlaylistTrack(const QJsonObject &song, const QString &playlistId);
     void suggest(QString text);
+    void removeSearchHistory(int index);
     void showSource(int lane);
     void selectResult(int index, int lane, bool open = true);
     void selectLibraryIndex(int index);
@@ -296,6 +298,7 @@ class MusicLibrary : public QObject {
     MusicPlayer player;
     CommentsController comments;
     std::unique_ptr<MusicDiscover> discover;
+    MusicSearchBrowse searchBrowse{this};
     std::array<QJsonArray, 5> lists;
     std::array<int, 5> totals{};
     std::array<int, 5> offsets{};
@@ -565,6 +568,7 @@ class MusicLibrary : public QObject {
     QJsonArray sirenArtistMatches(const QString &query) const;
     void mergeSearchResults();
     void rememberSearch(const QString &query);
+    void saveSearchHistory();
 
     void maintainSearchIndex();
     void resetSearchIndex();

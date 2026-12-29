@@ -35,6 +35,22 @@ void MusicLibrary::rememberSearch(const QString &query) {
     while (searchHistory.size() > 12) {
         searchHistory.removeLast();
     }
+    saveSearchHistory();
+}
+
+void MusicLibrary::removeSearchHistory(int index) {
+    if (index == -1) {
+        searchHistory.clear();
+    } else if (index >= 0 && index < searchHistory.size()) {
+        searchHistory.removeAt(index);
+    } else {
+        return;
+    }
+    saveSearchHistory();
+    changed();
+}
+
+void MusicLibrary::saveSearchHistory() {
     host->setPreference(
         "search-history",
         QString::fromUtf8(

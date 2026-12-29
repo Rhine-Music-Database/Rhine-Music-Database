@@ -859,7 +859,7 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
             ? m_fields.value("settingsScroll")
             : QJsonValue(QJsonValue::Null);
     if (s["compactAggregateSearch"].toBool()) {
-        s["compactInputVisible"] = true;
+        s["compactInputVisible"] = !s["searchBrowseDetail"].toBool();
         return s;
     }
     s["searchListWidth"] = 0;
