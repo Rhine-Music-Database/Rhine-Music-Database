@@ -354,7 +354,7 @@ void LyricsController::loadCandidateCover(const Pending &pending, const QJsonObj
 const QList<QPair<QString, QString>> &LyricsController::appleSources() {
     static const QList<QPair<QString, QString>> sources{
 #if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
-        {"auto", "自动"}, {"netease", "网易云音乐"}, {"amll", "AMLL"}, {"lrclib", "LRCLIB"}
+        {"auto", "自动"}, {"netease", "网络来源"}, {"amll", "AMLL"}, {"lrclib", "LRCLIB"}
 #endif
     };
     return sources;

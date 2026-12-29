@@ -31,7 +31,7 @@ QJsonArray soft(bool dark) {
 }
 
 double NativeHud::commentsListTop() const {
-    return 394;
+    return 350;
 }
 
 void NativeHud::commentsPanel(double x, double width) {
@@ -43,29 +43,6 @@ void NativeHud::commentsPanel(double x, double width) {
     const QRectF viewport(x - 4, listTop, width + 8, CommentsListBottom - listTop);
     const auto maximum = std::max(0., commentsContentBottom - CommentsListBottom);
     commentsScroll = std::clamp(commentsScroll, 0., maximum);
-
-    const auto sourceHead = comments.sourceName.isEmpty() ? m_music->providerName() : comments.sourceName;
-    QString sourceRest;
-    if (m_music->provider == "siren") {
-        if (!comments.sourceLabel.isEmpty()) {
-            sourceRest = QStringLiteral(" · 已匹配 ") + comments.sourceLabel;
-        } else if (comments.status == "loading") {
-            sourceRest = QStringLiteral(" · 正在匹配歌曲…");
-        } else {
-            sourceRest = QStringLiteral(" · 未匹配到歌曲");
-        }
-    }
-    if (comments.total > 0) {
-        sourceRest += QStringLiteral(" · ") + CommentsController::compactCount(comments.total) +
-                      QStringLiteral(" 条评论");
-    }
-    const auto sourceHeadWidth = m_glyphs->width(sourceHead, 18, "demibold");
-    const double sourceY = 288;
-    text(sourceHead, x, sourceY, 18, "demibold");
-    if (!sourceRest.isEmpty()) {
-        text(fit(sourceRest, 18, width - sourceHeadWidth - 12), x + sourceHeadWidth + 6, sourceY, 18,
-             "regular", 0, secondary);
-    }
 
     const double controlsY = listTop - 62;
     const auto chip = [&](const QString &label, const QString &action, bool active, double cx) {

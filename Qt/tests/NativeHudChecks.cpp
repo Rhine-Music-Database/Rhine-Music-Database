@@ -6591,6 +6591,75 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
     return true;
 }
 
+bool checkCompactCommentsAndLyricsOptions(Glyphs &glyphs) {
+    for (const bool glass : {false, true}) {
+        ResponsiveHudLayout layout;
+        layout.resize(393. * 1080 / 852, 393.);
+        layout.setMotion(1., true);
+        PlayerBar::State player;
+        player.hasTrack = true;
+        layout.setPlayer(player);
+        QJsonArray commands, hits;
+        const auto rect = [&](const QString &id) { return hudHitRect(getHit(hits, id)); };
+        const QJsonObject comments{{"status", "ready"}, {"sourceName", "网易云音乐"}, {"totalLabel", "8870"}};
+        QJsonObject page{{"mode", "detail"}, {"glassCase", glass}, {"commentsMode", true}, {"comments", comments}};
+        layout.arrange(commands, hits, page, "comments", glyphs);
+        const auto hot = rect("comments:sort:hot");
+        const auto top = hot.top() / layout.unit();
+        if (!hasHudText(commands, "歌曲评论") || hot.isEmpty() || top < 105. || top > 135. ||
+            rect("comments:sort:new").top() != hot.top() || rect("comments:refresh").top() != hot.top()) {
+            qCritical() << "Comment toolbar must follow the title" << glass << top;
+            return false;
+        }
+        for (const auto &entry : commands) {
+            const auto cmd = entry.toArray();
+            const auto label = cmd.at(1).toString();
+            if (cmd.at(0) == "text" && (label.contains("网易云音乐") || label.contains("条评论") ||
+                                        label.contains("评论档案"))) {
+                qCritical() << "Unexpected comment header" << label;
+                return false;
+            }
+        }
+
+        page["commentsMode"] = false;
+        page["lyricsMode"] = true;
+        page["playingProvider"] = "siren";
+        page["lyricOffsetMs"] = 200;
+        const QJsonArray coverInk{1., 0., 1., 1.};
+        page["lyricsColors"] = QJsonObject{{"top", QJsonObject{{"ink", coverInk}}}};
+        page["lyricDocument"] = QJsonObject{{"lines", QJsonArray{QJsonObject{{"text", "测试句"}, {"startMs", 0}}}}};
+        layout.arrange(commands, hits, page, "lyrics", glyphs);
+        layout.handleAction("mobile:song-options");
+        layout.arrange(commands, hits, page, "lyrics", glyphs);
+        for (const auto &entry : commands) {
+            const auto cmd = entry.toArray();
+            if (cmd.at(0) == "text" && cmd.at(1) == "歌词偏移" && cmd.at(7) == coverInk) {
+                qCritical() << "Lyric options must use the sheet theme instead of the cover palette";
+                return false;
+            }
+        }
+        const auto early = rect("player:lyrics-earlier");
+        const auto late = rect("player:lyrics-later");
+        const auto reset = rect("player:lyrics-reset");
+        const auto source = rect("player:lyrics-sources");
+        if (!hasHudText(commands, "歌词偏移") || !hasHudText(commands, "已提前 0.2 s") ||
+            early.isEmpty() || late.isEmpty() || reset.isEmpty() || source.isEmpty() ||
+            early.top() != late.top() || late.top() != reset.top() || early.right() >= late.left() ||
+            late.right() >= reset.left() || source.top() <= reset.bottom()) {
+            qCritical() << "Lyric offset controls must share a row above sources" << early << late << reset << source;
+            return false;
+        }
+        page["lyricDocument"] = QJsonObject{};
+        layout.arrange(commands, hits, page, "lyrics", glyphs);
+        if (hasHudText(commands, "歌词偏移") || hasAction(hits, "player:lyrics-reset") ||
+            !hasAction(hits, "player:lyrics-sources")) {
+            qCritical() << "Untimed lyrics must still allow source selection without offset controls";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkLyricsBrowsing(Host &host, Glyphs &glyphs, const QJsonObject &content, double width) {
     MusicLibrary music(&host, content);
     music.current = song(1);
@@ -16703,6 +16772,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("supersampling settings", checkSupersamplingSettings(host, glyphs, content));
     ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));
+    ok &= record("compact comments and lyrics options", checkCompactCommentsAndLyricsOptions(glyphs));
     ok &= record("desktop lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1920));
     ok &= record("square lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1080));
     ok &= record("narrow lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1120));

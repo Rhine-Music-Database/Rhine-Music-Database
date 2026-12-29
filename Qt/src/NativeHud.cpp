@@ -1450,9 +1450,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["lyricControls"] = m_lyricDisplay.controls();
         mobile["lyricTranslationVisible"] = m_lyricDisplay.showTranslation();
     }
-#ifdef RHINE_MUSICKIT
     mobile["lyricOffsetMs"] = m_music->player.lyrics.offsetMs;
-#endif
     mobile["lyricIndex"] = m_music->player.lyrics.index;
 #ifdef RHINE_MUSICKIT
     if (m_music->player.lyrics.document()["timing"] == "word") {

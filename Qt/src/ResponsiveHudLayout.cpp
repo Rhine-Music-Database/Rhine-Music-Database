@@ -135,7 +135,12 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const bool glassCase = source["glassCase"].toBool();
     ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool() || glassCase, glassCase,
                           appleGlass);
+    QJsonObject sheetColors;
     if (lyricVisual && modal != "quality") {
+        // 歌词随封面取色，操作面板使用固定主题底色和与之配套的文字色。
+        if (m_songOptionsExpanded) {
+            sheetColors = {{"ink", c.ink}, {"muted", c.muted}, {"line", c.line}, {"amber", c.amber}};
+        }
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }
     if (source["viewer"].toBool()) {
@@ -383,9 +388,6 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else if (!home && !m_settings) {
         const bool fromSaved = source["savedDetail"].toBool() && modal.isEmpty();
         c.header(title, true, m_collection.has_value() && !fromSaved, !comments && !fromSaved);
-        if (comments && !c.glass()) {
-            c.text("COMMENT ARCHIVE / 评论档案", 20, 126, 8, 353, "regular", c.muted);
-        }
     }
     if (modal == "saved" && !m_savedOverview) {
         for (int index = 0; index < c.hits.size(); ++index) {
@@ -434,6 +436,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else {
         const auto searchViewport = source["compactSearchViewport"].toObject();
         const double contentTop = aggregateSearch             ? searchViewport["y"].toDouble() / m_unit
+                                  : comments                  ? (glassCase ? 114. : 130.)
                                   : savedIndex                ? savedViewportTop()
                                   : (terminalPage || quality) ? 130
                                   : songPage                  ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
@@ -560,6 +563,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                source["discoverAvailable"].toBool(true));
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
+        if (!sheetColors.isEmpty()) {
+            c.setForeground(sheetColors);
+        }
         optionsSheet(c, source);
     }
     c.finish();
