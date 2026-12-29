@@ -682,6 +682,12 @@ class NativeHud : public QObject {
     QString m_archiveSwipeToken;
     double m_archiveSwipeDistance = 0.;
     ResponsiveHudLayout m_responsive;
+    bool m_savedAlbums = false;
+    std::optional<quint64> m_savedIndexRevision;
+    QVector<Row> m_savedPlaylists, m_savedAlbumRows;
+    std::weak_ptr<MusicDirectory> m_savedDetail;
+    bool savedDetailActive() const;
+    void prepareSavedIndex(QJsonObject &mobile);
     ResponsiveHudTransition m_mobileTransition;
     enum class LandscapePage { None, Archive, TrackList, Song, Comments, Lyrics, Collection, Viewer };
     struct LandscapePageFrame {

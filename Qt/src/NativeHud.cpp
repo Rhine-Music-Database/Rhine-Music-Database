@@ -1045,6 +1045,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_responsive.resize(stageWidth, windowWidth, trailingInset);
     if (wasCompact && (!m_responsive.compact() || next["mode"] == "boot")) {
         // 离开手机布局后不会调用 drawMobile，必须同时丢弃转场快照、拖动和保留的玻璃面板。
+        m_savedDetail.reset();
         m_mobileTransition = {};
     }
     if (settingsLayoutChanged) {
@@ -1198,14 +1199,16 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                                          : QStringLiteral("global");
         const auto discoverScope =
             m_music->provider + ":" + QString::number(m_music->accountGeneration()) + ":sections";
-        const auto scope =
-            modal + ":" + frame["mode"].toString() + ":" + m_music->current.value("kind").toString() + ":" +
-            m_music->current.value("id").toString() + ":" + tab + ":" +
-            (commentsMode
-                 ? QStringLiteral("comments:") + m_music->comments.sort + ":" + m_music->comments.status
-                 : QStringLiteral("info")) +
-            ":" + discoverScope + ":" + QString::number(musicCollection) + ":" + artistTab + ":" + query +
-            ":" + searchViewScope;
+        const auto scope = modal == "saved" && m_responsive.savedOverview()
+                               ? "mine:" + discoverScope + (m_savedAlbums ? ":albums" : ":playlists")
+                               : modal + ":" + frame["mode"].toString() + ":" +
+                                     m_music->current.value("kind").toString() + ":" +
+                                     m_music->current.value("id").toString() + ":" + tab + ":" +
+                                     (commentsMode ? QStringLiteral("comments:") + m_music->comments.sort +
+                                                         ":" + m_music->comments.status
+                                                   : QStringLiteral("info")) +
+                                     ":" + discoverScope + ":" + QString::number(musicCollection) + ":" +
+                                     artistTab + ":" + query + ":" + searchViewScope;
         const bool home = modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
                           !lyricsMode && !commentsMode;
         m_glassSeekMotion.sample(time);
@@ -1469,6 +1472,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["providerName"] = m_music->providerName();
     mobile["loggedIn"] = !m_music->uid.isEmpty();
     mobile["userName"] = m_music->nickname;
+    if (!savedDetailActive()) {
+        m_savedDetail.reset();
+    }
+    mobile["savedDetail"] = !m_savedDetail.expired();
     mobile["musicCollection"] = musicCollection;
     mobile["searchKind"] = m_music->searchKind;
     QJsonArray collectionLabels;
@@ -1631,6 +1638,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             });
         }
         mobile["resultRows"] = entries;
+    } else if (modal == "saved" && m_responsive.savedOverview()) {
+        prepareSavedIndex(mobile);
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+        mobile["canImportPlaylists"] = m_music->provider == "apple";
+#endif
     } else if ((modal == "search" && !compactSearchOpen()) || modal == "saved") {
         QJsonArray entries;
         const int lane = modal == "search" ? 0 : musicCollection;
@@ -1693,7 +1705,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         }
     }
     QString pageKey = modal + ":" + frame["mode"].toString();
-    if (modal == "quality" && m_qualityFromSettings) {
+    if (modal == "saved" && m_responsive.savedOverview()) {
+        pageKey = "mine";
+    } else if (modal.isEmpty() && mobile["savedDetail"].toBool()) {
+        pageKey = "mine-detail";
+    } else if (modal == "quality" && m_qualityFromSettings) {
         // 从设置页进入音质页时复用设置子页横向转场，避免触发全屏纵移过渡。
         pageKey = "quality-settings:" + frame["mode"].toString();
     } else if (commentsMode && modal.isEmpty()) {

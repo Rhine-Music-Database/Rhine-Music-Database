@@ -174,9 +174,33 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     if (music.isLocal() && (name == "source" || name == "official")) {
         return;
     }
+    if (name == "saved-open" || name == "saved-detail") {
+        if (!m_responsive.compact() || modal != "saved" || closing || !m_responsive.savedOverview()) {
+            return;
+        }
+        const bool details = name == "saved-detail";
+        if (!music.openSavedColumn(decode(parts.value(2)), details)) {
+            return;
+        }
+        m_savedDetail.reset();
+        if (details) {
+            m_savedDetail = music.directory;
+        }
+        lyricsMode = commentsMode = playlistSearchActive = false;
+        music.followPlaybackForLyrics = false;
+        m_lyricsBrowse.reset();
+        detailQuery.clear();
+        tab = "overview";
+        resetTrackOffset();
+        bodyOffset = 0;
+        closeModal();
+        return;
+    }
     if (name == "hide-playlist") {
         const int lane = parts.value(2).toInt();
-        if (modal != "saved" || lane != musicCollection || (lane != 2 && lane != 3)) {
+        const bool overview = m_responsive.compact() && m_responsive.savedOverview();
+        if (modal != "saved" || closing || (lane != 2 && lane != 3) ||
+            (overview ? m_savedAlbums : lane != musicCollection)) {
             return;
         }
         const auto id = QUrl::fromPercentEncoding(parts.value(3).toUtf8());
@@ -372,7 +396,12 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "track") {
         playlistSearchActive = false;
         if (music.directory && last >= 0 && last < music.directory->songs.size()) {
-            music.selectDirectory(last, "detail");
+            if (savedDetailActive()) {
+                m_savedDetail.reset();
+                music.selectDirectory(last, "archive");
+            } else {
+                music.selectDirectory(last, "detail");
+            }
         } else if (last >= 0 && last < music.tracks.size()) {
             // 详情页曲目列表就是当前单曲所在的歌曲列表。
             music.playContext = music.tracks;
@@ -530,6 +559,13 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         const bool next = name == "play-next";
         showQueueFeedback(next, music.player.enqueue(music.current, next));
     } else if (name == "play-loaded") {
+        if (savedDetailActive()) {
+            if (music.directory->songs.isEmpty()) {
+                return;
+            }
+            m_savedDetail.reset();
+            music.selectDirectory(0, "archive");
+        }
         music.playDirectory();
     } else if (name == "remove-track") {
         const auto context = openedPlaylistContext();

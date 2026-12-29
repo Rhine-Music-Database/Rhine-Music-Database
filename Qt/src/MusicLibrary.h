@@ -85,12 +85,16 @@ class MusicLibrary : public QObject {
         int total = -1;
         QString collection;
         QString cover;
+        bool liked = false;
+        int sourceLane = 0;
+        QJsonObject sourceItem;
     };
     void restoreArchivePlaybackSelection();
     void refreshArchive();
     bool archiveViewing() const;
     quint64 archiveContentRevision() const { return m_archiveContentRevision; }
-    QVector<ArchiveColumn> archiveColumns() const;
+    QVector<ArchiveColumn> archiveColumns(bool savedOnly = false) const;
+    bool openSavedColumn(const QString &key, bool details);
     QHash<int, QJsonObject> archiveSlotSpines() const;
     int archiveColumnPosition() const;
     int archiveColumnStepOffset(bool forward) const;
@@ -103,6 +107,7 @@ class MusicLibrary : public QObject {
     bool archiveMoveDetailTrack(int step, TrackAction action);
     int archiveTrackIndex() const;
     int archiveSourceLane() const;
+    int archiveTrackLane() const;
     enum class ArchivePlaylistState { None, Loading, RetryableFailure };
     ArchivePlaylistState archivePlaylistState() const;
     bool retryArchivePlaylist();

@@ -527,6 +527,12 @@ void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter, bool explic
     if (!folder || directoryLoading || folder == m_removingFrom.lock()) {
         return;
     }
+    if (const int lane = archiveTrackLane(); lane > 0 && !selectAfter) {
+        if (hasMore[lane] && !sourceLoading()) {
+            loadMoreSource(lane);
+        }
+        return;
+    }
     if (folder->artistSongsPaged) {
         if (!folder->artistSongsMore) {
             return;

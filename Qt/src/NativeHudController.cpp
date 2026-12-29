@@ -458,7 +458,11 @@ void NativeHud::openModal(QString kind, bool returning) {
         m_music->discover->loadSections();
     }
     if (kind == "saved") {
-        musicCollection = std::max(1, m_music->selectedLane);
+        if (m_responsive.compact() && m_responsive.savedOverview()) {
+            musicCollection = m_savedAlbums ? (m_music->isLocal() ? 3 : 4) : 2;
+        } else {
+            musicCollection = std::max(1, m_music->selectedLane);
+        }
         if (!m_music->laneVisible(musicCollection)) {
             musicCollection = 1;
             for (int lane = 1; lane < m_music->columns.size(); ++lane) {
@@ -471,10 +475,8 @@ void NativeHud::openModal(QString kind, bool returning) {
         if (m_music->lists[musicCollection].isEmpty() && m_music->hasMore[musicCollection]) {
             m_music->cancelPersonalRefresh();
             m_music->loadMoreSource(musicCollection);
-        } else if (!m_responsive.compact() || !m_responsive.savedOverview()) {
-            m_music->schedulePersonalRefresh(musicCollection);
         } else {
-            m_music->cancelPersonalRefresh();
+            m_music->schedulePersonalRefresh(musicCollection);
         }
         // 首屏不足一屏时继续补页，滚动列表不再依赖翻页按钮。
         ensureSavedFilled();
@@ -1600,15 +1602,20 @@ void NativeHud::action(QString value) {
         m_music->playDirectory(true);
         return;
     }
+    if (m_responsive.compact() && modal == "saved" && !closing &&
+        (value == "mine:albums" || value == "mine:playlists")) {
+        m_savedAlbums = value == "mine:albums";
+        openModal("saved");
+        return;
+    }
     if (m_responsive.handleAction(value)) {
         if (value == "mobile:mine") {
-            m_music->cancelPersonalRefresh();
+            openModal("saved", true);
         }
         return;
     }
-    if (m_responsive.compact() && (value == "mobile:history" || value == "mobile:artists")) {
-        m_pendingDiscoverSection =
-            value == "mobile:history" ? QStringLiteral("history") : QStringLiteral("artists");
+    if (m_responsive.compact() && value == "mobile:artists") {
+        m_pendingDiscoverSection = QStringLiteral("artists");
         openModal("discover");
         return;
     }
@@ -1633,6 +1640,7 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value == "home") {
+        m_savedDetail.reset();
         lyricsMode = false;
         suspendLyricsControls();
         commentsMode = false;
@@ -2292,6 +2300,12 @@ void NativeHud::action(QString value) {
                 }
             }
         }
+        return;
+    }
+    if (value == "back" && modal.isEmpty() && savedDetailActive()) {
+        m_savedDetail.reset();
+        music.returnToDirectory(false);
+        openModal("saved", true);
         return;
     }
     if (value == "back") {

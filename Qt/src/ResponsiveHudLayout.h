@@ -183,7 +183,14 @@ class ResponsiveHudLayout {
     bool m_compact = false;
     bool m_appleGlass = false;
     bool m_queueModesExpanded = false;
+    static constexpr double SavedCompactTop = 174.;
+    static constexpr double SavedHeaderTravel = 80.;
+    static constexpr double SavedRowHeight = 76.;
+    double savedListTop() const;
+    double savedViewportTop() const;
     bool m_savedOverview = true;
+    QString m_savedScope;
+    double m_savedOffset = 0.;
     bool m_songOptionsExpanded = false;
     bool m_lyricsPage = false;
     bool m_followLyrics = true;
@@ -324,6 +331,7 @@ class ResponsiveHudLayout {
     double pluginsPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginDetailPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginInstallPage(ResponsiveHudCanvas &c, const QJsonObject &source);
+    void savedHeader(ResponsiveHudCanvas &c, const QJsonObject &s);
     double library(ResponsiveHudCanvas &c, const QJsonObject &source);
     double lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source, double viewTop,
                   double viewBottom);

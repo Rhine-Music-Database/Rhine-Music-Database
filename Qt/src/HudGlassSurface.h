@@ -58,6 +58,7 @@ struct HudGlassSurface {
     std::optional<HudGlassTabBar> tabBar;
     bool departing = false;
     bool playlistControl = false;
+    bool fadeAsGroup = false;
 };
 
 struct HudGlassTab {
@@ -70,5 +71,5 @@ inline constexpr HudGlassTab hudGlassTabs[] = {
     {"home", "资料库", "music.note.square.stack.fill"},
     {"discover", "发现", "safari.fill"},
     {"search", "搜索", "magnifyingglass"},
-    {"settings", "设置", "slider.horizontal.3"},
+    {"saved", "我的", "person.crop.circle.fill"},
 };
