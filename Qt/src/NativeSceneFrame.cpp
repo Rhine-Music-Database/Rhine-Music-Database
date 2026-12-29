@@ -29,15 +29,6 @@ bool NativeScene::detailSettled() const {
            (m_reduced || m_decryption.settled()) && themeSettled() && cameraSettled();
 }
 
-QJsonObject NativeScene::settleState() const {
-    return {{"detail", m_detail},
-            {"lift", m_actor.lift.value},
-            {"liftVelocity", m_actor.lift.velocity},
-            {"decryption", m_decryption.settled()},
-            {"theme", themeSettled()},
-            {"camera", cameraSettled()}};
-}
-
 bool NativeScene::archiveOverviewBreathingOnly() const {
     constexpr double motionThreshold = .002;
     const bool previewSettled =
@@ -203,9 +194,10 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     const double detail = archiveLayout() && songDetail && m_mode == "detail" && !m_reduced
                               ? std::min(m_detail, SceneMotion::smooth((m_actor.lift.value - 0.8) / 2.4))
                               : m_detail;
-    const double rackAspect = m_height > 0. ? m_width / m_height : 1.;
-    m_rackHidden = songPageRackHidden(m_width < m_height, m_viewer->isOpen(), rackAspect, detail,
-                                      cameraSettled(), m_rackHidden);
+    const double aspect = m_height > 0. ? m_width / m_height : 1.;
+    // 启动动画也会用 m_detail 推进镜头，但这时架体是开场画面的一部分。
+    m_rackHidden = m_mode != "boot" && songPageRackHidden(m_width < m_height, m_viewer->isOpen(), aspect,
+                                                          detail, cameraSettled(), m_rackHidden);
     // 总览只降低盒脊文字细节，架上的唱片始终使用主题自身的实例网格和材质。
     if (!m_rackHidden) {
         for (const auto &entry : m_appearance.instances) {
@@ -277,7 +269,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"returningAgeMax", returningAgeMax},
              {"time", time},
              {"draws", draws},
-             {"aspect", m_height > 0. ? m_width / m_height : 1.},
+             {"aspect", aspect},
              {"view", m_view.json()},
              {"projection", m_projection.json()},
              {"eye", m_eye.json()},
@@ -312,9 +304,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     QJsonArray actors;
     QByteArray actorBytes;
     const bool showSpines = m_glassCase || m_width >= m_height;
-    // 架体整批隐藏时，架位上的 CD 书脊也要一起撤掉，否则只剩一排悬空的 `CD_Spine`（#194 评审 P1）。
-    // 选中唱片自己的书脊由 drawDetailSpine 掌管，不受影响。
-    const bool drawRackSpines = showSpines && (m_glassCase || archiveLayout() || decorativeArchive()) && !m_rackHidden;
+    // 隐藏架位书脊时，仍保留选中唱片自己的书脊。
+    const bool drawRackSpines =
+        showSpines && (m_glassCase || archiveLayout() || decorativeArchive()) && !m_rackHidden;
     const bool drawDetailSpine = showSpines && m_mode == "detail" && songDetail;
     QList<const Actor *> spineActors;
     const SceneMath::Frustum cameraFrustum(m_projection * m_view);

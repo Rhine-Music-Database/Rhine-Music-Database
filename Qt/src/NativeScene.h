@@ -45,8 +45,6 @@ class NativeScene {
     bool viewerTargetVisible() const;
     bool detailSettled() const;
     bool cameraSettled() const;
-    /** 停稳判据的分项状态：回归测试用它报「哪一项拖到最后」。 */
-    QJsonObject settleState() const;
     bool archiveOverviewBreathingOnly() const;
     bool themeSettled() const {
         return m_theme.settled(m_clock);
