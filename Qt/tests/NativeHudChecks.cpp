@@ -13606,6 +13606,63 @@ static bool checkFavoriteSwipe(const QString &root, Glyphs &glyphs, const QJsonO
     return getHit(hud.hits, "open")["swipeWidth"].toDouble() == 60.;
 }
 
+static bool checkPlaylistManualOrderSession(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    const auto setup = [](MusicLibrary &music) {
+        music.provider = music.api.provider = "archive-cache-fixture";
+        music.uid = "manual-order";
+        music.frame["mode"] = "archive";
+        music.hasMore.fill(false);
+    };
+    MusicLibrary original(&host, content);
+    setup(original);
+    auto playlist = MusicData::item("playlist", "manual", "手动排序", {}, original.provider);
+    playlist["trackCount"] = 3;
+    const auto a = MusicData::item("song", "a", "A", {}, original.provider);
+    const auto b = MusicData::item("song", "b", "B", {}, original.provider);
+    const auto c = MusicData::item("song", "c", "C", {}, original.provider);
+    original.lists[2] = {playlist};
+    auto session = original.sessionState();
+    const QJsonObject snapshot{{"fetchedMs", QDateTime::currentMSecsSinceEpoch()}, {"trackCount", 3},
+                               {"detail", playlist}, {"songs", QJsonArray{a, b, c}}, {"ids", QJsonArray{"a", "b", "c"}}};
+    session["archiveCollections"] = QJsonObject{{playlist["key"].toString(), snapshot}};
+    const auto restore = [&](MusicLibrary &music, const QJsonObject &saved) {
+        if (!music.restoreSessionState(saved)) {
+            return false;
+        }
+        music.refreshArchive();
+        return music.openArchiveCollection(playlist, false) && music.directory &&
+               music.directory->songs.size() == 3;
+    };
+    if (!restore(original, session)) {
+        qCritical() << "Could not restore manual-order fixture";
+        return false;
+    }
+    const QJsonArray manual{b, a, c};
+    original.setManualOrder(manual);
+    original.setDirectorySort("title", true);
+    MusicLibrary restored(&host, content);
+    setup(restored);
+    if (!restore(restored, original.sessionState()) || restored.directory->sortField != "title" ||
+        !restored.directory->sortDescending || restored.directory->orderedSongs() != QJsonArray{c, b, a}) {
+        qCritical() << "Archive lost display sort or manual order"
+                    << original.sessionState()["archiveCollections"].toObject()[playlist["key"].toString()]
+                           .toObject().keys();
+        return false;
+    }
+    restored.setDirectorySort("manual", false);
+    if (restored.directory->orderedSongs() != manual) {
+        return false;
+    }
+    // 旧版本没有 sortField，存在手动顺序即表示它正在生效。
+    auto legacy = snapshot;
+    legacy["manualOrder"] = QJsonArray{"b", "a", "c"};
+    session["archiveCollections"] = QJsonObject{{playlist["key"].toString(), legacy}};
+    MusicLibrary previous(&host, content);
+    setup(previous);
+    return restore(previous, session) && previous.directory->orderedSongs() == manual;
+}
+
 static bool checkApplePlaylistSwipe(const QString &root, Glyphs &glyphs, const QJsonObject &content,
                                     bool recorded) {
     Host host(root, true);
@@ -15271,6 +15328,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("plugin reload", checkPluginReload(root, content));
     ok &= record("siren lyrics source and comments", checkSirenLyricsSourceAndComments(root, glyphs, content));
     ok &= record("saved library covers", checkLibraryCovers(root, glyphs, content));
+    ok &= record("playlist manual order session", checkPlaylistManualOrderSession(root, content));
     ok &= record("mobile playlist actions", checkMobilePlaylistActions(root, glyphs, content));
     {
         // 快速切换可见页时，迟到的封面不能重新写回新页；只保留当前页的键。

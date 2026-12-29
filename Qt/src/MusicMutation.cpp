@@ -1,6 +1,7 @@
 #include "MusicLibrary.h"
 #include "MusicData.h"
 #include "ProviderRegistry.h"
+#include <QDateTime>
 #include <algorithm>
 
 namespace {
@@ -81,6 +82,7 @@ bool MusicLibrary::canMutate(const QString &route) const {
         {"/playlist/subscribe", {"mutations", "subscribePlaylist"}},
         {"/artist/sub", {"mutations", "subscribeArtist"}},
         {"/playlist/tracks", {"mutations", "updatePlaylistTracks"}},
+        {"/playlist/tracks/order", {"playlistManagement", "reorderPlaylistTracks"}},
         {"/playlist/create", {"playlistManagement", "createPlaylist"}},
         {"/playlist/name/update", {"playlistManagement", "renamePlaylist"}},
         {"/playlist/delete", {"playlistManagement", "deletePlaylist"}},
@@ -371,7 +373,12 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
         bool ok = result.ok();
         const auto body = result.value.toObject();
         const auto nestedCode = body["body"].toObject()["code"].toInt(200);
-        if (ok && nestedCode != 200) {
+        if (ok && route == "/playlist/tracks/order" &&
+            (body["applied"] != true || body["code"].toInt(200) != 200)) {
+            ok = false;
+            status = "平台未确认排序，请刷新后重试";
+            host->invalidateMetadata();
+        } else if (ok && nestedCode != 200) {
             ok = false;
             status = providerName() + QStringLiteral("返回 ") + QString::number(nestedCode);
         } else if (ok) {
@@ -400,6 +407,110 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
     };
     const auto alive = valid(m_accountGeneration, &m_accountGeneration);
     api.call("mutate", {route, values}, complete, alive);
+}
+
+bool MusicLibrary::canSyncPlaylistOrder() const {
+    if (current["kind"] != "playlist" || (directory && directory->item["id"] != current["id"]) ||
+        !canMutate("/playlist/tracks/order") || !supportsOperation("mutate")) {
+        return false;
+    }
+    const auto &item = directory ? directory->item : current;
+    return item["kind"] == "playlist" && !item["id"].toString().isEmpty() &&
+           !item["virtual"].toBool() && !item["localCollection"].toBool() &&
+           !item["appleFavorites"].toBool() && !item["special"].toBool() && canEditPlaylist(item);
+}
+
+/** 只提交完整 ID 序列。首屏拖动只能重排已载入的前缀，未载入的尾页原样保留。 */
+void MusicLibrary::syncPlaylistOrder(const QJsonArray &ordered, Completion done) {
+    const auto folder = directory;
+    const auto &item = folder ? folder->item : current;
+    const auto &source = folder ? folder->songs : tracks;
+    const auto original = folder ? folder->ids : trackIDs;
+    const auto cursor = folder ? folder->cursor : trackCursor;
+    const auto reject = [&] {
+        status = "歌单已变化或曲目不完整，请刷新后重试";
+        if (done) {
+            done(false);
+        }
+    };
+    if (!canSyncPlaylistOrder() || accountExpired || writeLoading || directoryLoading || trackLoad ||
+        detailLoading || ordered.size() < 2 || ordered.size() != source.size()) {
+        return reject();
+    }
+    const auto idsFor = [](const QJsonArray &songs) {
+        QJsonArray ids;
+        for (const auto &song : songs) {
+            ids.append(song.toObject()["id"].toString());
+        }
+        return ids;
+    };
+    const auto loaded = idsFor(source);
+    const auto expected = original.isEmpty() ? loaded : original;
+    auto ids = idsFor(ordered);
+    if (expected.size() < loaded.size() || item["trackCount"].toInt() > expected.size() ||
+        (!original.isEmpty() && cursor != loaded.size())) {
+        return reject();
+    }
+    QSet<QString> remaining;
+    for (int i = 0; i < expected.size(); ++i) {
+        const auto id = expected.at(i).toString();
+        if (id.isEmpty() || remaining.contains(id) || (i < loaded.size() && expected.at(i) != loaded.at(i))) {
+            return reject();
+        }
+        remaining.insert(id);
+        if (i >= loaded.size()) {
+            ids.append(id);
+        }
+    }
+    for (const auto &id : ids) {
+        if (!remaining.remove(id.toString())) {
+            return reject();
+        }
+    }
+    const auto pid = item["id"].toString();
+    const auto selection = m_selectionGeneration;
+    mutate("/playlist/tracks/order", {{"pid", pid}, {"uid", uid}, {"expected", expected}, {"ids", ids}},
+           [this, folder, pid, original, ids, loaded, idsFor, selection](QJsonObject) {
+               if (!folder) {
+                   if (!directory && selection == m_selectionGeneration && current["id"] == pid &&
+                       trackIDs == original && (!original.isEmpty() || idsFor(tracks) == loaded)) {
+                       tracks = MusicData::ordered(ids, tracks);
+                       if (!original.isEmpty()) {
+                           trackIDs = ids;
+                       }
+                   }
+                   archivePlaylistEdited(pid, true);
+                   return;
+               }
+               // 异步返回时可能已换页或补齐了尾页。只更新仍属于同一份来源快照的目录。
+               if (folder->item["id"] != pid || folder->ids != original ||
+                   (original.isEmpty() && idsFor(folder->songs) != loaded)) {
+                   archivePlaylistEdited(pid, true);
+                   return;
+               }
+               const auto songs = MusicData::ordered(ids, folder->songs);
+               folder->updateSongs(songs, "none", false, QJsonArray{});
+               if (!original.isEmpty()) {
+                   folder->ids = ids;
+               }
+               folder->prefetchedCursor = -1;
+               if (directory == folder && directoryInfo) {
+                   tracks = songs;
+                   trackIDs = folder->ids;
+               }
+               // 旧校验响应不能覆盖刚确认的顺序，也不主动读取可能尚未更新的云端副本。
+               auto entry = m_archiveEntries.find(archiveItemKey(folder->item));
+               if (entry != m_archiveEntries.end() && entry->folder == folder) {
+                   entry->request = 0;
+                   entry->loading = false;
+                   entry->refreshing = false;
+                   ++m_archiveContentRevision;
+                   entry->needsRevalidation = false;
+                   entry->fetchedMs = QDateTime::currentMSecsSinceEpoch();
+               } else {
+                   archivePlaylistEdited(pid, true);
+               }
+           }, done);
 }
 
 void MusicLibrary::removeArchiveTrack(const QJsonObject &song) {

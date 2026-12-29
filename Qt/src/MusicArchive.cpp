@@ -659,7 +659,17 @@ void MusicLibrary::refreshArchive() {
                             entry.folder->item = hasDetail ? detail : item;
                             entry.folder->item["title"] = item["title"];
                             entry.needsDetails = !hasDetail && !isLocal() && !item["localCollection"].toBool();
-                            entry.folder->updateSongs(songs, entry.folder->sortField);
+                            const auto order = saved["manualOrder"].toArray();
+                            if (item["kind"] == "playlist" && !order.isEmpty() &&
+                                order.size() <= ArchiveCollectionCachedIds) {
+                                // 旧快照仅在手动排序生效时写入 manualOrder，没有单独的显示字段。
+                                const auto field = saved["sortField"].toString();
+                                const auto sort = MusicData::trackSortFields().contains(field)
+                                                      ? field : QStringLiteral("manual");
+                                entry.folder->updateSongs(songs, sort, saved["sortDescending"].toBool(), order);
+                            } else {
+                                entry.folder->updateSongs(songs, entry.folder->sortField);
+                            }
                             entry.folder->ids = ids;
                             entry.folder->cursor = MusicData::cursor(songs, ids);
                             entry.loaded = true;

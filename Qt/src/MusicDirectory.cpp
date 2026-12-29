@@ -15,6 +15,18 @@ QJsonArray MusicDirectory::orderedSongs() const {
         cachedSongs = songs;
         cachedSortField = sortField;
         cachedSortDescending = sortDescending;
+        if (sortField == "manual") {
+            // 只对仍在歌单中的曲目应用本机顺序，新加入的曲目按来源顺序放在末尾。
+            sortedSongs = MusicData::unique(MusicData::ordered(manualOrder, songs), songs);
+            if (sortDescending) {
+                QJsonArray reversed;
+                for (auto index = sortedSongs.size(); index > 0; --index) {
+                    reversed.append(sortedSongs.at(index - 1));
+                }
+                sortedSongs = reversed;
+            }
+            return sortedSongs;
+        }
         sortedSongs = {};
         for (const auto position : MusicData::sortOrder(songs, sortField, sortDescending)) {
             sortedSongs.append(songs.at(position));
@@ -32,9 +44,14 @@ int MusicDirectory::movementToSlot(int lane, int row) const {
 }
 
 /** 变更排序或补页时保留选中歌曲及物理槽位，避免索引变化选中另一首歌。 */
-void MusicDirectory::updateSongs(QJsonArray values, QString field, std::optional<bool> descending) {
+void MusicDirectory::updateSongs(QJsonArray values, QString field, std::optional<bool> descending,
+                                 std::optional<QJsonArray> order) {
     const auto selected = orderedSongs().at(index).toObject()["id"].toString();
     const auto cell = (index + anchor) % 40;
+    if (order) {
+        manualOrder = *order;
+        cachedSortField.clear();
+    }
     songs = values;
     sortField = field;
     sortDescending = descending.value_or(sortDescending);
@@ -44,9 +61,24 @@ void MusicDirectory::updateSongs(QJsonArray values, QString field, std::optional
     anchor = (cell - index % 40 + 40) % 40;
 }
 
+/** 拖动只改变目录的显示和后续播放顺序，保留来源分页、选中曲目与当前播放队列。 */
+void MusicLibrary::setManualOrder(const QJsonArray &ordered) {
+    if (!directory || directory->item["kind"] != "playlist" || ordered.size() != directory->songs.size()) {
+        return;
+    }
+    QJsonArray ids;
+    for (const auto &value : ordered) {
+        ids.append(value.toObject()["id"]);
+    }
+    directory->updateSongs(directory->songs, "manual", false, ids);
+    tracks = directory->orderedSongs();
+    changed();
+}
+
 void MusicLibrary::setDirectorySort(QString field, bool descending) {
     if (!directory || (directory->item["kind"] != "playlist" && directory->item["kind"] != "album") ||
-        !MusicData::trackSortFields().contains(field)) {
+        (!MusicData::trackSortFields().contains(field) &&
+         !(field == "manual" && !directory->manualOrder.isEmpty()))) {
         return;
     }
     directory->updateSongs(directory->songs, field, descending);

@@ -18,6 +18,7 @@ QJsonObject directoryState(const MusicDirectory &folder) {
     return {{"item", folder.item},
             {"songs", folder.songs},
             {"sortField", folder.sortField},
+            {"manualOrder", folder.manualOrder},
             {"sortDescending", folder.sortDescending},
             {"ids", folder.ids},
             {"albums", folder.albums},
@@ -88,6 +89,11 @@ QJsonObject MusicLibrary::sessionState() const {
                                  {"trackCount", entry->item["trackCount"]},
                                  {"songs", songs},
                                  {"ids", folder.ids}};
+            if (!folder.manualOrder.isEmpty()) {
+                snapshot.insert("manualOrder", folder.manualOrder);
+                snapshot.insert("sortField", folder.sortField);
+                snapshot.insert("sortDescending", folder.sortDescending);
+            }
             if (!entry->needsDetails) {
                 snapshot.insert("detail", folder.item);
             }
@@ -223,7 +229,9 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         folder->item = value["item"].toObject();
         folder->songs = value["songs"].toArray();
         const auto sortField = value["sortField"].toString("none");
-        if (MusicData::trackSortFields().contains(sortField)) {
+        folder->manualOrder = value["manualOrder"].toArray();
+        if (MusicData::trackSortFields().contains(sortField) ||
+            (sortField == "manual" && !folder->manualOrder.isEmpty())) {
             folder->sortField = sortField;
         }
         folder->sortDescending = sortField == "reverse" || value["sortDescending"].toBool();

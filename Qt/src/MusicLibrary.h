@@ -17,11 +17,13 @@ struct MusicDirectory {
     std::shared_ptr<MusicDirectory> parent;
     QJsonObject item;
     QJsonArray songs;
+    QJsonArray manualOrder;
     QString sortField = "none";
     bool sortDescending = false;
     QJsonArray orderedSongs() const;
     int movementToSlot(int lane, int row) const;
-    void updateSongs(QJsonArray values, QString field, std::optional<bool> descending = std::nullopt);
+    void updateSongs(QJsonArray values, QString field, std::optional<bool> descending = std::nullopt,
+                     std::optional<QJsonArray> order = std::nullopt);
     mutable QJsonArray cachedSongs;
     mutable QJsonArray sortedSongs;
     mutable QString cachedSortField;
@@ -281,6 +283,9 @@ class MusicLibrary : public QObject {
                          bool explicitSelection = true);
     void navigateDirectory(int step, QString axis = {});
     void loadDirectoryPage(std::optional<int> selectAfter = std::nullopt, bool explicitSelection = true);
+    void setManualOrder(const QJsonArray &ordered);
+    bool canSyncPlaylistOrder() const;
+    void syncPlaylistOrder(const QJsonArray &ordered, Completion done);
     void setDirectorySort(QString field, bool descending);
     void showDirectoryInfo(bool refreshPlaylist = true);
     void returnToDirectory(bool allowCollectionDetails = true);

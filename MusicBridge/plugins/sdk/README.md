@@ -264,6 +264,16 @@ export interface PluginRuntime {
 | `vip`           | `()`                                                      | `VipStatus`                                     |
 | `request`       | `(route, params)`                                         | 原始上游 body（不做模型校验）                   |
 
+### 歌单内曲目排序
+
+仅在支持原生调序写入时同时声明 `operations.mutate` 和
+`capabilities.playlistManagement.reorderPlaylistTracks`。宿主对可编辑的普通歌单调用
+`mutate("/playlist/tracks/order", { pid, uid, expected, ids })`。歌单和用户 ID 都是字符串。
+`expected` 是拖动前的平台完整曲目 ID 序列，`ids` 是目标序列，均为字符串数组，包含未加载尾页。
+插件须核对账号、歌单权限、最新顺序和完整排列，使用平台的原生排序接口，支持版本号时携带版本号。
+仅在写入成功后返回 `{ applied: true }`。遇到缺页、重复 ID、版本冲突或未确认写入时抛错，
+禁止通过删除再添加模拟调序。未声明该能力时客户端只改变本机顺序。
+
 平台扩展的 operation（例如 MV）可以保留，但必须写进 manifest.operations，并在 Qt 侧有对应消费方。
 未知 operation 应抛 400 结构化错误，不能静默回退到其他 provider。
 
