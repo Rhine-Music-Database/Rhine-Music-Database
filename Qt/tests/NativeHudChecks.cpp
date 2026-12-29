@@ -8938,7 +8938,7 @@ bool checkSavedIndex(const QString &root, Glyphs &glyphs, const QJsonObject &con
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(QColor(42, 57, 78, 240));
                 painter.drawRoundedRect(surface.bounds, surface.cornerRadius, surface.cornerRadius);
-                glyphs.commands(painter, surface.commands, lookup, true);
+                glyphs.commands(painter, surface.commands, lookup);
                 painter.restore();
             }
             painter.end();
