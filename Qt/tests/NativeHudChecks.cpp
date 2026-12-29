@@ -6021,6 +6021,7 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
 bool checkLyricsBrowsing(Host &host, Glyphs &glyphs, const QJsonObject &content, double width) {
     MusicLibrary music(&host, content);
     music.current = song(1);
+    music.current["provider"] = "siren";
     music.player.current = music.current;
     music.player.state = QJsonObject{{"seekable", true}};
     const QJsonArray lines{QJsonObject{{"text", "当前测试句"}, {"startMs", 0}},
@@ -6068,7 +6069,11 @@ bool checkLyricsBrowsing(Host &host, Glyphs &glyphs, const QJsonObject &content,
         music.player.lyrics.index = 0;
         hud.draw(frame, width, 50.3);
     } else {
-        if (follow["label"] != "回到当前句") {
+        const auto source = hudHitRect(getHit(hud.hits, "player:lyrics-sources"));
+        const auto offset = hudHitRect(getHit(hud.hits, "player:lyrics-offset"));
+        if (follow["label"] != "回到当前句" || source.isEmpty() || offset.isEmpty() ||
+            source.intersects(hudHitRect(follow)) || source.intersects(offset)) {
+            qCritical() << "Lyrics buttons overlap or missing" << width << offset << source << hudHitRect(follow);
             return false;
         }
         hud.action(follow["action"].toString());
@@ -9057,7 +9062,8 @@ bool checkAppleNamedPlugin(const QString &root, const QJsonObject &content) {
         QCoreApplication::processEvents();
         QThread::msleep(2);
     }
-    return wikiArgs == QJsonArray{"42"} && music.comments.sourceName == "Test Provider";
+    return wikiArgs == QJsonArray{"42"} && music.comments.sourceName == "Test Provider" &&
+           !LyricsController::canSelectSource("apple");
 }
 
 /** 固定回包覆盖塞壬匹配、热门/最新分页、楼层展开与去重，不访问网络。 */
@@ -15278,6 +15284,8 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));
     ok &= record("desktop lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1920));
+    ok &= record("square lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1080));
+    ok &= record("narrow lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1120));
     ok &= record("community apple plugin", checkAppleNamedPlugin(root, content));
     ok &= record("compact lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 393. * 1080 / 852));
     ok &= record("desktop untimed Cantonese lyrics", checkUntimedCantoneseHud(root, glyphs, content, 1920));

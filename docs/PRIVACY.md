@@ -47,7 +47,7 @@
 
 ### 3.1 歌词、歌曲分类和评论
 
-播放 Apple Music 歌曲时，应用为显示歌词依次这样请求：
+播放 Apple Music 歌曲时，自动模式依次查询以下歌词来源。为单曲指定来源后，歌词只从所选服务查询。
 
 1. 把歌曲的 Apple Music 目录 ID（一串数字）放进网址，依次请求 AMLL TTML DB 的三个社区镜像和 GitHub 上的原仓库。有一个返回歌词就停止，后面的不再请求。
 2. 以上都没有歌词时，把歌名和歌手发给 LRCLIB 搜索。
@@ -148,7 +148,7 @@ These are the only cases where the app sends information to a service other than
 
 ### 3.1 Lyrics, song categories and comments
 
-When you play an Apple Music song, the app looks up lyrics in this order:
+Automatic mode checks the following lyric sources in order. Selecting a source for a song limits lyric requests to that service.
 
 1. It puts the song's Apple Music catalog ID (a string of digits) in the URL and asks three AMLL TTML DB community mirrors and then the upstream GitHub repository. It stops at the first one that returns lyrics.
 2. If none has lyrics, it sends the song title and artist to LRCLIB for a search.

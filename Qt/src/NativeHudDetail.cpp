@@ -1232,9 +1232,11 @@ void NativeHud::lyricsPanel(double x, double width, double actionInset) {
     limited(player.current.value("artist").toString(), x, 310, 13, width - 85 - actionInset);
     button("关闭", x + width - 60, 278, 60, 40, "player:lyrics-close", 14);
     const auto currentProvider = player.current.value("provider").toString();
-    if (currentProvider == "local" || currentProvider == "siren") {
-        button("歌词来源 ⌃", x + 156, 914, 120, 32, "player:lyrics-sources", 13);
-    }
+    const auto sourceButton = [&](double left, double right) {
+        if (LyricsController::canSelectSource(currentProvider)) {
+            button("歌词来源 ⌃", left, 914, std::min(120., right - left), 32, "player:lyrics-sources", 13);
+        }
+    };
     constexpr double top = 360;
     constexpr double bottom = 889;
     const auto document = lyrics.document();
@@ -1272,6 +1274,7 @@ void NativeHud::lyricsPanel(double x, double width, double actionInset) {
         restore();
         drawRail(HudRail::LyricsPlain, {x + width - 2, top, 2, bottom - top},
                  plainReach * lineStep, m_lyricsPlainRowScroll.position, lineStep);
+        sourceButton(x + 180, x + width);
         if (lyrics.status == "error" || lyrics.status == "empty") {
             button("重新查找歌词 ↗", x, 909, 170, 36, "player:lyrics-retry", 14);
         } else if (m_lyricDisplay.canSetCantonese()) {
@@ -1427,6 +1430,8 @@ void NativeHud::lyricsPanel(double x, double width, double actionInset) {
         button(m_lyricDisplay.canSetCantonese() ? "歌词选项 ⌃" : "歌词偏移 ⌃", x, 914, 144, 32,
                "player:lyrics-offset", 13);
     }
+    // Reserve the follow control's full 150-unit hit area even before browsing starts.
+    sourceButton(x + 154, x + width - 158);
     if (timed && browsing && lyricIndex >= 0 && lyricIndex < lines.size()) {
         control("回到当前句", x + width - 140, 906, 130, "player:lyrics-follow", true);
     }

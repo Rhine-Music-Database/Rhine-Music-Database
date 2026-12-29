@@ -1238,14 +1238,14 @@ void NativeHud::playerAction(const QStringList &parts) {
     } else if (name == "lyrics-apply-global") {
         player.lyrics.applyGlobalOffset();
     } else if (name == "lyrics-sources" &&
-               (player.current.value("provider") == "local" || player.current.value("provider") == "siren")) {
+               LyricsController::canSelectSource(player.current.value("provider").toString())) {
         if (modal == "lyrics-source" && !closing) {
             closeModal();
         } else {
             openModal("lyrics-source");
         }
     } else if (name == "lyrics-source" &&
-               (player.current.value("provider") == "local" || player.current.value("provider") == "siren")) {
+               LyricsController::canSelectSource(player.current.value("provider").toString())) {
         const auto targetSource = parts.value(2);
         if (player.current.value("provider") == "siren" && targetSource == "netease" &&
             !player.lyrics.hasNeteaseLyrics()) {
@@ -1255,7 +1255,9 @@ void NativeHud::playerAction(const QStringList &parts) {
             lyricsSourceNotice.clear();
             player.lyrics.selectLocalSource(player.current, targetSource);
             m_lyricsBrowse.reset();
-            closeModal();
+            if (modal == "lyrics-source") {
+                closeModal();
+            }
         }
     } else if (name == "lyrics-retry") {
         if (!player.current.isEmpty()) {
