@@ -380,7 +380,8 @@ bool checkPluginSettings(const QString &root, bool &ok) {
         {"schemaVersion", 2},
         {"id", "fixture"},
         {"display", QJsonObject{{"name", "Fixture"}}},
-        {"capabilities", QJsonObject{{"playlistManagement", QJsonObject{{"create", true}}}}},
+        {"operations", QJsonObject{{"mutate", true}}},
+        {"capabilities", QJsonObject{{"playlistManagement", QJsonObject{{"createPlaylist", true}}}}},
         {"credentials", QJsonObject{{"variants", QJsonArray{QJsonObject{{"id", "a"}}, QJsonObject{{"id", "b"}}}}}},
         {"settings", settings},
     };
@@ -513,8 +514,9 @@ bool checkPluginSettings(const QString &root, bool &ok) {
                     aligned = command[2].toDouble() == hide.left();
                 }
             }
-            expect(aligned && hasAction(hud.hits, "music:create-playlist"), ok,
-                   mode + " action header moved when creation is available");
+            expect(hasAction(hud.hits, "music:create-playlist"), ok,
+                   mode + " missing create button for a playlist creation provider");
+            expect(aligned, ok, mode + " action header is not aligned with the hide button");
         }
     }
     hud.query = "p2";
