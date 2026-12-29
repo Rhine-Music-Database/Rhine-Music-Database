@@ -477,4 +477,57 @@ actor NeteaseSong {
         }
         return lines.isEmpty ? empty : lines.joined(separator: "\n") + "\n来源：网易云音乐百科"
     }
+
+    func comments(_ args: [Any], replies: Bool) async throws -> Object {
+        guard args.count == 5, let track = args[0] as? Object else { throw MusicFailure.invalid }
+        guard let id = try await match(track).ids.first else { return ["comments": [], "hasMore": false] }
+        let thread = "R_SO_4_" + id
+        let body: Object
+        if replies {
+            let parent = Self.number(args[2])
+            let time = Self.number(args[3])
+            guard !parent.isEmpty else { throw MusicFailure.invalid }
+            body = try await api("resource/comment/floor/get", [
+                "threadId": thread, "parentCommentId": parent, "limit": "20", "time": time.isEmpty ? "-1" : time
+            ])
+        } else {
+            guard let page = args[3] as? Int, (0...100000).contains(page) else { throw MusicFailure.invalid }
+            let hot = args[2] as? String == "hot"
+            let cursor = args[4] as? String ?? ""
+            body = try await api("v2/resource/comments", [
+                "threadId": thread, "pageNo": String(page + 1), "pageSize": "20", "showInner": "true",
+                "sortType": hot ? "2" : "3", "cursor": cursor.isEmpty ? (hot ? "normalHot#0" : "0") : cursor
+            ])
+        }
+        let data = body.object("data")
+        guard let rows = data["comments"] as? [Object] else { throw MusicFailure.message("网易云评论暂不可用") }
+        let cursor = data.text("cursor").isEmpty ? Self.number(data["cursor"]) : data.text("cursor")
+        let time = Self.number(data["time"])
+        let next = replies ? time : cursor
+        let previous = args[replies ? 3 : 4] as? String
+        return ["comments": rows.map(Self.comment), "totalCount": data["totalCount"] as? Int ?? 0,
+                "hasMore": data["hasMore"] as? Bool == true && !rows.isEmpty && !next.isEmpty && next != previous,
+                "cursor": cursor, "time": time]
+    }
+
+    // Forward only fields used by CommentsController. Apple artwork hosts remain unchanged.
+    private static func comment(_ row: Object) -> Object {
+        func item(_ value: Object) -> Object {
+            var content = value.text("content")
+            if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+               (!value.text("contentPicUrl").isEmpty || value["contentStickerExt"] is Object || value["contentStickerExt"] is [Any]) {
+                content = "图片评论"
+            }
+            return ["id": number(value["commentId"]), "content": content,
+             "nickname": value.object("user").text("nickname"), "time": value["time"] as? Int ?? 0]
+        }
+        var result = item(row)
+        result["likedCount"] = row["likedCount"]
+        result["replyCount"] = row["replyCount"]
+        result["location"] = row.object("ipLocation").text("location")
+        let quoted = row["beReplied"] as? [Object] ?? []
+        result["inlineReplies"] = quoted.prefix(2).map(item)
+        result["replyTo"] = quoted.first?.object("user").text("nickname")
+        return result
+    }
 }

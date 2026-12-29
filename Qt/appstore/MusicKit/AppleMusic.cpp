@@ -55,7 +55,9 @@ QJsonObject descriptor() {
     Q_ASSERT(!descriptor.isEmpty());
 #if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
     auto operations = descriptor["operations"].toObject();
-    operations["wiki"] = true;
+    for (const auto *operation : {"wiki", "comments", "commentReplies"}) {
+        operations[operation] = true;
+    }
     descriptor["operations"] = operations;
 #endif
 #if defined(Q_OS_MACOS) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)

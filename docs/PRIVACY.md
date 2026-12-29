@@ -6,7 +6,7 @@
 
 ## 简要说明
 
-开发者不运营账号系统或数据服务器，不收集你的个人信息，不做广告、跟踪、统计分析或崩溃上报。应用为显示歌词和歌曲分类，会把歌曲信息发给几个独立的第三方公开服务，范围见第 3 节。
+开发者不运营账号系统或数据服务器，不收集你的个人信息，不做广告、跟踪、统计分析或崩溃上报。应用为显示歌词、歌曲分类和评论，会把歌曲信息发给几个独立的第三方公开服务，范围见第 3 节。
 
 ## 1. 开发者与联系方式
 
@@ -45,7 +45,7 @@
 
 下面几项是应用唯一会把信息发给开发者与 Apple 之外的服务的情况。这些服务由独立的第三方运营，开发者无法访问它们的日志。
 
-### 3.1 歌词和歌曲分类
+### 3.1 歌词、歌曲分类和评论
 
 播放 Apple Music 歌曲时，应用为显示歌词依次这样请求：
 
@@ -53,7 +53,7 @@
 2. 以上都没有歌词时，把歌名和歌手发给 LRCLIB 搜索。
 3. 以上仍未命中时，把歌名和歌手发给网易云音乐搜索，并用匹配到的歌曲 ID 获取歌词与翻译。
 
-歌曲档案也会独立使用歌名和歌手匹配网易云歌曲，读取分类信息。这些请求与歌词来源选择相互独立。
+歌曲档案也会独立使用歌名和歌手匹配网易云歌曲，读取分类信息和热门评论预览。浏览评论和回复时还会发送网易云评论 ID、排序和分页参数。这些请求与歌词来源选择相互独立。
 
 | 服务 | 域名 | 发送内容 |
 | --- | --- | --- |
@@ -62,7 +62,7 @@
 | AMLL 社区镜像 | amll-ttml-db.gbclstudio.cn | 歌曲目录 ID |
 | GitHub 原仓库 | raw.githubusercontent.com | 歌曲目录 ID |
 | LRCLIB | lrclib.net | 歌名、歌手 |
-| 网易云音乐 | music.163.com | 歌名、歌手、网易云歌曲 ID |
+| 网易云音乐 | music.163.com | 歌名、歌手、网易云歌曲及评论 ID、排序和分页参数 |
 
 请求里还有应用名称与版本（`RhineMusicDatabase/1.0`）。给 LRCLIB 的请求另带应用的公开注册标识。请求不带 Apple 凭据、账号、设备标识或广告标识，也不把 Cookie 写入磁盘，不跟随重定向。
 
@@ -107,7 +107,7 @@ Last updated: 2026-12-29. Applies to Rhine Music Database on the App Store (iPho
 
 ## Summary
 
-The developer runs no account system or data server. The developer does not collect your personal information, and the app has no advertising, tracking, analytics or crash reporting. To show lyrics and song categories, the app sends song information to a few independent third-party public services. Section 3 lists them.
+The developer runs no account system or data server. The developer does not collect your personal information, and the app has no advertising, tracking, analytics or crash reporting. To show lyrics, song categories and comments, the app sends song information to a few independent third-party public services. Section 3 lists them.
 
 ## 1. Developer and contact
 
@@ -146,7 +146,7 @@ This data stays on your device and is never uploaded:
 
 These are the only cases where the app sends information to a service other than the developer and Apple. Independent third parties run these services, and the developer cannot access their logs.
 
-### 3.1 Lyrics and song categories
+### 3.1 Lyrics, song categories and comments
 
 When you play an Apple Music song, the app looks up lyrics in this order:
 
@@ -154,7 +154,7 @@ When you play an Apple Music song, the app looks up lyrics in this order:
 2. If none has lyrics, it sends the song title and artist to LRCLIB for a search.
 3. If neither matches, it sends the song title and artist to NetEase Cloud Music for a search and fetches lyrics and translations by the matched song ID.
 
-Song details independently use the title and artist to match a NetEase song and load categories. The lyric source selection does not affect these requests.
+Song details independently use the title and artist to match a NetEase song and load categories and a preview of popular comments. Browsing comments and replies also sends NetEase comment IDs, sort order and pagination parameters. The lyric source selection does not affect these requests.
 
 | Service | Domain | Data sent |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ Song details independently use the title and artist to match a NetEase song and 
 | AMLL community mirror | amll-ttml-db.gbclstudio.cn | Song catalog ID |
 | GitHub upstream repository | raw.githubusercontent.com | Song catalog ID |
 | LRCLIB | lrclib.net | Song title, artist |
-| NetEase Cloud Music | music.163.com | Song title, artist, NetEase song ID |
+| NetEase Cloud Music | music.163.com | Song title, artist, NetEase song and comment IDs, sort order and pagination parameters |
 
 Requests also carry the app name and version (`RhineMusicDatabase/1.0`). Requests to LRCLIB also carry the app's public registration ID. Requests carry no Apple credentials, account, device identifier or advertising identifier. The app writes no cookies to disk and follows no redirects.
 

@@ -282,7 +282,11 @@ void CommentsController::load(const QJsonObject &track, bool retry, const QStrin
     m_commentProvider = commentProvider;
     m_track = track;
     trackName = track["title"].toString();
+#ifdef RHINE_MUSICKIT
+    sourceName = QStringLiteral("网易云音乐");
+#else
     sourceName = ProviderRegistry::instance().name(commentProvider);
+#endif
     m_api.provider = commentProvider;
     if (!sameTrack) {
         sourceLabel.clear();

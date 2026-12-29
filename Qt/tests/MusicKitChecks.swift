@@ -196,12 +196,145 @@ struct MusicKitChecks {
                 _ = try await limited.wiki(other)
                 preconditionFailure("Cooldown missing on another song")
             } catch is NeteaseSong.RateLimit { }
+            do {
+                _ = try await limited.comments([track, "", "hot", 0, ""], replies: false)
+                preconditionFailure("Cooldown missing on comments")
+            } catch is NeteaseSong.RateLimit { }
             precondition(attempts == 1)
             time += 2
             _ = try await limited.wiki(other)
             precondition(attempts > 1)
         }
         print("NetEase cancellation, cache invalidation, retry and cooldown checks passed")
+    }
+
+    static func checkNeteaseSong() async throws {
+        let track: Object = ["provider": "apple", "kind": "song", "id": "library-i.private", "catalogId": "123",
+                             "title": "飛鳥 (feat. 阿夏)", "artist": "北风", "artists": [["id": "private"]],
+                             "album": "Archive", "duration": 220000]
+        let song: Object = ["id": "77", "name": "飞鸟", "ar": [["name": "北风"]], "dt": 220100,
+                            "al": ["name": "Archive"]]
+        precondition(NeteaseSong.sameRecording(track, candidate: song))
+        var source = track
+        var candidate = song
+        source["title"] = "Moon (From \"Film\")"
+        candidate["name"] = "Moon"
+        precondition(NeteaseSong.sameRecording(source, candidate: candidate))
+        source["title"] = "光年之外 (電影《太空旅客》中文主題曲)"
+        candidate["name"] = "光年之外"
+        precondition(NeteaseSong.sameRecording(source, candidate: candidate))
+        source["title"] = "Star"
+        candidate["name"] = "星星"
+        candidate["alias"] = ["Star"]
+        precondition(NeteaseSong.sameRecording(source, candidate: candidate))
+        candidate["name"] = "Star"
+        candidate["ar"] = [["name": "另一位"]]
+        precondition(!NeteaseSong.sameRecording(source, candidate: candidate))
+        candidate["ar"] = song["ar"]
+        for suffix in [" (Live)", " (Instrumental)", " (翻唱)", " (粤语)", " (Remix)", " (Sped Up)"] {
+            candidate["name"] = "Star" + suffix
+            precondition(!NeteaseSong.sameRecording(source, candidate: candidate))
+        }
+        candidate["name"] = "Star"
+        candidate["al"] = ["name": "Live at the Hall"]
+        precondition(!NeteaseSong.sameRecording(source, candidate: candidate))
+
+        var searches = 0
+        var pages = 0
+        let api = NeteaseSong { request in
+            let url = request.url!
+            precondition(url.host == "music.163.com" && !url.absoluteString.contains("private"))
+            precondition(request.value(forHTTPHeaderField: "Lrclib-App-Id") == nil)
+            let query = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!
+                .queryItems!.map { ($0.name, $0.value ?? "") })
+            switch url.path {
+            case "/api/search/get/web":
+                searches += 1
+                if searches == 1 { throw URLError(.timedOut) }
+                precondition(query["s"] == "飞鸟 北风")
+                return try JSONSerialization.data(withJSONObject: ["result": ["songs": [song, song]]])
+            case "/api/song/play/about/block/page":
+                precondition(query["songId"] == "77")
+                return Data(#"{"code":200,"data":{"blocks":[{"code":"SONG_PLAY_ABOUT_SONG_BASIC","creatives":[{"creativeType":"songTag","uiElement":{"mainTitle":{"title":"曲风"}},"resources":[{"uiElement":{"mainTitle":{"title":"流行"}}}]},{"creativeType":"bpm","uiElement":{"mainTitle":{"title":"BPM"},"textLinks":[{"text":"120"}]}}]}]}}"#.utf8)
+            case "/api/v2/resource/comments":
+                precondition(query["threadId"] == "R_SO_4_77")
+                pages += 1
+                if pages == 1 {
+                    precondition(query["sortType"] == "2" && query["cursor"] == "normalHot#0")
+                } else {
+                    precondition(query["sortType"] == "3" && query["cursor"] == "next#2" && query["pageNo"] == "2")
+                }
+                return Data(#"{"code":200,"data":{"totalCount":30,"hasMore":true,"cursor":"next#2","comments":[{"commentId":9007199254740993,"user":{"nickname":"R"},"content":"test","replyCount":2},{"commentId":4,"content":" ","contentStickerExt":{}},{"commentId":5,"contentStickerExt":[]}]}}"#.utf8)
+            case "/api/resource/comment/floor/get":
+                precondition(query["threadId"] == "R_SO_4_77" && query["parentCommentId"] == "9007199254740993")
+                return Data(#"{"data":{"comments":[{"commentId":2,"content":"reply"}],"hasMore":true,"time":1234}}"#.utf8)
+            case "/api/song/lyric":
+                precondition(query["id"] == "77")
+                return Data(#"{"lrc":{"lyric":"[00:00.50]test"}}"#.utf8)
+            default: preconditionFailure("Unexpected URL \(url)")
+            }
+        }
+        async let overview = api.wiki(track)
+        async let preview = api.comments([track, "private", "hot", 0, ""], replies: false)
+        let (wiki, hot) = try await (overview, preview)
+        precondition(wiki == "曲风：流行\nBPM：120\n来源：网易云音乐百科")
+        let first = (hot["comments"] as! [Object])[0]
+        precondition((hot["comments"] as! [Object]).map { $0.text("content") } == ["test", "图片评论", "图片评论"])
+        precondition(first.text("id") == "9007199254740993" && first.text("nickname") == "R")
+        precondition(hot["hasMore"] as? Bool == true && hot["totalCount"] as? Int == 30)
+        let end = try await api.comments([track, "private", "new", 1, hot.text("cursor")], replies: false)
+        precondition(end["hasMore"] as? Bool == false)
+        let floor = try await api.comments([track, "private", first.text("id"), "-1", 20], replies: true)
+        precondition(floor.text("time") == "1234" && floor["hasMore"] as? Bool == true)
+        let doc = try await LyricSources.load(track, source: "netease", netease: api) { _ in
+            preconditionFailure("Explicit NetEase selection must skip AMLL and LRCLIB")
+        }
+        precondition(doc.text("sourceTrackId") == "77" && searches == 2 && pages == 2)
+        var tried = [String]()
+        let alternate = try await LyricSources.load(track, source: "netease") { request in
+            let url = request.url!
+            if url.path == "/api/search/get/web" {
+                var other = song
+                other["id"] = 78
+                let rows = tried.isEmpty ? [song] : [song, other]
+                return try JSONSerialization.data(withJSONObject: ["result": ["songs": rows]])
+            }
+            let id = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "id" }!.value!
+            tried.append(id)
+            if id == "77" { return Data(#"{"uncollected":true}"#.utf8) }
+            return Data(#"{"lrc":{"lyric":"[00:01.00]test"}}"#.utf8)
+        }
+        precondition(alternate.text("sourceTrackId") == "78" && tried == ["77", "78"])
+        for choice in ["amll", "lrclib"] {
+            var count = 0
+            let empty = try await LyricSources.load(track, source: choice) { request in
+                count += 1
+                let host = request.url!.host
+                precondition(choice == "lrclib" ? host == "lrclib.net" : host != "lrclib.net" && host != "music.163.com")
+                return nil
+            }
+            precondition(empty.isEmpty && count == (choice == "amll" ? 4 : 1))
+        }
+        let missing = NeteaseSong { request in
+            precondition(request.url?.path == "/api/search/get/web")
+            return Data(#"{"code":200,"result":{"songCount":0}}"#.utf8)
+        }
+        let noComments = try await missing.comments([track, "private", "hot", 0, ""], replies: false)
+        precondition((noComments["comments"] as? [Object])?.isEmpty == true)
+        let unavailable = NeteaseSong { _ in Data(#"{"code":503}"#.utf8) }
+        do {
+            _ = try await unavailable.wiki(track)
+            preconditionFailure("A service failure must not be cached as an empty wiki")
+        } catch MusicFailure.message { }
+        var attempts = 0
+        do {
+            _ = try await LyricSources.load(track, source: "netease") { _ in
+                attempts += 1
+                throw CancellationError()
+            }
+            preconditionFailure("Cancelled searches should not retry")
+        } catch is CancellationError { precondition(attempts == 1) }
+        print("NetEase matching, wiki, comment pagination, replies and manual source checks passed")
     }
 
     static func checkLyrics() async throws {
@@ -571,6 +704,7 @@ struct MusicKitChecks {
         try await checkPrepareError6Recovery()
         try await checkLyrics()
         try await checkRecordingMatch()
+        try await checkNeteaseSong()
         try await checkNeteaseLifecycle()
         try await checkNeteaseImport()
         let recommendations = try await Resources.recommendations { path in

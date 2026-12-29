@@ -131,6 +131,7 @@ final class LiveMusicKitService: MusicServiceProtocol {
                 let refresh = args.dropFirst(2).first as? Bool ?? false
                 return try await LyricSources.load(track, source: source, netease: netease, refresh: refresh)
             case "wiki": return try await netease.wiki(track)
+            case "comments", "commentReplies": return try await netease.comments(args, replies: op == "commentReplies")
             default: break
             }
         }

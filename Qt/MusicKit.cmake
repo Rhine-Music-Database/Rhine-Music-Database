@@ -60,7 +60,7 @@ if(NOT RHINE_ECHO_SIREN_TEST)
     endif()
     set(RHINE_MUSICKIT_PLIST [=[
         <key>NSAppleMusicUsageDescription</key>
-        <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。歌词查询使用 AMLL（歌曲目录 ID）、LRCLIB 或网易云音乐（歌名和歌手）。歌曲分类通过歌名和歌手匹配网易云音乐。翻译在设备上完成。</string>
+        <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。歌词查询使用 AMLL（歌曲目录 ID）、LRCLIB 或网易云音乐（歌名和歌手）。歌曲分类和评论通过歌名和歌手匹配网易云音乐。翻译在设备上完成。</string>
         ]=])
     if(IOS)
         string(APPEND RHINE_MUSICKIT_PLIST "<key>UIBackgroundModes</key><array><string>audio</string></array>")
