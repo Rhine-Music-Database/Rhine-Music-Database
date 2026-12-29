@@ -2142,6 +2142,19 @@ void Engine::wakeCompactScroll() {
     }
 }
 
+void Engine::setCompactGlassPress(QRectF bounds) {
+#ifdef Q_OS_IOS
+    if (!app || (!bounds.isEmpty() && !compactLayout())) {
+        return;
+    }
+    if (m_appleHudGlass) {
+        m_appleHudGlass->setPress(bounds, app->hud.reduced);
+    }
+#else
+    Q_UNUSED(bounds);
+#endif
+}
+
 void Engine::setArchiveSwipe(QString token, double distance) {
     app->hud.setArchiveSwipe(token, distance);
     wakeCompactScroll();
@@ -3758,17 +3771,19 @@ void Engine::step(double seconds) {
             m_hudDirtyFull = enteringTransition || inDirty.full;
             m_hudDynamicCommands = transition.incomingCommands;
         }
+        const QPointF outgoingOffset(transition.outgoingOffsetX, transition.outgoingOffsetY);
+        const QPointF incomingOffset(transition.incomingOffsetX, transition.incomingOffsetY);
         const bool paramsChanged =
             enteringTransition ||
             std::abs(transition.outgoingOpacity - m_hudTransitionOutgoingOpacity) > 1e-4 ||
-            std::abs(transition.outgoingOffsetY - m_hudTransitionOutgoingOffsetY) > 1e-4 ||
+            outgoingOffset != m_hudTransitionOutgoingOffset ||
             std::abs(transition.incomingOpacity - m_hudTransitionIncomingOpacity) > 1e-4 ||
-            std::abs(transition.incomingOffsetY - m_hudTransitionIncomingOffsetY) > 1e-4;
+            incomingOffset != m_hudTransitionIncomingOffset;
         m_hudTransitionParamsChanged = paramsChanged;
         m_hudTransitionOutgoingOpacity = transition.outgoingOpacity;
-        m_hudTransitionOutgoingOffsetY = transition.outgoingOffsetY;
+        m_hudTransitionOutgoingOffset = outgoingOffset;
         m_hudTransitionIncomingOpacity = transition.incomingOpacity;
-        m_hudTransitionIncomingOffsetY = transition.incomingOffsetY;
+        m_hudTransitionIncomingOffset = incomingOffset;
         m_hudTransitionActive = true;
         m_hudLayered = false;
         hudChanged = m_hudStaticChanged || m_hudDynamicChanged || m_hudTransitionParamsChanged;

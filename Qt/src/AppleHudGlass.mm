@@ -129,11 +129,38 @@ API_AVAILABLE(ios(26.0))
     UILabel *_subtitle;
     qint64 _coverKey;
 }
+@property(nonatomic) BOOL reducedMotion;
 - (instancetype)initWithDelegate:(RhineHudTabDelegate *)delegate;
 - (void)applyState:(const HudGlassTabBar &)state artwork:(const QImage &)artwork;
 @end
 
 @implementation RhineHudMiniPlayer
+- (void)pressControl:(UIButton *)button {
+    if (!self.reducedMotion && !UIAccessibilityIsReduceMotionEnabled()) {
+        [UIView animateWithDuration:.09
+                              delay:0.
+                            options:UIViewAnimationOptionBeginFromCurrentState |
+                                    UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+                           button.transform = CGAffineTransformMakeScale(1.04, 1.04);
+                         }
+                         completion:nil];
+    }
+}
+- (void)releaseControl:(UIButton *)button {
+    if (self.reducedMotion || UIAccessibilityIsReduceMotionEnabled()) {
+        button.transform = CGAffineTransformIdentity;
+        return;
+    }
+    [UIView animateWithDuration:.17
+                          delay:0.
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+                       button.transform = CGAffineTransformIdentity;
+                     }
+                     completion:nil];
+}
 - (instancetype)initWithDelegate:(RhineHudTabDelegate *)delegate {
     self = [super initWithFrame:CGRectZero];
     if (!self) {
@@ -148,6 +175,15 @@ API_AVAILABLE(ios(26.0))
     [_next addTarget:delegate action:@selector(nextTrack) forControlEvents:UIControlEventTouchUpInside];
     [_next setImage:[UIImage systemImageNamed:@"forward.end.fill"] forState:UIControlStateNormal];
     _next.accessibilityLabel = @"下一首";
+    for (UIButton *button in @[ _details, _play, _next ]) {
+        [button addTarget:self
+                      action:@selector(pressControl:)
+            forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+        [button addTarget:self
+                      action:@selector(releaseControl:)
+            forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside |
+                             UIControlEventTouchDragExit | UIControlEventTouchCancel];
+    }
     _play.tintColor = UIColor.labelColor;
     _next.tintColor = UIColor.labelColor;
 
@@ -274,17 +310,55 @@ struct Panel {
     double radius = 0;
     double pixelScale = 0;
     double inputMaskScale = 0;
-    double offsetY = 0.;
+    QPointF offset;
     bool dark = false;
 #ifdef Q_OS_IOS
     UIViewPropertyAnimator *effectAnimator = nil;
     bool effectStartsVisible = false;
     bool collectionControl = false;
+    CALayer *pressHighlight = nil;
+    CALayer *pressTarget = nil;
 #endif
 };
 
+#ifdef Q_OS_IOS
+// 仅改变呈现层。原生玻璃不接管 Qt 的命中、拖动和取消事件。
+void endPress(Panel &panel) {
+    if (!panel.pressHighlight) {
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CALayer *highlight = panel.pressHighlight;
+    CALayer *target = panel.pressTarget;
+    if (target) {
+        NSNumber *from = [target.presentationLayer valueForKeyPath:@"transform.scale"];
+        [target removeAnimationForKey:@"rhine.press"];
+        auto *animation = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        animation.fromValue = from ?: @1.04;
+        animation.toValue = @1.;
+        animation.duration = .17;
+        animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [target addAnimation:animation forKey:@"rhine.release"];
+    }
+    [CATransaction setCompletionBlock:^{
+      [highlight removeFromSuperlayer];
+    }];
+    auto *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @1.;
+    fade.toValue = @0.;
+    fade.duration = .15;
+    highlight.opacity = 0.;
+    [highlight addAnimation:fade forKey:@"rhine.highlight"];
+    panel.pressTarget = nil;
+    panel.pressHighlight = nil;
+    [CATransaction commit];
+}
+#endif
+
 void removePanel(Panel &panel) {
 #ifdef Q_OS_IOS
+    endPress(panel);
     [panel.effectAnimator stopAnimation:YES];
 #endif
     [panel.container removeFromSuperview];
@@ -604,7 +678,7 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
 #endif
 
     const QRectF bounds(surface.bounds.topLeft() * scale, surface.bounds.size() * scale);
-    const double offsetY = surface.offsetY * scale;
+    const QPointF offset = QPointF(surface.offsetX, surface.offsetY) * scale;
     const double radius = surface.cornerRadius * scale;
     const double pixelScale = scale * dpr;
     QList<qint64> images;
@@ -617,14 +691,20 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
     }
     const bool geometryChanged = bounds != panel.bounds || radius != panel.radius;
     const bool appearanceChanged = dark != panel.dark;
-    if (geometryChanged || appearanceChanged || offsetY != panel.offsetY) {
+#ifdef Q_OS_IOS
+    if (geometryChanged || appearanceChanged || !surface.acceptsInput || offset != panel.offset) {
+        endPress(panel);
+    }
+#endif
+    if (geometryChanged || appearanceChanged || offset != panel.offset) {
 #ifdef Q_OS_IOS
         if (!geometryChanged && !appearanceChanged) {
-            panel.glass.center = CGPointMake(bounds.center().x(), bounds.center().y() + offsetY);
+            panel.glass.center =
+                CGPointMake(bounds.center().x() + offset.x(), bounds.center().y() + offset.y());
         } else
 #endif
         {
-            layoutPanel(panel, bounds.translated(0., offsetY), radius, dark, target);
+            layoutPanel(panel, bounds.translated(offset), radius, dark, target);
         }
     }
     if (inputRegions != panel.inputRegions ||
@@ -668,7 +748,7 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
     panel.progressBounds = surface.progressBounds;
     panel.progressCommands = surface.progressCommands;
     panel.bounds = bounds;
-    panel.offsetY = offsetY;
+    panel.offset = offset;
     panel.radius = radius;
     panel.dark = dark;
     panel.pixelScale = pixelScale;
@@ -975,6 +1055,57 @@ bool AppleHudGlass::prepare(QWindow *window) {
 #endif
 }
 
+#ifdef Q_OS_IOS
+void AppleHudGlass::setPress(QRectF bounds, bool reduced) {
+#if RHINE_NATIVE_GLASS
+    for (auto &panel : m_state->extras) {
+        endPress(panel);
+    }
+    if (bounds.isEmpty() || !m_state->target) {
+        return;
+    }
+    const double scale = CGRectGetHeight(m_state->target.bounds) / 1080.;
+    const QRectF hit(bounds.topLeft() * scale, bounds.size() * scale);
+    for (auto it = m_state->extras.rbegin(); it != m_state->extras.rend(); ++it) {
+        auto &panel = *it;
+        const QRectF glass = panel.bounds.translated(panel.offset);
+        if (panel.container.hidden || !glass.contains(hit.center()) || hit.height() > 96.) {
+            continue;
+        }
+        const auto local = glass.intersected(hit).translated(-glass.topLeft());
+        const bool whole = local.width() >= glass.width() * .85 && local.height() >= glass.height() * .8;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        auto *highlight = [CALayer layer];
+        highlight.frame = CGRectMake(local.x(), local.y(), local.width(), local.height());
+        highlight.cornerRadius = std::min(local.height(), local.width()) * .5;
+        highlight.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:.16].CGColor;
+        [panel.foreground addSublayer:highlight];
+        panel.pressHighlight = highlight;
+        if (!reduced && !UIAccessibilityIsReduceMotionEnabled()) {
+            // 共享底板只放大按下区域的高光，单按钮连同玻璃与前景一起放大。
+            CALayer *target = whole ? panel.container.layer : highlight;
+            [target removeAnimationForKey:@"rhine.release"];
+            auto *animation = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+            animation.fromValue = whole ? @1. : @.88;
+            animation.toValue = @1.04;
+            animation.duration = .09;
+            animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            animation.fillMode = kCAFillModeForwards;
+            animation.removedOnCompletion = NO;
+            [target addAnimation:animation forKey:@"rhine.press"];
+            panel.pressTarget = target;
+        }
+        [CATransaction commit];
+        break;
+    }
+#else
+    Q_UNUSED(bounds);
+    Q_UNUSED(reduced);
+#endif
+}
+#endif
+
 void AppleHudGlass::clear() {
 #if RHINE_NATIVE_GLASS
     removePanel(m_state->page);
@@ -1020,7 +1151,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
     const auto updateSurface = [&](Panel &panel, const HudGlassSurface &surface, bool interactive,
                                    QList<InputMaskRegion> regions = {}) {
         if (!panelArea.isEmpty()) {
-            const auto placedSurface = surface.bounds.translated(0., surface.offsetY);
+            const auto placedSurface = surface.bounds.translated(surface.offsetX, surface.offsetY);
             const auto overlap = panelArea.intersected(placedSurface);
             if (!overlap.isEmpty()) {
                 regions.append({overlap.translated(-placedSurface.topLeft())});
@@ -1059,6 +1190,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
                 break;
             }
             if (!panel.container.hidden) {
+                endPress(panel);
                 panel.container.hidden = YES;
             }
             ++retained;
@@ -1077,6 +1209,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
                 barClock.start();
             }
             updateBottomBar(m_state->bottomBar, target, m_state->tabDelegate, navigation, dark, scale, host);
+            m_state->bottomBar.miniPlayer.reducedMotion = reduced;
             if (timings) {
                 timings->glassBottomBarMs = barClock.nsecsElapsed() / 1e6;
             }

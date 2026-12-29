@@ -323,6 +323,15 @@ Item {
         property string axisLock: ""
         property string scrollGroup: ""
         property string pressedAction: ""
+        readonly property bool glassPressed: root.stage.ios && root.backend.state.glassCase === true &&
+            pressed && pressedAction !== ""
+        onGlassPressedChanged: {
+            const scale = root.stage.stageScale;
+            root.backend.setCompactGlassPress(glassPressed
+                ? Qt.rect((x + pressedBounds.x) / scale, (y + pressedBounds.y) / scale,
+                          pressedBounds.width / scale, pressedBounds.height / scale)
+                : Qt.rect(0, 0, 0, 0));
+        }
         property string hoverAction: ""
         property bool outsideTolerance: false
 
@@ -392,7 +401,7 @@ Item {
                 const hit = hits[index];
                 if (stageX >= hit.x && stageX <= hit.x + hit.width &&
                     stageY >= hit.y && stageY <= hit.y + hit.height) {
-                    if (settings || browse) {
+                    if (settings || browse || root.stage.ios) {
                         const scale = root.stage.stageScale;
                         pressedBounds = Qt.rect(hit.x * scale - x, hit.y * scale - y,
                                                 hit.width * scale, hit.height * scale);

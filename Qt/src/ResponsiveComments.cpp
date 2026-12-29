@@ -15,26 +15,46 @@ QString replyText(const QJsonObject &reply) {
 }
 }
 
-/** 移动评论页：与歌词页相同的整页形态，内容使用 393 pt 设计坐标。 */
+// 评论列表单独滚动，页头始终保留歌曲名与排序入口。
+void ResponsiveHudLayout::commentsHeader(ResponsiveHudCanvas &c, const QJsonObject &comments) {
+    const double touch = std::max(48., m_settingsTouchSize);
+    c.icon("back", 19., 72., 24.);
+    c.hit({31. - touch / 2., 84. - touch / 2., touch, touch}, "music:comments-close", "返回");
+    c.text("歌曲评论", 59., 63., 21., 90., "bold");
+    if (comments["total"].toInt() > 0) {
+        c.text(comments["totalLabel"].toString(), 152., 69., 13., 62., "regular", c.muted);
+    }
+    c.text(comments["trackName"].toString(), 59., 91., 13., 150., "regular", c.muted);
+
+    const bool newest = comments["sort"] == "new";
+    const QRectF group{216., 68., 112., 34.};
+    c.fillSurface(group, c.raised, HudUi::Shape::Capsule);
+    for (int i = 0; i < 2; ++i) {
+        const bool selected = newest == (i == 1);
+        const QString title = i ? "最新" : "热门";
+        const double x = group.left() + 28. + i * 56.;
+        if (selected) {
+            c.fillSurface({x - 26., 70., 52., 30.}, c.glass() ? QJsonArray{1., 1., 1., .19} : c.paper,
+                          HudUi::Shape::Capsule);
+        }
+        c.centered(title, x, 85., 13., selected ? "demibold" : "regular", selected ? c.ink : c.muted);
+        c.hit({x - 28., 85. - touch / 2., 56., touch}, i ? "comments:sort:new" : "comments:sort:hot",
+              title + (selected ? "，已选择" : ""));
+    }
+    if (c.appleGlass()) {
+        c.symbol("arrow.clockwise", 356., 85., 17., "medium", c.ink);
+    } else {
+        c.centered("刷新", 356., 85., 13., "demibold");
+    }
+    c.hit({329., 85. - touch / 2., 55., touch}, "comments:refresh", "刷新评论");
+    c.fill({20., CommentsListTop - 1., 353., .6}, c.line);
+}
+
 double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObject &source) {
     const auto comments = source["comments"].toObject();
     const auto items = comments["items"].toArray();
     const auto status = comments["status"].toString();
-    const auto sort = comments["sort"].toString("hot");
-    double y = c.contentTop() - m_scroll;
-
-    c.chip({20, y, 84, 36}, "热门", "comments:sort:hot", sort == "hot");
-    if (!c.glass() && sort == "hot") {
-        c.fill({20, y + 36, 84, 3}, c.amber);
-    }
-    c.chip({110, y, 84, 36}, "最新", "comments:sort:new", sort == "new");
-    if (!c.glass() && sort == "new") {
-        c.fill({110, y + 36, 84, 3}, c.amber);
-    }
-    c.text("刷新 ↻", 313, y + 12, 12, 60, "regular", c.muted);
-    c.hit({305, y, 72, 44}, "comments:refresh", "刷新评论");
-    y += 54;
-
+    double y = c.contentTop() + 16. - m_scroll;
     if (status == "loading" || status == "idle") {
         const auto message = comments["message"].toString().isEmpty() ? QStringLiteral("正在读取评论…")
                                                                      : comments["message"].toString();
@@ -159,7 +179,7 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
         }
         y += 56;
     } else if (!items.isEmpty()) {
-        c.centered("END OF COMMENTS / 评论到底了", 196.5, y + 22, 10, "regular", c.muted);
+        c.centered("已显示全部评论", 196.5, y + 18., 12., "regular", c.muted);
         y += 56;
     }
     return y + m_scroll + 20;

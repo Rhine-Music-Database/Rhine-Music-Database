@@ -416,6 +416,15 @@ Item {
                     id: hitMouse
                     property string pressedAction: ""
                     property string pressedLabel: ""
+                    readonly property bool glassPressed: overlay.ios && overlay.compactLayout &&
+                        rhine.state.glassCase === true && pressed && containsMouse &&
+                        pressedAction === modelData.action
+                    onGlassPressedChanged: rhine.setCompactGlassPress(
+                        glassPressed ? hitItem.area : Qt.rect(0, 0, 0, 0))
+                    Component.onDestruction: {
+                        if (glassPressed)
+                            rhine.setCompactGlassPress(Qt.rect(0, 0, 0, 0));
+                    }
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true

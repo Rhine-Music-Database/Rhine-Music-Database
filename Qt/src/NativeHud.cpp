@@ -375,12 +375,13 @@ void NativeHud::hit(double x, double y, double width, double height, QString act
         m_contentSink->action(label.isNull() ? action : label, action);
         return;
     }
-    hits.append(QJsonObject{{"x", x},
-                            {"y", y},
-                            {"width", width},
-                            {"height", height},
-                            {"action", action},
-                            {"label", label.isNull() ? action : label}});
+    QJsonObject target{{"x", x},           {"y", y},           {"width", width},
+                       {"height", height}, {"action", action}, {"label", label.isNull() ? action : label}};
+    // 紧凑搜索直接使用舞台坐标，QML 无需再次叠加桌面弹窗的纵向位移。
+    if (m_responsive.compact()) {
+        target["fixed"] = true;
+    }
+    hits.append(target);
 }
 void NativeHud::button(QString label, double x, double y, double width, double height, QString action,
                        double size, QString weight) {
@@ -1226,18 +1227,31 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         const auto searchViewScope = m_playlistSearchScope
                                          ? QStringLiteral("playlist:") + m_playlistSearchScope->key
                                          : QStringLiteral("global");
-        const auto discoverScope =
-            m_music->provider + ":" + QString::number(m_music->accountGeneration()) + ":sections";
-        const auto scope = modal == "saved" && m_responsive.savedOverview()
-                               ? "mine:" + discoverScope + (m_savedAlbums ? ":albums" : ":playlists")
-                               : modal + ":" + frame["mode"].toString() + ":" +
-                                     m_music->current.value("kind").toString() + ":" +
-                                     m_music->current.value("id").toString() + ":" + tab + ":" +
-                                     (commentsMode ? QStringLiteral("comments:") + m_music->comments.sort +
-                                                         ":" + m_music->comments.status
-                                                   : QStringLiteral("info")) +
-                                     ":" + discoverScope + ":" + QString::number(musicCollection) + ":" +
-                                     artistTab + ":" + query + ":" + searchViewScope;
+        const auto accountScope = m_music->provider + ":" + QString::number(m_music->accountGeneration());
+        // 一级页的滚动位置属于列表本身，不跟随当前曲目或唱片的变化。
+        QString scope;
+        if (modal == "saved" && m_responsive.savedOverview()) {
+            scope = "mine:" + accountScope + (m_savedAlbums ? ":albums" : ":playlists");
+        } else if (modal == "discover") {
+            scope = "discover:" + accountScope;
+        } else if (modal == "saved") {
+            scope = "saved:" + accountScope + ":" + QString::number(musicCollection) + ":" + activeGroup +
+                    ":" + query;
+        } else if (modal == "search") {
+            scope = "search:" + accountScope + ":" + searchViewScope + ":" + m_music->searchKind + ":" +
+                    m_searchTag + ":" + (m_playlistSearchScope ? m_playlistSearchQuery : query);
+            if (searchDetailOpen()) {
+                scope += ":category:" + QString::number(m_music->searchBrowse.selected);
+            }
+        } else {
+            scope =
+                modal + ":" + frame["mode"].toString() + ":" + m_music->current.value("kind").toString() +
+                ":" + m_music->current.value("id").toString() + ":" + tab + ":" +
+                (commentsMode
+                     ? QStringLiteral("comments:") + m_music->comments.sort + ":" + m_music->comments.status
+                     : QStringLiteral("info")) +
+                ":" + accountScope + ":" + QString::number(musicCollection) + ":" + artistTab + ":" + query;
+        }
         const bool home = modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
                           !lyricsMode && !commentsMode;
         m_glassSeekMotion.sample(time);

@@ -158,16 +158,12 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         c.fill({23, 58, 347, .6}, c.line);
     }
 #endif
+    const double headerTouch = std::min(m_settingsTouchSize, 56.);
     const auto drawTitle = [&](double width) {
         const auto title = overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案");
-        const double size = c.glass() ? 27 : 23;
-        auto bounds = c.textBounds(title, size, width, "bold");
-        // 用固定中线对齐中英文标题，避免切换时按钮跟着字形上下跳动。
-        const double y = bounds.isEmpty() ? titleY : titleY + (c.glass() ? 15. : 13.) - bounds.center().y();
-        c.text(title, 23, y, size, width, "bold");
-        bounds.translate(23, y);
+        const auto bounds = c.rootTitle(title, width);
         if (!overview && hasCollectionTools && s["archiveCanOpenInfo"].toBool()) {
-            c.hit({23, bounds.center().y() - 22, width, 44}, "music:directory-info",
+            c.hit({20., 84. - headerTouch / 2., width, headerTouch}, "music:directory-info",
                   albumDirectory ? "查看专辑详情" : "查看歌单详情");
         }
         return bounds;
@@ -177,7 +173,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         const auto titleBounds = drawTitle(showReturn && canSwitch ? 233. : 276.);
         const auto headerButton = [&](double x, const QString &label, const QString &action) {
             const bool alignTitle = !titleBounds.isEmpty();
-            const double center = alignTitle ? titleBounds.center().y() : titleY + 10;
+            const double center = 84.;
             const double height = alignTitle ? titleBounds.height() : 24.;
             if (c.glass()) {
                 const QRectF pill{x - 5., center - 19., 56., 38.};
@@ -194,7 +190,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
                 c.fill({x, center - height / 2, 46, height}, c.ink);
                 c.centered(label, x + 23, center, 10, "demibold", c.paper);
             }
-            const QRectF target(x - 7, center - 22, 60, 44);
+            const QRectF target(x - 7., center - headerTouch / 2., 60., headerTouch);
             c.hit(target, action, label);
             c.field("archiveHeaderButton", target);
         };
@@ -288,9 +284,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         const double trackLabelY = listTop - 18.;
         c.text(c.glass() ? "上下滑动浏览" : "上下滑动浏览 / TRACK INDEX", 23, trackLabelY, 8, 270, "regular",
                c.muted);
-        c.rightText(total > 0 ? MusicData::pad(std::max(0, index + 1)) + " / " + QString::number(total)
-                              : QString("0 / 0"),
-                    370, trackLabelY, 9, "regular", c.muted);
+        c.rightText(trackCounter(index, total), 370, trackLabelY, 9, "regular", c.muted);
     }
     if (!c.glass()) {
         c.fill({23, listTop - 4, 347, .7}, c.ink);
@@ -2123,12 +2117,7 @@ void ResponsiveHudLayout::savedHeader(ResponsiveHudCanvas &c, const QJsonObject 
     }
 
     // 始终只画一个标题和一行账号。收起时标题移入导航栏，账号在到达标题前淡出。
-    const QString title = QStringLiteral("我的");
-    const double titleSize = 34. - 16. * collapsed;
-    const auto titleBounds = c.textBounds(title, titleSize, 220., "bold");
-    const double centeredX = (393. - titleBounds.width()) / 2.;
-    const double titleX = m_reduced ? 20. : 20. + (centeredX - 20.) * collapsed;
-    c.text(title, titleX - titleBounds.left(), 88. - titleBounds.center().y(), titleSize, 220., "bold");
+    c.rootTitle(QStringLiteral("我的"), 220., collapsed, m_reduced);
 
     const double settingsOffset = 66. * (1. - collapsed);
     const double profileOpacity = std::clamp(1. - collapsed * 2.5, 0., 1.);

@@ -189,9 +189,14 @@ class ResponsiveHudLayout {
     double savedListTop() const;
     double savedViewportTop() const;
     bool m_savedOverview = true;
-    QString m_savedScope;
-    double m_savedOffset = 0.;
+    // 每个列表只保存最近的滚动位置，切换来源或查询后不复用旧位置。
+    struct PageOffset {
+        QString scope;
+        double scroll = 0.;
+    };
+    QHash<QString, PageOffset> m_pageOffsets;
     bool m_songOptionsExpanded = false;
+    static constexpr double CommentsListTop = 120.;
     bool m_lyricsPage = false;
     bool m_followLyrics = true;
     // 主界面 tab 槽：选中项固定在第二行，滚动时整列带阻尼移动。
@@ -314,6 +319,7 @@ class ResponsiveHudLayout {
                 bool nativeTabs, bool discoverAvailable = true);
     void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
+    static QString trackCounter(int index, int total);
     double archiveListTop(bool appleGlass = false) const;
     double song(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source);
     void collectionHeader(ResponsiveHudCanvas &c, const QString &title);
@@ -335,5 +341,6 @@ class ResponsiveHudLayout {
     double library(ResponsiveHudCanvas &c, const QJsonObject &source);
     double lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source, double viewTop,
                   double viewBottom);
+    void commentsHeader(ResponsiveHudCanvas &c, const QJsonObject &comments);
     double commentsPage(ResponsiveHudCanvas &c, const QJsonObject &source);
 };

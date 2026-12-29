@@ -289,6 +289,13 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         if (!bounds.isEmpty() && y >= bounds["y"].toDouble()) {
             return;
         }
+        // 没有底栏的列表仍有固定页头与手势安全区，滚轮和触屏共用内容边界。
+        if (bounds.isEmpty() && !compactSearchOpen()) {
+            const auto viewport = m_responsive.scrollViewport();
+            if (!viewport.isEmpty() && !viewport.contains(x, y)) {
+                return;
+            }
+        }
         const bool archive = modal.isEmpty() && frame["mode"] == "archive" && !lyricsMode && !commentsMode;
         if (archive && y < m_responsive.archiveListY()) {
             return;

@@ -6,6 +6,13 @@
 #include <algorithm>
 #include <cmath>
 
+QString ResponsiveHudLayout::trackCounter(int index, int total) {
+    if (index < 0 || index >= total) {
+        return {};
+    }
+    return MusicData::pad(index + 1) + " / " + MusicData::pad(total);
+}
+
 void ResponsiveHudLayout::resize(double stageWidth, double windowWidth, double trailingInset) {
     m_fields = {};
     m_song.reset();
@@ -24,6 +31,7 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth, double t
         stopFlick();
         m_scroll = 0;
         m_scope.clear();
+        m_pageOffsets.clear();
         m_discoverHorizontal.clear();
         m_discoverHorizontalMaximum.clear();
         m_discoverSwipeZones = {};
@@ -56,18 +64,22 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGla
         m_scrollCurve.reset();
         stopFlick();
     }
-    if (m_scope.startsWith("mine:")) {
-        m_savedScope = m_scope;
-        m_savedOffset = m_scroll;
+    const auto previous = m_scope.section(':', 0, 0);
+    if (previous == "mine" || previous == "discover" || previous == "search" || previous == "saved") {
+        m_pageOffsets.insert(previous, {m_scope, m_scroll});
     }
     m_scope = scope;
     m_scopeChanged = true;
-    m_discoverHorizontal.clear();
-    m_discoverHorizontalMaximum.clear();
+    // 切回发现页时，恢复同一音源、同一账号的横向列表。
+    if (scope.startsWith("discover:") && scope != m_discoverTabKey) {
+        m_discoverHorizontal.clear();
+        m_discoverHorizontalMaximum.clear();
+        m_discoverTabKey = scope;
+    }
     m_discoverSwipeZones = {};
-    m_discoverTabKey.clear();
     if (!home) {
-        m_scroll = scope == m_savedScope ? m_savedOffset : 0.;
+        const auto saved = m_pageOffsets.value(scope.section(':', 0, 0));
+        m_scroll = scope == saved.scope ? saved.scroll : 0.;
     }
     m_queueModesExpanded = false;
     m_songOptionsExpanded = false;
@@ -83,6 +95,10 @@ QRectF ResponsiveHudLayout::searchArea() const {
 }
 
 void ResponsiveHudLayout::resetSearchScroll() {
+    // 打开搜索时控制器已切换路由，布局仍持有离场页的滚动位置。
+    if (!m_scope.startsWith("search:")) {
+        return;
+    }
     stopFlick();
     m_scroll = 0.;
 }
@@ -235,8 +251,10 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else if (quality && !qualityFromSettings) {
         c.contentBottom = m_height;
         c.setInteractionBottom(m_height - BottomGestureInset);
-    } else if (queuePage) {
+    } else if (queuePage || (comments && !m_player.hasTrack)) {
         c.contentBottom = m_height - BottomGestureInset;
+    } else if (comments) {
+        c.contentBottom = m_height - (appleGlass ? ImmersiveGlassFooterHeight : BottomGestureInset + 128.);
     } else if (appleGlass) {
         if (home) {
             c.contentBottom = m_height - glassDockHeight;
@@ -359,6 +377,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.text(m_player.artist, 88, infoTop + 28., 11, 260, "regular", c.muted);
         c.icon("more", 352, infoTop + 12., 20);
         c.hit({340, infoTop, 44, 44}, "mobile:song-options", "歌曲更多操作");
+    } else if (comments) {
+        commentsHeader(c, source["comments"].toObject());
     } else if (quality && c.glass()) {
         c.header("播放音质", true, false, false);
     } else if (quality) {
@@ -380,7 +400,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
 #ifndef Q_OS_IOS
             c.text(RHINE_HUD_BRAND, 23., 39., 11., 115., "demibold", c.muted);
 #endif
-            c.text(title, 20., 66., 27., 185., "bold");
+            c.rootTitle(title, 185.);
             const auto provider = source["providerName"].toString();
             const auto width = std::min(155., c.measure(provider, 13., "regular"));
             c.text(provider, 373. - width, 78., 13., width + 1., "regular", c.muted);
@@ -443,13 +463,13 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else {
         const auto searchViewport = source["compactSearchViewport"].toObject();
         const double contentTop = aggregateSearch             ? searchViewport["y"].toDouble() / m_unit
-                                  : comments                  ? (glassCase ? 114. : 130.)
+                                  : comments                  ? CommentsListTop
                                   : savedIndex                ? savedViewportTop()
                                   : (terminalPage || quality) ? 130
-                                  : songPage                  ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
-                                  : lyric                     ? lyricsTop
-                                  : trackCollection           ? (glassCase && m_collection->selecting ? 148. : 136.)
-                                                              : 158;
+                                  : songPage        ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
+                                  : lyric           ? lyricsTop
+                                  : trackCollection ? (glassCase && m_collection->selecting ? 148. : 136.)
+                                                    : 158;
         c.beginContent(contentTop);
         if (quality) {
             end = qualityPage(c, source);
@@ -548,6 +568,10 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         if (!lyricVisual) {
             const double visibleTop = m_songLayout.panelTop;
             c.field("playerBounds", {0, visibleTop, 393, m_height - visibleTop});
+        }
+    } else if (comments) {
+        if (m_player.hasTrack) {
+            player(c, true, "comments", source["glassSeekFocus"].toDouble(), false);
         }
     } else if (!queuePage && (!quality || qualityFromSettings)) {
         QString activeTab;
@@ -1114,7 +1138,6 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
         m_discoverHorizontal.clear();
         m_discoverHorizontalMaximum.clear();
         m_discoverSwipeZones = {};
-        m_discoverTabKey.clear();
     }
     if (action.startsWith("mobile:discover-scroll:")) {
         const auto parts = action.split(':');
@@ -1137,7 +1160,6 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     }
     if (action == "mobile:mine") {
         m_savedOverview = true;
-        m_scroll = 0;
         return true;
     }
     if (action == "saved") {
@@ -1145,7 +1167,6 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     }
     if (action.startsWith("music:collection:")) {
         m_savedOverview = false;
-        m_scroll = 0;
     }
     if (action == "mobile:song-options") {
         m_songOptionsExpanded = !m_songOptionsExpanded;

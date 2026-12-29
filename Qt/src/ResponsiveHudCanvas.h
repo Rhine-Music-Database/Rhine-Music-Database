@@ -93,6 +93,7 @@ class ResponsiveHudCanvas {
     void beginContent(double top = 158);
     double contentTop() const { return m_clipTop; }
     void endContent();
+    QRectF rootTitle(const QString &title, double width, double collapse = 0., bool reduced = false);
     void terminalHeader(const QString &title, const QString &code, const QString &identifier, double titleLeft = 20.);
     void terminalSearchField(QRectF bounds, bool focused = false, bool canSubmit = true);
     void header(QString title, bool back, bool libraryBack = false, bool showSettings = true);

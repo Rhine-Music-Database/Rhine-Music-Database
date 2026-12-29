@@ -508,13 +508,29 @@ void ResponsiveHudCanvas::endContent() {
     commands.append(QJsonArray{"restore"});
     m_content = false;
 }
+// 四个一级页面共用同一排版原点。只校正字形的左侧留白，避免中英文切换改变基线。
+QRectF ResponsiveHudCanvas::rootTitle(const QString &title, double width, double collapse, bool reduced) {
+    const double size = 30. - 12. * collapse;
+    const auto bounds = textBounds(title, size, width, "bold");
+    const auto reference = textBounds("我的", size, width, "bold");
+    const double centeredX = (393. - bounds.width()) * .5;
+    const double x = reduced ? 20. : 20. + (centeredX - 20.) * collapse;
+    const QPointF origin{x - bounds.left(), 84. + 4. * collapse - reference.center().y()};
+    text(title, origin.x(), origin.y(), size, width, "bold");
+    return bounds.translated(origin);
+}
+
 void ResponsiveHudCanvas::terminalHeader(const QString &title, const QString &code, const QString &identifier,
                                          double titleLeft) {
     if (m_glass) {
 #ifndef Q_OS_IOS
         text(RHINE_HUD_BRAND, 23, 39, 11, 115, "demibold", muted);
 #endif
-        text(title, titleLeft, 66, 27, titleLeft == 20. ? 290. : 356. - titleLeft, "bold");
+        if (titleLeft == 20.) {
+            rootTitle(title, 290.);
+        } else {
+            text(title, titleLeft, 66., 27., 356. - titleLeft, "bold");
+        }
         return;
     }
 #ifndef Q_OS_IOS
@@ -523,10 +539,14 @@ void ResponsiveHudCanvas::terminalHeader(const QString &title, const QString &co
     text("AUDIO TERMINAL", 23, 43, 7, 115, "regular", muted);
     rightText(RHINE_TERMINAL_CODE, 370, 29, 7, "regular", muted);
 #endif
-    text(title, titleLeft, 66, 23, titleLeft == 20. ? 290. : 356. - titleLeft, "demibold");
-    fill({20, 101, 25, 14}, amber);
-    centered(code, 32.5, 108, 8, "demibold", m_glass ? paper : ink);
-    text(identifier, 53, 104, 7, 265, "regular", muted);
+    if (titleLeft == 20.) {
+        rootTitle(title, 290.);
+    } else {
+        text(title, titleLeft, 66., 23., 356. - titleLeft, "demibold");
+    }
+    fill({20, 104, 25, 14}, amber);
+    centered(code, 32.5, 111, 8, "demibold", m_glass ? paper : ink);
+    text(identifier, 53, 107, 7, 265, "regular", muted);
     fill({20, 120, 353, .6}, ink);
     auto calibration = line;
     calibration[3] = .6;
