@@ -15452,6 +15452,8 @@ static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, con
 
 static bool checkCollectionManualOrderSession(const QString &root, const QJsonObject &content, const QString &kind) {
     Host host(root, true);
+    SearchProviderFixture fixture(root, {{"id", "archive-cache-fixture"}, {"display", QJsonObject{}},
+                                         {"operations", QJsonObject{{"detail", true}}}});
     const auto setup = [](MusicLibrary &music) {
         music.provider = music.api.provider = "archive-cache-fixture";
         music.uid = "manual-order";
@@ -15498,6 +15500,58 @@ static bool checkCollectionManualOrderSession(const QString &root, const QJsonOb
     if (restored.directory->orderedSongs() != manual) {
         return false;
     }
+    // 过期或被淘汰的详情必须重新获取，期间再次保存会话也应保留用户排序。
+    auto saved = original.sessionState();
+    auto stale = snapshot;
+    stale["fetchedMs"] = QDateTime::currentMSecsSinceEpoch() - 16 * 60 * 1000;
+    const auto key = collection["key"].toString();
+    saved["archiveCollections"] = kind == "album" ? QJsonObject{{key, stale}} : QJsonObject{};
+    MusicLibrary unopened(&host, content);
+    setup(unopened);
+    if (!unopened.restoreSessionState(saved)) {
+        return false;
+    }
+    bool fetched = false;
+    host.fixture = [&](QString route, QJsonObject) -> QJsonObject {
+        if (!route.endsWith("/detail")) {
+            return {{"body", QJsonObject{{"code", 404}}}};
+        }
+        fetched = true;
+        const QJsonArray detail{collection, QJsonArray{a, b, c}, QJsonArray{"a", "b", "c"}};
+        return {{"body", QJsonObject{{"code", 200}, {"value", detail}}}};
+    };
+    const auto clear = qScopeGuard([&] { host.fixture = {}; });
+    MusicLibrary reloaded(&host, content);
+    setup(reloaded);
+    if (!reloaded.restoreSessionState(kind == "album" ? saved : unopened.sessionState())) {
+        return false;
+    }
+    reloaded.refreshArchive();
+    if (!reloaded.openArchiveCollection(collection, false) || !reloaded.directory) {
+        return false;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    while (reloaded.directoryLoading && timer.elapsed() < 2500) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    const auto folder = reloaded.directory;
+    if (!fetched || folder->songs.size() != 3 || folder->sortField != "title" || !folder->sortDescending ||
+        folder->orderedSongs() != QJsonArray{c, b, a}) {
+        qCritical() << "Sort after metadata eviction" << kind << fetched << folder->songs.size()
+                    << folder->sortField << folder->manualOrder;
+        return false;
+    }
+    reloaded.setDirectorySort("manual", false);
+    if (folder->orderedSongs() != manual) {
+        return false;
+    }
+    reloaded.uid = "another-account";
+    if (!reloaded.sessionState()["archiveManualOrders"].toObject().isEmpty() ||
+        reloaded.restoreSessionState(saved)) {
+        qCritical() << "Manual order leaked into another account" << kind;
+        return false;
+    }
     // 旧版本没有 sortField，存在手动顺序即表示它正在生效。
     auto legacy = snapshot;
     legacy["manualOrder"] = QJsonArray{"b", "a", "c"};
@@ -15528,6 +15582,12 @@ static bool checkPlaylistOrderSync(const QString &root, Glyphs &glyphs, const QJ
     folder->item = MusicData::item("playlist", "77", "Mine", {}, music.provider);
     folder->item["trackCount"] = 4;
     folder->ids = {"1", "2", "3", "4"};
+    auto session = music.sessionState();
+    const auto key = folder->item["key"].toString();
+    session["archiveManualOrders"] = QJsonObject{{key, QJsonObject{{"manualOrder", folder->ids}}}};
+    if (!music.restoreSessionState(session) || !music.sessionState()["archiveManualOrders"].toObject().contains(key)) {
+        return false;
+    }
     for (const auto &id : QStringList{"1", "2", "3"}) {
         folder->songs.append(MusicData::item("song", id, id, {}, music.provider));
     }
@@ -15578,6 +15638,7 @@ static bool checkPlaylistOrderSync(const QString &root, Glyphs &glyphs, const QJ
     if (!move(2.) || writes != 1 || write.at(0) != "/playlist/tracks/order" ||
         write.at(1).toObject() != QJsonObject{{"pid", "77"}, {"uid", "42"}, {"expected", ids}, {"ids", ordered}} ||
         folder->ids != ordered || music.trackIDs != ordered || folder->songs.at(2) != original.at(0) ||
+        music.sessionState()["archiveManualOrders"].toObject().contains(key) ||
         music.player.queue.items() != original || !folder->manualOrder.isEmpty() || folder->sortField != "none") {
         qCritical() << "Playlist order sync failed" << music.status << write << folder->ids;
         return false;

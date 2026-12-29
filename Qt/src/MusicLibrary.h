@@ -468,6 +468,9 @@ class MusicLibrary : public QObject {
     std::array<QJsonArray, 4> m_archiveSourceItems;
     QHash<QString, ArchiveEntry> m_archiveEntries;
     QJsonObject m_restoredArchiveCollections;
+    QHash<QString, QJsonObject> m_archiveManualOrders;
+    void rememberArchiveOrder();
+    void restoreArchiveOrder(const QString &key, MusicDirectory &folder) const;
     QSet<int> m_archiveRequestedLanes;
     QHash<int, int> m_archiveRequestedCursors;
     QString m_archiveKey;

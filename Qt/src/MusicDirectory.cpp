@@ -72,6 +72,7 @@ void MusicLibrary::setManualOrder(const QJsonArray &ordered) {
         ids.append(value.toObject()["id"]);
     }
     directory->updateSongs(directory->songs, "manual", false, ids);
+    rememberArchiveOrder();
     tracks = directory->orderedSongs();
     changed();
 }
@@ -83,6 +84,7 @@ void MusicLibrary::setDirectorySort(QString field, bool descending) {
         return;
     }
     directory->updateSongs(directory->songs, field, descending);
+    rememberArchiveOrder();
     if (directoryInfo) {
         tracks = directory->orderedSongs();
     }

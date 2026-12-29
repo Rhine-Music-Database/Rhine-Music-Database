@@ -490,6 +490,8 @@ void MusicLibrary::syncPlaylistOrder(const QJsonArray &ordered, Completion done)
                }
                const auto songs = MusicData::ordered(ids, folder->songs);
                folder->updateSongs(songs, "none", false, QJsonArray{});
+               // 云端已确认新顺序，下一次打开也不再套用以前的本机顺序。
+               m_archiveManualOrders[accountKey() + ':' + uid].remove(archiveItemKey(folder->item));
                if (!original.isEmpty()) {
                    folder->ids = ids;
                }

@@ -579,6 +579,7 @@ void MusicLibrary::refreshArchive() {
                 auto &entry = m_archiveEntries[key];
                 if (!entry.folder) {
                     entry.folder = std::make_shared<MusicDirectory>();
+                    restoreArchiveOrder(key, *entry.folder);
                 }
                 entry.item = {{"kind", "playlist"},
                               {"provider", provider},
@@ -671,17 +672,8 @@ void MusicLibrary::refreshArchive() {
                             entry.folder->item = hasDetail ? detail : item;
                             entry.folder->item["title"] = item["title"];
                             entry.needsDetails = !hasDetail && !isLocal() && !item["localCollection"].toBool();
-                            const auto order = saved["manualOrder"].toArray();
-                            if (MusicData::isTrackCollection(item["kind"].toString()) && !order.isEmpty() &&
-                                order.size() <= ArchiveCollectionCachedIds) {
-                                // 旧快照仅在手动排序生效时写入 manualOrder，没有单独的显示字段。
-                                const auto field = saved["sortField"].toString();
-                                const auto sort = MusicData::trackSortFields().contains(field)
-                                                      ? field : QStringLiteral("manual");
-                                entry.folder->updateSongs(songs, sort, saved["sortDescending"].toBool(), order);
-                            } else {
-                                entry.folder->updateSongs(songs, entry.folder->sortField);
-                            }
+                            restoreArchiveOrder(key, *entry.folder);
+                            entry.folder->updateSongs(songs, entry.folder->sortField);
                             entry.folder->ids = ids;
                             entry.folder->cursor = MusicData::cursor(songs, ids);
                             entry.loaded = true;
@@ -690,6 +682,11 @@ void MusicLibrary::refreshArchive() {
                                 (!sameCount || saved["needsRevalidation"].toBool());
                             cacheSearchPlaylist(entry.folder->item, ids, songs);
                         }
+                    }
+                    if (!entry.folder && m_archiveManualOrders.value(m_archiveAccount).contains(key)) {
+                        entry.folder = std::make_shared<MusicDirectory>();
+                        entry.folder->item = item;
+                        restoreArchiveOrder(key, *entry.folder);
                     }
                     entry.item = item;
                     keep.insert(key);
@@ -1268,6 +1265,7 @@ void MusicLibrary::finishArchiveLoad(const QString &key, quint64 request, MusicR
             }
             entry->folder = std::make_shared<MusicDirectory>();
             entry->folder->item = entry->item;
+            restoreArchiveOrder(key, *entry->folder);
             if (currentColumn) {
                 ++m_directoryGeneration;
                 directory = entry->folder;
