@@ -1578,7 +1578,8 @@ target_link_libraries(RhineNativeHudRegression PRIVATE RhineCore)
 qt_add_resources(RhineNativeHudRegression "rhine_hud_test_animation" PREFIX "/animation"
                  BASE "Assets/animation" FILES Assets/animation/boot-tracks.json)
 if(MSVC)
-    target_compile_options(RhineNativeHudRegression PRIVATE /utf-8)
+    # NativeHudChecks.cpp 在 Release 下会超过 MSVC 默认的 COFF 节数上限。
+    target_compile_options(RhineNativeHudRegression PRIVATE /utf-8 /bigobj)
 endif()
 rhine_add_test(qt_native_hud_regression ui.hud.verify_navigation ui
                "原生面板布局、导航与交互"
