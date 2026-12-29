@@ -121,6 +121,11 @@ void NativeHud::continueCompactScroll(double movement, bool archive) {
     auto &music = *m_music;
     if (modal == "search" && isPlaylistSearchScoped()) {
         ensurePlaylistSearchLoaded();
+    } else if (compactSearchOpen() && query.trimmed().isEmpty()) {
+        auto &browse = music.searchBrowse;
+        if (searchDetailOpen() && browse.sections.size() == 1 && browse.sections.first().error.isEmpty()) {
+            browse.load(0);
+        }
     } else if (modal == "search" && query.trimmed() == music.keyword && !music.searchLoading &&
                music.searchHasMore(m_searchTag)) {
         music.loadMoreSearch(m_searchTag);

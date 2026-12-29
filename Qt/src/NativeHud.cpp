@@ -692,6 +692,8 @@ QJsonObject NativeHud::sourceState() const {
         {"spotlightSearch", spotlight},
         {"aggregateSearch", aggregateSearchOpen()},
         {"compactAggregateSearch", compactSearchOpen()},
+        {"searchBrowseDetail", searchDetailOpen()},
+        {"searchBrowseEditing", compactSearchOpen() && searchEditing},
         {"compactLayout", false},
         {"playerBounds", rect(playerBounds)},
         {"songDetailBounds", rect(songDetailBounds(width))},
@@ -1225,6 +1227,13 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_responsive.prepare(scope, home, m_glassBackend == GlassBackend::Apple,
                              nativeBottomBarInset.value_or(0.));
         if (compactSearchOpen()) {
+            if (query.trimmed().isEmpty() && !closing) {
+                if (!m_music->searchBrowse.current()) {
+                    m_browseFocus = -1;
+                    m_browseGridOffset = 0.;
+                }
+                m_music->searchBrowse.ensure();
+            }
             updateSpotlightLayout(actualStageWidth, time);
         }
         if (!frame["viewer"].toBool()) {
@@ -1694,6 +1703,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
     if (compactSearchOpen()) {
+        if (m_restoreBrowseOffset) {
+            m_responsive.setSearchOffset(m_browseGridOffset * m_responsive.unit());
+            m_restoreBrowseOffset = false;
+        }
         drawCompactSearch();
     }
     if (const auto scroll = m_responsive.settingsScroll()) {

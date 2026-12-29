@@ -388,7 +388,7 @@ Item {
                 }
                 Loader {
                     anchors.fill: parent
-                    active: hitItem.modelData.toolbar === true
+                    active: hitItem.modelData.toolbar === true || hitItem.modelData.action.startsWith("browse:")
                     sourceComponent: Rectangle {
                         radius: rhine.state.glassCase === true ? height / 2 : 9
                         color: rhine.state.dark ? "#ffffff" : "#131c18"
@@ -423,7 +423,10 @@ Item {
                     onPressed: {
                         pressedAction = modelData.action;
                         pressedLabel = modelData.label ?? "";
-                        if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
+                        if (modelData.action.startsWith("browse:")) {
+                            inputLayer.forceActiveFocus();
+                            Qt.inputMethod.hide();
+                        } else if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
                             modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
                         } else {
@@ -769,6 +772,19 @@ Item {
         TextInput {
             id: searchInput
             objectName: "musicSearchInput"
+            readonly property string compactQuery: rhine.state.compactAggregateSearch ? (rhine.state.query || "") : ""
+            onCompactQueryChanged: {
+                if (visible && rhine.state.compactAggregateSearch && !inputMethodComposing && text !== compactQuery)
+                    text = compactQuery;
+            }
+            TapHandler {
+                enabled: rhine.state.compactAggregateSearch === true
+                onTapped: {
+                    searchInput.forceActiveFocus();
+                    rhine.action("browse:edit");
+                    Qt.inputMethod.show();
+                }
+            }
             readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
             readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
             readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
@@ -814,8 +830,11 @@ Item {
                 return rhine.state.dark ? "#ebebeb" : "#141613";
             }
             verticalAlignment: TextInput.AlignVCenter
-            leftPadding: overlay.compactLayout ? 0 : (playlistSearch ? 14 : 18) * overlay.stageScale
-            rightPadding: 14 * overlay.stageScale
+            // 整个竖屏搜索框接收点击，文字给放大镜留出空间。
+            readonly property real browseUnit: rhine.state.compactAggregateSearch
+                ? rhine.state.compactUnit * overlay.stageScale : 0
+            leftPadding: overlay.compactLayout ? 38 * browseUnit : (playlistSearch ? 14 : 18) * overlay.stageScale
+            rightPadding: 14 * overlay.stageScale + 11 * browseUnit
             renderType: Text.NativeRendering
             visible: searchSessionActive && (!overlay.compactLayout || rhine.state.compactInputVisible === true)
                 && width > 0 && height > 0
@@ -898,6 +917,9 @@ Item {
             Keys.onEscapePressed: {
                 if (playlistSearch) {
                     rhine.action("music:playlist-search-close");
+                } else if (rhine.state.compactAggregateSearch && (rhine.state.searchBrowseEditing || text.length)) {
+                    rhine.action("browse:cancel");
+                    Qt.inputMethod.hide();
                 } else {
                     rhine.action("close-modal");
                 }
@@ -950,8 +972,10 @@ Item {
                 anchors.fill: parent
                 visible: !searchInput.playlistSearch && searchInput.text.length === 0 && !searchInput.preeditText
                 text: searchInput.searchPlaceholder
+                elide: Text.ElideRight
                 font: searchInput.font
                 leftPadding: searchInput.leftPadding
+                rightPadding: 11 * searchInput.browseUnit
                 verticalAlignment: Text.AlignVCenter
                 color: {
                     if (rhine.state.glassCase === true) {
