@@ -617,6 +617,26 @@ int main(int argc, char **argv) {
     check(queue.enqueue(song("2")) && queue.size() == 5 && queue.at(4)["id"] == "2" && queue.index() == 0,
           "enqueue keeps the playing track when it is added again");
 
+    // 跨当前索引移动多首歌曲，只发布一次队列快照；切出随机模式仍保留插入顺序。
+    {
+        PlaybackQueue batch(nullptr);
+        batch.replace({song("1"), song("2"), song("3"), song("4")}, song("2"));
+        batch.setShuffle(true);
+        int updates = 0;
+        QObject::connect(&batch, &PlaybackQueue::changed, [&updates] {
+            ++updates;
+        });
+        const QJsonArray next{song("4"), song("1"), song("5")};
+        check(batch.enqueueNext(next) && updates == 1 && batch.current() == song("2") &&
+                  batch.at(1) == song("4") && batch.at(2) == song("1") && batch.at(3) == song("5"),
+              "batch next publishes once in selection order");
+        batch.setShuffle(false);
+        const QJsonArray expected{song("2"), song("4"), song("1"), song("5"), song("3")};
+        check(batch.items() == expected && batch.index() == 0, "batch next survives leaving shuffle");
+        check(!batch.enqueueNext({song("6"), QJsonObject{}}) && batch.items() == expected,
+              "invalid tracks cannot partially change the queue");
+    }
+
     // 当前曲目不能被移除，移除前面的条目要同步索引。
     queue.replace(QJsonArray{song("1"), song("2"), song("3"), song("4")}, song("3"));
     check(!queue.remove(2), "the playing track cannot be removed");
@@ -864,6 +884,23 @@ int main(int argc, char **argv) {
     for (int index = 1; index <= 100; ++index) {
         firstPage.append(song(QString::number(index)));
     }
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("next-while-loading", ids, firstPage, song("1"), true);
+    const QJsonArray nextBatch{song("150"), song("20"), song("next-new"), song("201")};
+    check(hydrated.isLoading() && hydrated.enqueueNext(nextBatch) && hydrated.enqueue(song("next-first"), true),
+          "play-next requests can include unresolved, loaded and new songs during shuffle hydration");
+    const auto keptNext = [&] {
+        return hydrated.current() == song("1") && hydrated.at(1) == song("next-first") &&
+               hydrated.at(2) == nextBatch.at(0) && hydrated.at(3) == nextBatch.at(1) &&
+               hydrated.at(4) == nextBatch.at(2) && hydrated.at(5) == nextBatch.at(3);
+    };
+    check(keptNext(), "play-next requests are ordered before hydration completes");
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 207 &&
+              hydrated.orderBeforeShuffle().size() == 207 && keptNext(),
+          "deferred shuffle must keep explicitly queued songs immediately after the current song");
+    hydrated.setShuffle(false);
+    check(keptNext() && hydrated.at(6) == song("2"), "unshuffle restores edited order after hydration");
+
     hydrated.setShuffle(true);
     hydrated.selectCollectionTrack("deferred-full-shuffle", ids, firstPage, song("1"), true);
     check(hydrated.isLoading() && hydrated.size() == 100 && hydrated.at(0)["id"] == "1" &&

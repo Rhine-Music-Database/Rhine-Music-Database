@@ -854,6 +854,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
                                                                collection["restart"].toBool(),
                                                                collection["temporary"].toBool()}),
             arguments["loadPaused"].toBool());
+    } else if (method == "enqueueNext") {
+        m_player.enqueueNext(arguments["tracks"].toArray());
     } else if (method == "enqueue") {
         m_player.enqueue(arguments["track"].toObject(), arguments["next"].toBool());
     } else if (method == "loadQueue") {

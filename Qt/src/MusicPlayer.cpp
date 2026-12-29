@@ -293,6 +293,24 @@ MusicApi::Valid MusicPlayer::valid(quint64 generation) {
     return [owner = QPointer(this), generation] { return owner && owner->m_generation == generation; };
 }
 
+/** 批量插入当前曲目之后，并在桌面服务返回时核对队列快照。 */
+bool MusicPlayer::enqueueNext(const QJsonArray &tracks) {
+    if (!remoteCommand("enqueueNext", {{"tracks", tracks}})) {
+        return queue.enqueueNext(tracks);
+    }
+    if (!m_host->playbackConnection()->error().isEmpty() || tracks.isEmpty()) {
+        return false;
+    }
+    const int first = queue.index() + 1;
+    for (int index = 0; index < tracks.size(); ++index) {
+        if (PlaybackQueue::identity(queue.at(first + index)) !=
+            PlaybackQueue::identity(tracks.at(index).toObject())) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /** 去除非当前项中的同曲目，再插到队尾或当前项之后；不切歌、不改变暂停意图。 */
 bool MusicPlayer::enqueue(const QJsonObject &track, bool next) {
     if (remoteCommand("enqueue", {{"track", track}, {"next", next}})) {

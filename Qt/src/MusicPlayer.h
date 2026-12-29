@@ -11,6 +11,7 @@ class MusicPlayer : public QObject {
     Q_OBJECT
   public:
     MusicPlayer(Host *host, MusicApi *api, QObject *parent = nullptr);
+    bool enqueueNext(const QJsonArray &tracks);
     bool enqueue(const QJsonObject &track, bool next = false);
     struct CollectionSource {
         QString key;
