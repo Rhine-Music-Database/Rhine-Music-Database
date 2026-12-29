@@ -84,13 +84,13 @@ void NativeHud::searchToolbar(double x, double y, double width) {
     }
 
     if (isPlaylistSearchScoped()) {
-        const auto scopeTitle = m_playlistSearchScope ? m_playlistSearchScope->title : QString();
-        const auto label = scopeTitle.isEmpty()
-                               ? (glassDesign() ? QStringLiteral("歌单内搜索")
-                                                : QStringLiteral("PLAYLIST SCOPE / 歌单内搜索"))
-                               : QStringLiteral("歌单内搜索 / ") + scopeTitle;
+        const auto &scope = *m_playlistSearchScope;
+        auto label = scope.subject + "内搜索";
+        if (!scope.title.isEmpty()) {
+            label += " / " + scope.title;
+        }
         text(fit(label, 13, usable - 160, "demibold"), left, y + SearchTabTop + 10, 13, "demibold", 0, ink());
-        const auto badge = m_playlistSearchLoading ? QStringLiteral("读取中…") : QStringLiteral("完整歌单");
+        const auto badge = m_playlistSearchLoading ? QStringLiteral("读取中…") : "完整" + scope.subject;
         const auto badgeWidth = m_glyphs->width(badge, 11, "regular");
         text(badge, x + width - SearchInset - badgeWidth, y + SearchTabTop + 11, 11, "regular", 0, muted);
     } else {

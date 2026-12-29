@@ -956,7 +956,7 @@ bool checkCollectionCard(const QString &root, Glyphs &glyphs, const QJsonObject 
                 artwork = command.at(2).toDouble() == artX && command.at(3).toDouble() == 352 &&
                           command.at(4).toDouble() == coverSize && command.at(5).toDouble() == coverSize;
             }
-            if (command.size() > 2 && command.first() == "text" && command.at(1) == "03 / ALBUM RECORD") {
+            if (command.size() > 2 && command.first() == "text" && command.at(1).toString().endsWith(" / ALBUM RECORD")) {
                 kicker = true;
             }
         }
@@ -1080,7 +1080,11 @@ bool checkCollectionCard(const QString &root, Glyphs &glyphs, const QJsonObject 
 }
 
 /** 在隔离的本地歌单中验证选择、排序、队列和增删的最终状态。 */
-bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+QRectF hudHitRect(const QJsonObject &hit) {
+    return {hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(), hit["height"].toDouble()};
+}
+
+bool checkCollectionEditing(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     QTemporaryDir storage;
     if (!storage.isValid()) {
         return false;
@@ -1169,7 +1173,7 @@ bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject
     using Page = ResponsiveHudTransition::ScenePage;
     ResponsiveHudTransition fade;
     const auto page = [&](Page kind, double at, bool reduced = false) {
-        const QString key = kind == Page::Playlist ? "playlist" : "archive";
+        const QString key = kind == Page::Collection ? "playlist" : "archive";
         QJsonArray commands;
         commands.append(QJsonArray{"text", key});
         QJsonArray hits{QJsonObject{{"action", "open"}}};
@@ -1178,7 +1182,7 @@ bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject
     };
     page(Page::Archive, 0.);
     double at = 1.;
-    for (const auto kind : {Page::Playlist, Page::Archive}) {
+    for (const auto kind : {Page::Collection, Page::Archive}) {
         if (!page(kind, at) || !page(kind, at + .1)) {
             return false;
         }
@@ -1189,7 +1193,7 @@ bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject
         }
         at += 1.;
     }
-    if (page(Page::Playlist, at, true)) {
+    if (page(Page::Collection, at, true)) {
         return false;
     }
     const auto coverAt = [&](int size, double y) {
@@ -1301,7 +1305,7 @@ bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject
                                         {"nativeBottomBarInset", 160.}}, "playlist", glyphs, &panels);
         const auto button = [&](QString label) {
             for (const auto &panel : panels) {
-                if (panel.playlistControl && hasHudText(panel.commands, label)) return panel.bounds;
+                if (panel.collectionControl && hasHudText(panel.commands, label)) return panel.bounds;
             }
             return QRectF();
         };
@@ -1334,10 +1338,49 @@ bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject
         const QPointF center(hit["x"].toDouble() + hit["width"].toDouble() / 2.,
                              hit["y"].toDouble() + hit["height"].toDouble() / 2.);
         return std::any_of(hud.glassSurfaces.cbegin(), hud.glassSurfaces.cend(), [&](const auto &surface) {
-            return surface.playlistControl && !surface.commands.isEmpty() && surface.bounds.contains(center) &&
+            return surface.collectionControl && !surface.commands.isEmpty() && surface.bounds.contains(center) &&
                    surface.opacity == 1. && surface.acceptsInput && !surface.departing;
         });
     };
+    // 相同元数据和权限下，专辑与歌单必须共用操作区和曲目行，不能只对齐外框。
+    const auto collection = std::make_shared<MusicDirectory>(*folder);
+    music.directory = collection;
+    for (const bool glass : {false, true}) {
+        frame["glassCase"] = glass;
+        hud.dark = glass;
+        for (const int width : {500, 1440}) {
+            const bool compact = width == 500;
+            const QStringList actions{"playlist:select", "music:play-loaded", "music:track:0", "music:track:1",
+                                      compact ? "mobile:playlist-search" : "music:playlist-search",
+                                      compact ? "mobile:playlist-sort" : "music:sort-menu"};
+            QList<QRectF> reference;
+            for (const auto &kind : QStringList{"playlist", "album"}) {
+                collection->item = MusicData::item(kind, targetId, source["title"].toString(), "潮汐观测", music.provider);
+                collection->item["virtual"] = true;
+                collection->item["trackCount"] = titles.size();
+                music.current = collection->item;
+                draw(width, kind + (compact ? "-portrait" : "-wide") + (glass ? "-glass" : "-rhine"));
+                QList<QRectF> bounds;
+                for (const auto &action : actions) {
+                    const auto hit = getHit(hud.hits, action);
+                    if (hit.isEmpty()) {
+                        qCritical() << "Missing collection control" << kind << width << glass << action;
+                        return false;
+                    }
+                    bounds.append(hudHitRect(hit));
+                }
+                if ((!reference.isEmpty() && bounds != reference) ||
+                    (glass && (!glassAt("playlist:select") || !glassAt("music:play-loaded"))) ||
+                    (compact && !hasHudText(hud.commands, kind == "album" ? "专辑详情" : "歌单详情"))) {
+                    qCritical() << "Inconsistent collection layout" << kind << width << glass << bounds << reference;
+                    return false;
+                }
+                reference = bounds;
+            }
+        }
+    }
+    music.directory = folder;
+    music.current = folder->item;
     draw(1440);
     if (!glassAt("music:play-loaded") || !glassAt("playlist:select") || !glassAt("music:directory")) {
         qCritical() << "Landscape playlist missing glass buttons" << hud.glassSurfaces.size();
@@ -1397,7 +1440,7 @@ bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject
     }
     for (int i = 0; i < archiveGlass.size(); ++i) {
         const auto &surface = hud.glassSurfaces.at(i);
-        if (surface.playlistControl || archiveGlass.at(i).playlistControl ||
+        if (surface.collectionControl || archiveGlass.at(i).collectionControl ||
             surface.bounds != archiveGlass.at(i).bounds || surface.opacity != 1. ||
             !surface.acceptsInput || surface.departing) return false;
     }
@@ -1635,6 +1678,114 @@ bool checkPlaylistEditing(const QString &root, Glyphs &glyphs, const QJsonObject
     hud.action("playlist:next");
     draw(500);
     return hasHudText(hud.commands, "已选 0 首") && queue.current() == originalQueue.at(3);
+}
+
+bool checkAlbumEditing(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    QTemporaryDir storage;
+    if (!storage.isValid()) return false;
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "siren";
+    music.collections = std::make_unique<LocalCollections>(music.provider, storage.path());
+    // 平台上专辑与歌单的 ID 可能相同。收藏不能误改专辑目录，也不能过滤掉同 ID 的目标。
+    const auto target = music.collections->createPlaylist("收藏夹");
+    const auto id = target["id"].toString();
+    music.lists[2] = {target};
+    const auto album = std::make_shared<MusicDirectory>();
+    album->item = MusicData::item("album", id, "夜航", "潮汐观测", music.provider);
+    album->item["trackCount"] = 3;
+    album->ids = {"1", "2", "3"};
+    album->cursor = 3;
+    const auto a = MusicData::item("song", "1", "Alpha", {}, music.provider);
+    const auto b = MusicData::item("song", "2", "Beta", {}, music.provider);
+    const auto c = MusicData::item("song", "3", "Gamma", {}, music.provider);
+    const QJsonArray songs{a, b, c};
+    music.directory = album;
+    music.directoryInfo = true;
+    music.current = album->item;
+    music.tracks = album->songs = songs;
+    music.player.queue.replace(songs);
+    music.player.queue.select(2);
+    music.player.current = c;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    double time = 0.;
+    const auto draw = [&](int width) { hud.draw(frame, width, ++time); };
+    const QJsonObject archive{{"mode", "archive"}, {"detail", 0}};
+    hud.draw(archive, 500, ++time);
+    hud.reduced = false;
+    for (const auto &page : {frame, archive}) {
+        hud.draw(page, 500, ++time);
+        hud.draw(page, 500, time + .1);
+        const auto &fade = hud.transitionComposition();
+        if (!fade.active || fade.incomingOpacity <= 0. || fade.outgoingOpacity <= 0. ||
+            fade.incomingOffsetY != 0. || fade.outgoingOffsetY != 0.) {
+            qCritical() << "Album details must fade in and out" << page;
+            return false;
+        }
+        hud.draw(page, 500, time + .4);
+    }
+    hud.reduced = true;
+    draw(1440);
+    hud.action("music:playlist-search");
+    hud.setQuery("Beta");
+    draw(1440);
+    if (!hud.state()["playlistSearchActive"].toBool() || !hasAction(hud.hits, "music:track:1") ||
+        hasAction(hud.hits, "music:track:0")) {
+        qCritical() << "Desktop album filter did not preserve the original track index";
+        return false;
+    }
+    draw(500);
+    if (hud.state()["playlistSearchActive"].toBool() || !hasAction(hud.hits, "music:track:0") ||
+        !hasAction(hud.hits, "music:track:2")) {
+        qCritical() << "Switching to portrait left a hidden desktop filter";
+        return false;
+    }
+    hud.action("mobile:playlist-sort");
+    hud.action("mobile:playlist-search");
+    hud.setQuery("Beta");
+    draw(500);
+    if (album->sortField != "title" || hud.state()["playlistSearchSubject"] != "专辑" ||
+        !hasAction(hud.hits, "music:result:0:1")) {
+        qCritical() << "Album detail did not open scoped search or sort";
+        return false;
+    }
+    hud.key("Escape", false);
+    draw(500);
+    hud.action("playlist:select");
+    draw(500);
+    hud.action("playlist:all");
+    draw(1440);
+    if (!hasHudText(hud.commands, "已选 3 首") || !hasAction(hud.hits, "playlist:collect") ||
+        !hasAction(hud.hits, "playlist:next") || hasAction(hud.hits, "playlist:remove") ||
+        music.canSyncPlaylistOrder()) {
+        qCritical() << "Album batch actions did not respect collection permissions";
+        return false;
+    }
+    hud.action("playlist:all");
+    draw(500);
+    QString grip;
+    for (const auto &value : hud.hits) {
+        const auto action = value.toObject()["action"].toString();
+        if (action.startsWith("playlist:grip:") && action.endsWith(":0")) grip = action;
+    }
+    if (grip.isEmpty()) return false;
+    hud.action(grip.replace(":grip:", ":move:") + ":2");
+    draw(500);
+    const QJsonArray manual{b, c, a};
+    if (album->orderedSongs() != manual || album->songs != songs || music.player.queue.items() != songs) {
+        qCritical() << "Album drag must affect only local display order";
+        return false;
+    }
+    hud.action("playlist:all");
+    hud.action("playlist:collect");
+    draw(500);
+    if (!hasAction(hud.hits, "playlist:pick:" + id)) return false;
+    hud.action("playlist:pick:" + id);
+    for (int i = 0; i < songs.size(); ++i) QCoreApplication::processEvents();
+    return music.collections->tracks(id).size() == 3 && album->songs == songs && album->orderedSongs() == manual &&
+           album->item["trackCount"] == 3 && album->ids == QJsonArray{"1", "2", "3"};
 }
 
 bool checkCollectionPlaybackStatus(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
@@ -2640,9 +2791,6 @@ struct PlayerBarBox {
     QString action;
     QRectF rect;
 };
-QRectF hudHitRect(const QJsonObject &hit) {
-    return {hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(), hit["height"].toDouble()};
-}
 QRectF playerBarTextRect(Glyphs &glyphs, const QJsonArray &command) {
     const auto size = command.at(4).toDouble();
     const auto weight = command.at(5).toString();
@@ -8759,16 +8907,16 @@ bool checkSavedIndex(const QString &root, Glyphs &glyphs, const QJsonObject &con
             }
             int headers = 0, controls = 0;
             for (const auto &surface : hud.glassSurfaces) {
-                if (surface.playlistControl) {
+                if (surface.collectionControl) {
                     ++controls;
                 } else if (surface.fadeAsGroup) {
                     ++headers;
                 }
                 // 歌单操作按钮和“我的”页头分属转场两端，只有共用底栏保持不透明。
-                const bool departing = surface.playlistControl ? !leavingMine : leavingMine;
+                const bool departing = surface.collectionControl ? !leavingMine : leavingMine;
                 const double pageOpacity = departing ? fade.outgoingOpacity : fade.incomingOpacity;
                 const double expected = surface.fadeAsGroup ? pageOpacity : 1.;
-                if (surface.acceptsInput || (surface.playlistControl && !surface.fadeAsGroup) ||
+                if (surface.acceptsInput || (surface.collectionControl && !surface.fadeAsGroup) ||
                     surface.departing != (surface.fadeAsGroup && departing) || surface.opacity != expected) {
                     qCritical() << "Glass out of sync with page" << action << elapsed << surface.opacity << expected;
                     return false;
@@ -8781,7 +8929,7 @@ bool checkSavedIndex(const QString &root, Glyphs &glyphs, const QJsonObject &con
         }
         draw();
         const auto controls = std::count_if(hud.glassSurfaces.cbegin(), hud.glassSurfaces.cend(),
-                                            [](const auto &surface) { return surface.playlistControl; });
+                                            [](const auto &surface) { return surface.collectionControl; });
         return !hud.transitionComposition().active && !hud.hits.isEmpty() &&
                (controls > 0) == (playlist && leavingMine) &&
                hud.glassSurfaces.size() == (leavingMine ? 2 + controls : 4);
@@ -14977,7 +15125,7 @@ static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, con
     return ok;
 }
 
-static bool checkPlaylistManualOrderSession(const QString &root, const QJsonObject &content) {
+static bool checkCollectionManualOrderSession(const QString &root, const QJsonObject &content, const QString &kind) {
     Host host(root, true);
     const auto setup = [](MusicLibrary &music) {
         music.provider = music.api.provider = "archive-cache-fixture";
@@ -14987,22 +15135,22 @@ static bool checkPlaylistManualOrderSession(const QString &root, const QJsonObje
     };
     MusicLibrary original(&host, content);
     setup(original);
-    auto playlist = MusicData::item("playlist", "manual", "手动排序", {}, original.provider);
-    playlist["trackCount"] = 3;
+    auto collection = MusicData::item(kind, "manual", "手动排序", {}, original.provider);
+    collection["trackCount"] = 3;
     const auto a = MusicData::item("song", "a", "A", {}, original.provider);
     const auto b = MusicData::item("song", "b", "B", {}, original.provider);
     const auto c = MusicData::item("song", "c", "C", {}, original.provider);
-    original.lists[2] = {playlist};
+    original.lists[kind == "album" ? 3 : 2] = {collection};
     auto session = original.sessionState();
     const QJsonObject snapshot{{"fetchedMs", QDateTime::currentMSecsSinceEpoch()}, {"trackCount", 3},
-                               {"detail", playlist}, {"songs", QJsonArray{a, b, c}}, {"ids", QJsonArray{"a", "b", "c"}}};
-    session["archiveCollections"] = QJsonObject{{playlist["key"].toString(), snapshot}};
+                               {"detail", collection}, {"songs", QJsonArray{a, b, c}}, {"ids", QJsonArray{"a", "b", "c"}}};
+    session["archiveCollections"] = QJsonObject{{collection["key"].toString(), snapshot}};
     const auto restore = [&](MusicLibrary &music, const QJsonObject &saved) {
         if (!music.restoreSessionState(saved)) {
             return false;
         }
         music.refreshArchive();
-        return music.openArchiveCollection(playlist, false) && music.directory &&
+        return music.openArchiveCollection(collection, false) && music.directory &&
                music.directory->songs.size() == 3;
     };
     if (!restore(original, session)) {
@@ -15017,7 +15165,7 @@ static bool checkPlaylistManualOrderSession(const QString &root, const QJsonObje
     if (!restore(restored, original.sessionState()) || restored.directory->sortField != "title" ||
         !restored.directory->sortDescending || restored.directory->orderedSongs() != QJsonArray{c, b, a}) {
         qCritical() << "Archive lost display sort or manual order"
-                    << original.sessionState()["archiveCollections"].toObject()[playlist["key"].toString()]
+                    << original.sessionState()["archiveCollections"].toObject()[collection["key"].toString()]
                            .toObject().keys();
         return false;
     }
@@ -15028,7 +15176,7 @@ static bool checkPlaylistManualOrderSession(const QString &root, const QJsonObje
     // 旧版本没有 sortField，存在手动顺序即表示它正在生效。
     auto legacy = snapshot;
     legacy["manualOrder"] = QJsonArray{"b", "a", "c"};
-    session["archiveCollections"] = QJsonObject{{playlist["key"].toString(), legacy}};
+    session["archiveCollections"] = QJsonObject{{collection["key"].toString(), legacy}};
     MusicLibrary previous(&host, content);
     setup(previous);
     return restore(previous, session) && previous.directory->orderedSongs() == manual;
@@ -16802,9 +16950,11 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("plugin reload", checkPluginReload(root, content));
     ok &= record("siren lyrics source and comments", checkSirenLyricsSourceAndComments(root, glyphs, content));
     ok &= record("saved library covers", checkLibraryCovers(root, glyphs, content));
-    ok &= record("playlist editing", checkPlaylistEditing(root, glyphs, content));
+    ok &= record("collection editing", checkCollectionEditing(root, glyphs, content));
+    ok &= record("album editing", checkAlbumEditing(root, glyphs, content));
     ok &= record("playlist selection pages", checkPlaylistSelectionPages(root, glyphs, content));
-    ok &= record("playlist manual order session", checkPlaylistManualOrderSession(root, content));
+    ok &= record("playlist manual order session", checkCollectionManualOrderSession(root, content, "playlist"));
+    ok &= record("album manual order session", checkCollectionManualOrderSession(root, content, "album"));
     ok &= record("playlist order sync", checkPlaylistOrderSync(root, glyphs, content));
     ok &= record("mobile playlist actions", checkMobilePlaylistActions(root, glyphs, content));
     {

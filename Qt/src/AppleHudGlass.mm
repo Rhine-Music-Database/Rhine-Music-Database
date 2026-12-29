@@ -279,7 +279,7 @@ struct Panel {
 #ifdef Q_OS_IOS
     UIViewPropertyAnimator *effectAnimator = nil;
     bool effectStartsVisible = false;
-    bool playlistControl = false;
+    bool collectionControl = false;
 #endif
 };
 
@@ -574,10 +574,10 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
 #ifdef Q_OS_IOS
     // extras 按绘制顺序分配。跨页时同一槽位可能从资料库工具栏变成歌单返回键，
     // 不能把前一页正在交互淡出的 UIGlassEffect 连同动画一起交给新控件。
-    if (panel.container && panel.playlistControl != surface.playlistControl) {
+    if (panel.container && panel.collectionControl != surface.collectionControl) {
         removePanel(panel);
     }
-    panel.playlistControl = surface.playlistControl;
+    panel.collectionControl = surface.collectionControl;
 #endif
     if (!panel.container) {
         createPanel(panel, target, interactive);
@@ -1054,7 +1054,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
         !state["lyricsMode"].toBool()) {
         while (retained < m_state->extras.size() && retained < 4) {
             auto &panel = m_state->extras[retained];
-            if (panel.playlistControl || panel.bounds.height() > 64. || panel.bounds.width() > 400. ||
+            if (panel.collectionControl || panel.bounds.height() > 64. || panel.bounds.width() > 400. ||
                 !panel.images.isEmpty()) {
                 break;
             }

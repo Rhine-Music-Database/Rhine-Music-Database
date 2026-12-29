@@ -240,7 +240,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         return;
     }
     if (name == "playlist-search" || name == "playlist-search-close" || name == "playlist-search-clear") {
-        if (music.current["kind"] != "playlist" || frame["mode"] != "detail") {
+        if (!MusicData::isTrackCollection(music.current["kind"].toString()) || frame["mode"] != "detail") {
             return;
         }
         if (name == "playlist-search") {
@@ -255,7 +255,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         resetTrackOffset();
         m_host->invalidate();
     } else if (name == "sort-menu") {
-        if ((music.current["kind"] == "playlist" || music.current["kind"] == "album") && frame["mode"] == "detail") {
+        if (MusicData::isTrackCollection(music.current["kind"].toString()) && frame["mode"] == "detail") {
             openModal("detail-sort");
         }
     } else if (name == "sort") {
@@ -275,10 +275,10 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             return;
         }
         const auto kind = music.directory ? music.directory->item["kind"] : music.current["kind"];
-        const bool sortable = kind == "playlist" || kind == "album";
+        const bool sortable = MusicData::isTrackCollection(kind.toString());
         if (parts.value(2) == "detail" && (frame["mode"] == "detail" || frame["mode"] == "archive") &&
             sortable) {
-            // 先收起菜单再补页，排序请求才能绑定仍然打开的歌单详情。
+            // 先收起菜单再补页，排序请求才能绑定仍然打开的曲目目录。
             if (modal == "detail-sort") {
                 playSurfaceSound(false);
                 modal.clear();

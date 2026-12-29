@@ -968,7 +968,8 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
             return;
         }
         refreshSirenPlaylists();
-        if (directory && directory->item["id"] == id && (remove ? existed : !existed)) {
+        if (directory && directory->item["kind"] == "playlist" && directory->item["id"] == id &&
+            (remove ? existed : !existed)) {
             const auto contained = MusicData::indexOfId(directory->songs, songID) >= 0;
             // 歌单曲目从新到旧
             const auto songs = remove ? without(directory->songs, "id", songID)
@@ -999,7 +1000,7 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
         }
         return;
     }
-    const bool currentPlaylist = directory && directory->item["id"] == id;
+    const bool currentPlaylist = directory && directory->item["kind"] == "playlist" && directory->item["id"] == id;
     const bool allowed = provider == "apple" && remove
         ? currentPlaylist && canRemovePlaylistTrack(directory->item)
         : MusicData::indexOfId(lists[2], id) >= 0 || (currentPlaylist && directory->item["creatorID"] == uid);

@@ -672,7 +672,7 @@ void MusicLibrary::refreshArchive() {
                             entry.folder->item["title"] = item["title"];
                             entry.needsDetails = !hasDetail && !isLocal() && !item["localCollection"].toBool();
                             const auto order = saved["manualOrder"].toArray();
-                            if (item["kind"] == "playlist" && !order.isEmpty() &&
+                            if (MusicData::isTrackCollection(item["kind"].toString()) && !order.isEmpty() &&
                                 order.size() <= ArchiveCollectionCachedIds) {
                                 // 旧快照仅在手动排序生效时写入 manualOrder，没有单独的显示字段。
                                 const auto field = saved["sortField"].toString();

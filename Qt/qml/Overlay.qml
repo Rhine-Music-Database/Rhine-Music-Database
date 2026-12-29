@@ -788,10 +788,10 @@ Item {
             }
             readonly property string searchPlaceholder: {
                 if (playlistPageSearch) {
-                    return "搜索当前歌单中的歌曲、歌手或专辑";
+                    return "搜索当前列表中的歌曲、歌手或专辑";
                 }
                 if (playlistSearch) {
-                    return "搜索当前歌单内的歌曲";
+                    return "搜索曲目";
                 }
                 if (!overlay.compactLayout && rhine.state.modal === "saved") {
                     return "在当前列表中搜索名称、歌手或编号";

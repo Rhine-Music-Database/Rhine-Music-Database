@@ -504,14 +504,14 @@ void NativeHud::modalBody(double x, double y, double usable) {
                "confirm:yes", 16);
         button("取消", x + 270, y + 450, 150, 45, "close-modal", 16);
     } else if (modal == "playlist-picker") {
-        const bool batch = m_playlistEdit.selecting && samePlaylist();
+        const bool batch = m_collectionEdit.selecting && sameCollection();
         const auto prefix = batch ? QStringLiteral("playlist:pick:") : QStringLiteral("music:playlist-pick:");
-        const auto title = batch ? QStringLiteral("将 %1 首收藏到歌单").arg(m_playlistEdit.checked.size())
+        const auto title = batch ? QStringLiteral("将 %1 首收藏到歌单").arg(m_collectionEdit.checked.size())
                                  : QStringLiteral("选择我的歌单");
         text(title, x + 53, y + 240, 18);
         const auto canAdd = [&music, batch](QJsonValue entry) {
             const auto value = entry.toObject();
-            if (batch && value["id"] == music.current["id"]) {
+            if (batch && music.current["kind"] == "playlist" && value["id"] == music.current["id"]) {
                 return false;
             }
             return music.isAppleMusic() ? value["canAddTracks"].toBool() : music.canEditPlaylist(value);

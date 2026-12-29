@@ -57,7 +57,7 @@ struct HudGlassSurface {
     bool acceptsInput = true;
     std::optional<HudGlassTabBar> tabBar;
     bool departing = false;
-    bool playlistControl = false;
+    bool collectionControl = false;
     bool fadeAsGroup = false;
 };
 

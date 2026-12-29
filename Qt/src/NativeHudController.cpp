@@ -567,7 +567,8 @@ void NativeHud::setQuery(QString value, bool submit) {
         m_host->invalidate();
         return;
     }
-    if (playlistSearchActive && frame["mode"] == "detail" && m_music->current["kind"] == "playlist") {
+    if (playlistSearchActive && frame["mode"] == "detail" &&
+        MusicData::isTrackCollection(m_music->current["kind"].toString())) {
         detailQuery = value;
         m_detailSearchCursor = -1;
         resetTrackOffset();
@@ -697,13 +698,12 @@ bool NativeHud::isPlaylistSearchScoped() const {
     return modal == "search" && m_playlistSearchScope.has_value();
 }
 
-/** 进入共享搜索页，但只把当前歌单目录作为数据边界。 */
+/** 进入共享搜索页，但只把当前曲目目录作为数据边界。 */
 void NativeHud::openPlaylistSearch() {
     const auto &music = *m_music;
     const bool likedArchive = isLikedArchive();
     const auto kind = music.directory ? music.directory->item["kind"].toString() : QString();
-    const bool compactAlbum = kind == "album" && frame["mode"] == "archive";
-    if (kind != "playlist" && !compactAlbum && !likedArchive) {
+    if (!MusicData::isTrackCollection(kind) && !likedArchive) {
         return;
     }
     const auto directory = likedArchive ? nullptr : music.directory;
@@ -714,7 +714,7 @@ void NativeHud::openPlaylistSearch() {
     openModal("search");
     query = globalQuery;
     m_playlistSearchScope = PlaylistSearchScope{item["key"].toString(item["id"].toString()),
-                                                item["id"].toString(),
+                                                item["kind"] == "album" ? "专辑" : "歌单",
                                                 item["title"].toString(),
                                                 directory,
                                                 likedArchive ? 1 : -1,
@@ -745,7 +745,7 @@ void NativeHud::clearPlaylistSearchScope() {
     m_playlistSearchComplete = false;
 }
 
-/** 仅在歌单作用域内过滤，不写入全局搜索关键词、结果和历史。 */
+/** 仅在当前目录内过滤，不写入全局搜索关键词、结果和历史。 */
 void NativeHud::refreshPlaylistSearchResults() {
     if (!m_playlistSearchScope) {
         return;
@@ -758,7 +758,7 @@ void NativeHud::refreshPlaylistSearchResults() {
                                      : directory && m_music->directory == directory);
     if (!valid) {
         m_playlistSearchOrder.clear();
-        m_playlistSearchStatus = QStringLiteral("歌单上下文已变更，请返回后重试");
+        m_playlistSearchStatus = QStringLiteral("曲目列表已变更，请返回后重试");
         m_playlistSearchLoading = false;
         m_playlistSearchComplete = false;
         m_playlistSearchLoadFailed = true;
@@ -789,10 +789,10 @@ void NativeHud::refreshPlaylistSearchResults() {
     if (m_playlistSearchLoadFailed) {
         m_playlistSearchStatus = QStringLiteral("已载入 ") + QString::number(m_playlistSearchLoaded) + " / " +
                                  QString::number(m_playlistSearchTotal) +
-                                 QStringLiteral(" 首，未能补齐完整歌单");
+                                 QStringLiteral(" 首，未能载入全部曲目");
     } else if (hasMore) {
         m_playlistSearchStatus =
-            (likedArchive ? QStringLiteral("正在读取喜欢的歌曲 ") : QStringLiteral("正在读取完整歌单 ")) +
+            (likedArchive ? QStringLiteral("正在读取喜欢的歌曲 ") : QStringLiteral("正在读取全部曲目 ")) +
             QString::number(m_playlistSearchLoaded) + " / " + QString::number(m_playlistSearchTotal);
     } else if (metadataMissing) {
         m_playlistSearchStatus = QStringLiteral("已读取 ") + QString::number(m_playlistSearchLoaded) + " / " +
@@ -1361,12 +1361,12 @@ void NativeHud::action(QString value) {
     }
     stopCompactFlick();
     if (value.startsWith("playlist:")) {
-        playlistAction(value.split(':'));
+        collectionAction(value.split(':'));
         m_host->invalidate();
         return;
     }
-    if (modal.isEmpty() && m_playlistEdit.selecting && (value == "back" || value == "music:directory")) {
-        resetPlaylistEdit();
+    if (modal.isEmpty() && m_collectionEdit.selecting && (value == "back" || value == "music:directory")) {
+        resetCollectionEdit();
         m_host->invalidate();
         return;
     }
@@ -1478,8 +1478,7 @@ void NativeHud::action(QString value) {
             fields.append("manual");
         }
         const auto kind = directory ? directory->item["kind"].toString() : QString();
-        const bool compactAlbum = kind == "album" && frame["mode"] == "archive";
-        if (kind == "playlist" || compactAlbum) {
+        if (MusicData::isTrackCollection(kind)) {
             const auto &folder = *directory;
             const auto field = folder.sortField == "none" && folder.sortDescending
                                    ? QStringLiteral("reverse") : folder.sortField;
@@ -2803,7 +2802,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
                                       AudioCacheCard::maximumOffset(int(audioCacheEntries.size())));
         return;
     }
-    if (modal.isEmpty() && m_playlistEdit.selecting && command && value.compare("a", Qt::CaseInsensitive) == 0) {
+    if (modal.isEmpty() && m_collectionEdit.selecting && command && value.compare("a", Qt::CaseInsensitive) == 0) {
         action("playlist:all");
         return;
     }
@@ -2979,7 +2978,7 @@ bool NativeHud::animating(double time) const {
          (frame["mode"] == "archive" && !m_music->pendingUnfavoriteRow().isEmpty()))) {
         return true;
     }
-    if (m_playlistEdit.drag.animating()) {
+    if (m_collectionEdit.drag.animating()) {
         return true;
     }
     if (m_responsive.compact() && (m_mobileTransition.active(time) || m_responsive.animating(time))) {
@@ -3057,9 +3056,9 @@ void NativeHud::continueSort() {
     if (!more || progress == request.progress) {
         if (request.selectAll) {
             if (more) {
-                m_playlistEdit.notice = "载入中断，未全选 · 请重试";
+                m_collectionEdit.notice = "载入中断，未全选 · 请重试";
             } else {
-                selectPlaylistResults();
+                selectCollectionResults();
             }
         } else if (more) {
             m_sortNotice = QStringLiteral("未能补齐曲目，当前仅排序已载入内容，可加载更多后重试");

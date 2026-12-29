@@ -1,5 +1,6 @@
 #include "AppBrand.h"
 #include "CollectionDetailCard.h"
+#include "MusicData.h"
 #include <algorithm>
 #include <cmath>
 
@@ -13,7 +14,7 @@ constexpr double SelectionWidth = 76;
 constexpr double SelectionGap = 15;
 
 // 窄屏优先压缩排序按钮，给搜索输入和选择按钮保留独立的触控区域。
-double playlistSortInset(double width) {
+double collectionSortInset(double width) {
     return std::clamp(850. - width, 0., 52.);
 }
 
@@ -26,7 +27,7 @@ class Painter {
   public:
     Painter(const Model &model, const Canvas &canvas)
         : model(model), canvas(canvas), sx(model.left + 22), sideWidth(model.sidebar - 44),
-          right(model.x + model.width) {
+          right(model.x + model.width), trackCollection(MusicData::isTrackCollection(model.kind)) {
         if (model.dark) {
             paper = {0.08, 0.095, 0.09, 1};
             panel = {0.095, 0.11, 0.10, 1};
@@ -65,6 +66,7 @@ class Painter {
     const double sx;
     const double sideWidth;
     const double right;
+    const bool trackCollection;
     QJsonArray paper{0.945, 0.941, 0.906, 1};
     QJsonArray panel{0.973, 0.969, 0.933, 1};
     QJsonArray ink{0.133, 0.165, 0.145, 1};
@@ -148,7 +150,7 @@ class Painter {
                        choice.selected ? choice.label + "，已开启" : choice.label);
         }
         const auto title = canvas.fit(choice.label, size, width - 24, "regular");
-        const double inset = model.kind == "playlist"
+        const double inset = trackCollection
                                  ? (width - canvas.measure(title, size, "regular")) / 2
                                  : 12.;
         canvas.text(title, x + inset, y + (height - size) / 2 - 4, size, "regular", 0,
@@ -169,7 +171,7 @@ class Painter {
         canvas.surface({x, y, width, height}, choice.enabled ? (model.glass ? amber : ink) : soft,
                        HudUi::Shape::Capsule);
         const auto title = canvas.fit(choice.label, 16, width - 32, "demibold");
-        const double inset = model.kind == "playlist"
+        const double inset = trackCollection
                                  ? (width - canvas.measure(title, 16, "demibold")) / 2
                                  : 22.;
         canvas.text(title, x + inset, y + 12, 16, "demibold", 0, choice.enabled ? inverse : muted);
@@ -209,7 +211,6 @@ class Painter {
     }
 
     void toolbar() {
-        const bool playlist = model.kind == "playlist";
         const auto selectionLeft = right - 22 - SelectionWidth;
         if (model.selecting) {
             primaryButton(model.select, selectionLeft, ToolbarTop, SelectionWidth, ToolbarHeight);
@@ -227,7 +228,7 @@ class Painter {
         }
         outlinedButton(model.select, selectionLeft, ToolbarTop, SelectionWidth, ToolbarHeight, 16);
         primaryButton(model.playAll, model.x, ToolbarTop, 180, ToolbarHeight);
-        const auto inset = playlist ? playlistSortInset(model.width) : 0.;
+        const auto inset = trackCollection ? collectionSortInset(model.width) : 0.;
         outlinedButton(model.sort, model.x + 195, ToolbarTop, 180 - inset, ToolbarHeight, 16);
         outlinedButton(model.reverseSort, model.x + ReverseSortOffset - inset, ToolbarTop,
                        ReverseSortWidth, ToolbarHeight, 15);
@@ -245,7 +246,7 @@ class Painter {
                 canvas.fill(left, 377, 42, 3, amber);
             }
         }
-        if (!playlist) {
+        if (!trackCollection) {
             rightLabel("TRACK INDEX / 曲目目录", right - 22, 354, 11, muted, "regular", 0.5);
         }
     }
@@ -377,7 +378,7 @@ class Painter {
     }
 
     void sidebar() {
-        if (model.kind == "playlist") {
+        if (trackCollection) {
             fitted(model.provider, sx, 322, 12, sideWidth, muted, "demibold");
         } else {
             label(model.glass ? model.artist : "03 / " + record(), sx, 322, 11, muted, "regular", 0.8);
@@ -399,8 +400,8 @@ class Painter {
         canvas.image(model.coverKey, artX, artTop, artSize, artSize);
         fitted(model.archiveId, artX, artTop + artSize + 5, 10, artSize, muted);
         const auto titleY = matTop + matHeight + 18;
-        if (model.kind == "playlist") {
-            playlistSidebar(titleY);
+        if (trackCollection) {
+            collectionSidebar(titleY);
             return;
         }
         canvas.text(canvas.fit(model.title, 22, sideWidth, "bold"), sx, titleY, 22, "bold", 0, ink);
@@ -418,12 +419,6 @@ class Painter {
                 label(lines.at(index), sx, y + 28 + index * 22, 12, muted);
             }
         }
-        const bool edits = !model.rename.action.isEmpty() || !model.remove.action.isEmpty();
-        if (edits) {
-            rule(sx, 858, sideWidth, 0.3);
-        }
-        textButton(model.rename, sx, 866, sideWidth / 2 - 6, 30, 12, ink);
-        textButton(model.remove, sx + sideWidth / 2, 866, sideWidth / 2, 30, 12, ink);
         if (!model.subscribe.action.isEmpty()) {
             rule(sx, 900, sideWidth, 0.3);
             canvas.hit(sx, 904, sideWidth, 40, model.subscribe.action, model.subscribe.label);
@@ -432,7 +427,7 @@ class Painter {
         }
     }
 
-    void playlistSidebar(double y) {
+    void collectionSidebar(double y) {
         fitted(model.artist, sx, y, 16, sideWidth, ink, "demibold");
         y += 32;
         if (model.selecting) {
@@ -479,7 +474,7 @@ class Painter {
         if (moreVisible) {
             outlinedButton(model.more, contentRight - 150, 922, 150, 32, 12);
         }
-        if (model.kind != "playlist") {
+        if (!trackCollection) {
             rightTextButton(model.source, moreVisible ? contentRight - 170 : contentRight, 931, 11, ink);
         }
     }
@@ -609,7 +604,7 @@ void appendRecordCover(QJsonArray &commands, const QRectF &bounds, bool glass) {
 }
 
 QRectF searchBounds(double trackLeft, double trackWidth) {
-    const auto offset = ReverseSortOffset + ReverseSortWidth + 15 - playlistSortInset(trackWidth);
+    const auto offset = ReverseSortOffset + ReverseSortWidth + 15 - collectionSortInset(trackWidth);
     const auto available = trackWidth - offset - 22 - SelectionWidth - SelectionGap;
     return {trackLeft + offset, ToolbarTop, std::clamp(available, 0., 270.), ToolbarHeight};
 }

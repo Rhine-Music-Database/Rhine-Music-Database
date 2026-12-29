@@ -63,7 +63,8 @@ void MusicDirectory::updateSongs(QJsonArray values, QString field, std::optional
 
 /** 拖动只改变目录的显示和后续播放顺序，保留来源分页、选中曲目与当前播放队列。 */
 void MusicLibrary::setManualOrder(const QJsonArray &ordered) {
-    if (!directory || directory->item["kind"] != "playlist" || ordered.size() != directory->songs.size()) {
+    if (!directory || !MusicData::isTrackCollection(directory->item["kind"].toString()) ||
+        ordered.size() != directory->songs.size()) {
         return;
     }
     QJsonArray ids;
@@ -76,7 +77,7 @@ void MusicLibrary::setManualOrder(const QJsonArray &ordered) {
 }
 
 void MusicLibrary::setDirectorySort(QString field, bool descending) {
-    if (!directory || (directory->item["kind"] != "playlist" && directory->item["kind"] != "album") ||
+    if (!directory || !MusicData::isTrackCollection(directory->item["kind"].toString()) ||
         (!MusicData::trackSortFields().contains(field) &&
          !(field == "manual" && !directory->manualOrder.isEmpty()))) {
         return;

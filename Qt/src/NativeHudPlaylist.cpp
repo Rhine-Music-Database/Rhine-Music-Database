@@ -50,26 +50,27 @@ bool canRemove(const MusicLibrary &music) {
 }
 }
 
-bool NativeHud::samePlaylist() const {
-    return m_music->current["kind"] == "playlist" && m_music->current["key"] == m_playlistEdit.key &&
-           m_music->accountGeneration() == m_playlistEdit.account &&
-           m_music->directory == m_playlistEdit.directory.lock();
+bool NativeHud::sameCollection() const {
+    return MusicData::isTrackCollection(m_music->current["kind"].toString()) &&
+           m_music->current["key"] == m_collectionEdit.key &&
+           m_music->accountGeneration() == m_collectionEdit.account &&
+           m_music->directory == m_collectionEdit.directory.lock();
 }
 
-void NativeHud::resetPlaylistEdit() {
+void NativeHud::resetCollectionEdit() {
     if (m_sortRequest && m_sortRequest->selectAll) {
         m_sortRequest.reset();
     }
-    ++m_playlistRevision;
+    ++m_collectionRevision;
     ++m_batchToken;
-    m_playlistEdit = {};
+    m_collectionEdit = {};
 }
 
-void NativeHud::preparePlaylistCard(CollectionDetailCard::Model &card) {
-    auto &edit = m_playlistEdit;
+void NativeHud::prepareCollectionCard(CollectionDetailCard::Model &card) {
+    auto &edit = m_collectionEdit;
     const auto &music = *m_music;
-    if (!samePlaylist()) {
-        resetPlaylistEdit();
+    if (!sameCollection()) {
+        resetCollectionEdit();
         edit.key = music.current["key"].toString();
         edit.account = music.accountGeneration();
         edit.directory = music.directory;
@@ -141,10 +142,10 @@ void NativeHud::preparePlaylistCard(CollectionDetailCard::Model &card) {
     }
 }
 
-QJsonArray NativeHud::selectedPlaylistTracks() const {
+QJsonArray NativeHud::selectedCollectionTracks() const {
     QJsonArray songs;
     // 同曲的所有收录共享勾选状态。按第一次出现的显示顺序，每首只提交一次。
-    auto remaining = m_playlistEdit.checked;
+    auto remaining = m_collectionEdit.checked;
     for (const int index : m_trackOrder) {
         const auto value = m_sortTracks.at(index);
         if (remaining.remove(trackKey(value))) {
@@ -157,14 +158,14 @@ QJsonArray NativeHud::selectedPlaylistTracks() const {
     return songs;
 }
 
-void NativeHud::selectPlaylistResults() {
+void NativeHud::selectCollectionResults() {
     // 补页结束时下一帧尚未重建显示索引，必须从最新目录重新取匹配结果。
     const auto songs = m_music->directory ? m_music->directory->orderedSongs() : m_music->tracks;
     const auto ids = m_music->directory ? m_music->directory->ids : m_music->trackIDs;
     if (songs.size() < ids.size()) {
-        m_playlistEdit.notice = "部分曲目不可用，仅选择可读取的歌曲";
+        m_collectionEdit.notice = "部分曲目不可用，仅选择可读取的歌曲";
     }
-    auto &checked = m_playlistEdit.checked;
+    auto &checked = m_collectionEdit.checked;
     checked.clear();
     for (const int index : MusicData::searchOrder(songs, m_trackFilter, "none", true)) {
         checked.insert(trackKey(songs.at(index)));
@@ -172,8 +173,8 @@ void NativeHud::selectPlaylistResults() {
 }
 
 /** 同一落点只更新手势坐标。跨行时才重排索引，不复制封面和曲目数据。 */
-void NativeHud::previewPlaylistMove(int from, int to, double centerY) {
-    auto &drag = m_playlistEdit.drag;
+void NativeHud::previewCollectionMove(int from, int to, double centerY) {
+    auto &drag = m_collectionEdit.drag;
     const auto &music = *m_music;
     if (from < 0 || to < 0 || from >= m_trackOrder.size() || to >= m_trackOrder.size() ||
         !m_trackFilter.isEmpty() || music.directoryLoading || music.trackLoad || music.detailLoading ||
@@ -188,7 +189,7 @@ void NativeHud::previewPlaylistMove(int from, int to, double centerY) {
     if (drag.target == to) {
         return;
     }
-    const auto &checked = m_playlistEdit.checked;
+    const auto &checked = m_collectionEdit.checked;
     const auto selected = [&](int row) {
         return checked.contains(trackKey(m_sortTracks.at(m_trackOrder.at(row))));
     };
@@ -212,10 +213,10 @@ void NativeHud::previewPlaylistMove(int from, int to, double centerY) {
     drag.retarget(std::move(order), from, to, group ? int(checked.size()) : 1);
 }
 
-void NativeHud::movePlaylistTracks(int from, int to) {
-    auto &drag = m_playlistEdit.drag;
+void NativeHud::moveCollectionTracks(int from, int to) {
+    auto &drag = m_collectionEdit.drag;
     const bool previewed = drag.active() && !drag.dropping && drag.source == from;
-    previewPlaylistMove(from, to, drag.centerY);
+    previewCollectionMove(from, to, drag.centerY);
     if (!drag.active()) {
         return;
     }
@@ -238,14 +239,14 @@ void NativeHud::movePlaylistTracks(int from, int to) {
         return;
     }
     if (music.canSyncPlaylistOrder()) {
-        m_playlistEdit.orderPreview = songs;
+        m_collectionEdit.orderPreview = songs;
         const auto token = ++m_batchToken;
         const QPointer<NativeHud> owner(this);
         music.syncPlaylistOrder(songs, [owner, token](bool ok) {
-            if (!owner || token != owner->m_batchToken || !owner->samePlaylist()) {
+            if (!owner || token != owner->m_batchToken || !owner->sameCollection()) {
                 return;
             }
-            auto &state = owner->m_playlistEdit;
+            auto &state = owner->m_collectionEdit;
             state.orderPreview = {};
             if (!ok) {
                 state.drag = {};
@@ -267,12 +268,12 @@ void NativeHud::movePlaylistTracks(int from, int to) {
         detailSortDescending = false;
         music.changed();
     }
-    m_playlistEdit.notice = QStringLiteral("已调整 %1 首的本机顺序").arg(moved);
+    m_collectionEdit.notice = QStringLiteral("已调整 %1 首的本机顺序").arg(moved);
 }
 
-void NativeHud::changePlaylistSelection(const QStringList &parts, const QJsonArray &songs) {
+void NativeHud::changeCollectionSelection(const QStringList &parts, const QJsonArray &songs) {
     auto &music = *m_music;
-    auto &edit = m_playlistEdit;
+    auto &edit = m_collectionEdit;
     const auto name = parts.value(1);
     if (name == "all") {
         if (trackPaging().more) {
@@ -287,7 +288,7 @@ void NativeHud::changePlaylistSelection(const QStringList &parts, const QJsonArr
         } else if (edit.checked.size() == m_distinctTrackCount) {
             edit.checked.clear();
         } else {
-            selectPlaylistResults();
+            selectCollectionResults();
         }
         return;
     }
@@ -295,16 +296,16 @@ void NativeHud::changePlaylistSelection(const QStringList &parts, const QJsonArr
         bool valid = false;
         const int row = parts.value(3).toInt(&valid);
         if (!valid || row < 0 || row >= m_trackOrder.size() ||
-            parts.value(2).toULongLong() != m_playlistRevision) {
+            parts.value(2).toULongLong() != m_collectionRevision) {
             return;
         }
         if (name == "move") {
             const int target = parts.value(4).toInt(&valid);
             if (valid) {
-                movePlaylistTracks(row, target);
+                moveCollectionTracks(row, target);
             }
         } else if (name == "grip") {
-            movePlaylistTracks(row, 0);
+            moveCollectionTracks(row, 0);
         } else {
             const auto key = trackKey(songs.at(m_trackOrder.at(row)));
             if (!edit.checked.remove(key)) {
@@ -315,11 +316,11 @@ void NativeHud::changePlaylistSelection(const QStringList &parts, const QJsonArr
     }
 }
 
-void NativeHud::playlistAction(const QStringList &parts) {
+void NativeHud::collectionAction(const QStringList &parts) {
     auto &music = *m_music;
-    auto &edit = m_playlistEdit;
+    auto &edit = m_collectionEdit;
     const auto name = parts.value(1);
-    if (frame["mode"] != "detail" || !samePlaylist() || closing) {
+    if (frame["mode"] != "detail" || !sameCollection() || closing) {
         return;
     }
     if (name == "pick" && modal == "playlist-picker" && edit.selecting) {
@@ -328,9 +329,10 @@ void NativeHud::playlistAction(const QStringList &parts) {
         const auto target = music.lists[2].at(index).toObject();
         const bool allowed =
             music.isAppleMusic() ? target["canAddTracks"].toBool() : music.canEditPlaylist(target);
-        if (index >= 0 && allowed && id != music.current["id"] && canCollect(music)) {
+        const bool sameTarget = music.current["kind"] == "playlist" && id == music.current["id"];
+        if (index >= 0 && allowed && !sameTarget && canCollect(music)) {
             closeModal();
-            startPlaylistBatch(id, false, selectedPlaylistTracks());
+            startPlaylistBatch(id, false, selectedCollectionTracks());
         }
         return;
     }
@@ -342,7 +344,7 @@ void NativeHud::playlistAction(const QStringList &parts) {
         return;
     }
     if (name == "done") {
-        resetPlaylistEdit();
+        resetCollectionEdit();
         return;
     }
     if (!edit.selecting) {
@@ -365,7 +367,7 @@ void NativeHud::playlistAction(const QStringList &parts) {
     if (name == "drag") {
         bool valid = false;
         const int from = parts.value(3).toInt(&valid);
-        if (!valid || parts.value(2).toULongLong() != m_playlistRevision) {
+        if (!valid || parts.value(2).toULongLong() != m_collectionRevision) {
             return;
         }
         const int to = parts.value(4).toInt(&valid);
@@ -374,7 +376,7 @@ void NativeHud::playlistAction(const QStringList &parts) {
         }
         const double centerY = parts.value(5).toDouble(&valid);
         if (valid) {
-            previewPlaylistMove(from, to, centerY);
+            previewCollectionMove(from, to, centerY);
         }
         return;
     }
@@ -383,10 +385,10 @@ void NativeHud::playlistAction(const QStringList &parts) {
     }
     edit.notice.clear();
     if (name == "all" || name == "check" || name == "move" || name == "grip") {
-        changePlaylistSelection(parts, songs);
+        changeCollectionSelection(parts, songs);
         return;
     }
-    auto selected = selectedPlaylistTracks();
+    auto selected = selectedCollectionTracks();
     if (selected.isEmpty()) {
         return;
     }
@@ -424,7 +426,7 @@ void NativeHud::playlistAction(const QStringList &parts) {
         confirmMessage = "仅从此歌单移除，保留音乐文件和播放队列。";
         confirmLabel = "确认移除";
         m_confirm = [this, id, selected, token] {
-            if (token == m_batchToken && samePlaylist()) {
+            if (token == m_batchToken && sameCollection()) {
                 startPlaylistBatch(id, true, selected);
             }
         };
@@ -433,30 +435,30 @@ void NativeHud::playlistAction(const QStringList &parts) {
 }
 
 void NativeHud::startPlaylistBatch(QString target, bool remove, QJsonArray songs) {
-    if (songs.isEmpty() || !m_playlistEdit.pending.isEmpty() || m_music->writeLoading) {
+    if (songs.isEmpty() || !m_collectionEdit.pending.isEmpty() || m_music->writeLoading) {
         return;
     }
-    m_playlistEdit.target = target;
-    m_playlistEdit.removing = remove;
-    m_playlistEdit.pending = songs;
-    m_playlistEdit.completed = 0;
+    m_collectionEdit.target = target;
+    m_collectionEdit.removing = remove;
+    m_collectionEdit.pending = songs;
+    m_collectionEdit.completed = 0;
     writePlaylistTrack(++m_batchToken);
 }
 
 /** 复用来源单曲写入契约，逐首确认后再提交下一首。失败保留未完成选区，不自动重试。 */
 void NativeHud::writePlaylistTrack(quint64 token) {
-    auto &edit = m_playlistEdit;
+    auto &edit = m_collectionEdit;
     auto &music = *m_music;
-    if (token != m_batchToken || !samePlaylist() || frame["mode"] != "detail") {
+    if (token != m_batchToken || !sameCollection() || frame["mode"] != "detail") {
         return;
     }
     const auto song = edit.pending.at(edit.completed).toObject();
     const QPointer<NativeHud> owner(this);
     const auto complete = [owner, token, song](bool ok) {
-        if (!owner || token != owner->m_batchToken || !owner->samePlaylist()) {
+        if (!owner || token != owner->m_batchToken || !owner->sameCollection()) {
             return;
         }
-        auto &state = owner->m_playlistEdit;
+        auto &state = owner->m_collectionEdit;
         if (ok) {
             state.checked.remove(PlaybackQueue::identity(song));
             ++state.completed;

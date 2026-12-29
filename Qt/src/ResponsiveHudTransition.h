@@ -9,7 +9,7 @@
 /** 保存已显示页面的绘制快照；歌词用整页位移，歌曲取出跟随场景进度，普通 tab 不切换快照。 */
 class ResponsiveHudTransition {
   public:
-    enum class ScenePage { Other, Archive, Song, Playlist };
+    enum class ScenePage { Other, Archive, Song, Collection };
     struct TransitionComposition {
         bool active = false;
         QJsonArray outgoingCommands;
@@ -112,7 +112,7 @@ class ResponsiveHudTransition {
             // 但它们的竖屏场景会隐藏，不能以该模式下的镜头进度阻塞页面切换。
             m_enteringScene = m_scenePage == ScenePage::Archive && scenePage == ScenePage::Song;
             m_followScene = m_enteringScene || (m_scenePage == ScenePage::Song && scenePage == ScenePage::Archive);
-            m_playlistFade = m_scenePage == ScenePage::Playlist || scenePage == ScenePage::Playlist;
+            m_collectionFade = m_scenePage == ScenePage::Collection || scenePage == ScenePage::Collection;
             m_old = m_last;
             m_oldGlass = m_lastGlass;
             const auto mineChild = [](const QString &page) {
@@ -128,7 +128,7 @@ class ResponsiveHudTransition {
             m_scenePage = scenePage;
             m_start = time;
             // 标签切换直接更新内容，不复用整页快照或移动整个 HUD。
-            if (!m_playlistFade && !m_mineFade && !m_followScene && !m_fromPage && !m_toPage) {
+            if (!m_collectionFade && !m_mineFade && !m_followScene && !m_fromPage && !m_toPage) {
                 m_start = -1;
                 m_old = {};
                 m_oldGlass.clear();
@@ -244,8 +244,8 @@ class ResponsiveHudTransition {
             const double incomingOpacity = sharedControls
                                                ? 1. - std::pow(std::min(1., 2. * (1. - progress)), 3)
                                                : eased;
-            const double outgoingOffset = m_playlistFade ? 0. : -18. * (1. - outgoingOpacity);
-            const double incomingOffset = m_playlistFade ? 0. : 24. * (1. - incomingOpacity);
+            const double outgoingOffset = m_collectionFade ? 0. : -18. * (1. - outgoingOpacity);
+            const double incomingOffset = m_collectionFade ? 0. : 24. * (1. - incomingOpacity);
             layer(m_old, outgoingOpacity, outgoingOffset);
             layer(commands, incomingOpacity, incomingOffset);
             if (background.isEmpty()) {
@@ -260,7 +260,7 @@ class ResponsiveHudTransition {
             if (glassSurfaces) {
                 // 底栏固定在原位，透明度跟随所属列表的转场进度。
                 if (!glassSurfaces->isEmpty()) {
-                    const bool sharedTabs = m_playlistFade && std::any_of(
+                    const bool sharedTabs = m_collectionFade && std::any_of(
                         m_oldGlass.cbegin(), m_oldGlass.cend(), [](const auto &s) { return s.tabBar.has_value(); });
                     for (auto &surface : *glassSurfaces) {
                         // 资料库与歌单共用系统底栏，只切换页面按钮，不让底栏一起隐藏再显示。
@@ -291,9 +291,9 @@ class ResponsiveHudTransition {
 
   private:
     double duration() const {
-        return m_playlistFade || m_mineFade ? .24 : .46;
+        return m_collectionFade || m_mineFade ? .24 : .46;
     }
-    bool m_playlistFade = false;
+    bool m_collectionFade = false;
     bool m_mineFade = false;
     static bool isFullPage(const QString &key) {
         return key == "comments" || key.startsWith("quality:");

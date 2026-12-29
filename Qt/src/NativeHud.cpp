@@ -623,7 +623,8 @@ QJsonObject NativeHud::sourceState() const {
         inputWidth = input.width();
         inputHeight = input.height();
     }
-    if (playlistSearchActive && frame["mode"] == "detail" && m_music->current["kind"] == "playlist") {
+    if (playlistSearchActive && frame["mode"] == "detail" &&
+        MusicData::isTrackCollection(m_music->current["kind"].toString())) {
         const auto layout = containerLayout(width);
         const auto search = CollectionDetailCard::searchBounds(layout.x, layout.width);
         inputX = search.x();
@@ -728,7 +729,7 @@ QJsonObject NativeHud::sourceState() const {
         {"archiveMaskStrength", archiveMaskStrength},
         {"trackListMode", trackListMode},
         {"archiveTrackList", archiveTrackListActive() && m_music->archiveViewing() && supportsTrackList()},
-        {"playlistSelecting", m_playlistEdit.selecting && modal.isEmpty()},
+        {"playlistSelecting", m_collectionEdit.selecting && modal.isEmpty()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
         {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
@@ -737,6 +738,7 @@ QJsonObject NativeHud::sourceState() const {
         {"playlistSearchActive", playlistSearchActive},
         {"playlistSearchScoped", isPlaylistSearchScoped()},
         {"playlistSearchTitle", m_playlistSearchScope ? m_playlistSearchScope->title : QString()},
+        {"playlistSearchSubject", m_playlistSearchScope ? m_playlistSearchScope->subject : QString()},
         {"playlistSearchStatus", m_playlistSearchStatus},
         {"playlistSearchLoading", m_playlistSearchLoading},
         {"playlistSearchComplete", m_playlistSearchComplete},
@@ -948,9 +950,10 @@ bool NativeHud::drawRail(HudRail::Id id, const QRectF &track, double maximum, do
         return false;
     }
     auto color = frame["glassCase"].toBool() ? QJsonArray{1., 1., 1., 1.} : ink();
-    // 透明歌单只显示滚动位置，仍保留完整轨道的拖动热区。
+    // 透明主题的曲目详情只显示滚动位置，仍保留完整轨道的拖动热区。
     const bool thumbOnly = id == HudRail::Compact && frame["glassCase"].toBool() &&
-                           frame["mode"] == "detail" && modal.isEmpty() && m_music->current["kind"] == "playlist";
+                           frame["mode"] == "detail" && modal.isEmpty() &&
+                           MusicData::isTrackCollection(m_music->current["kind"].toString());
     if (!thumbOnly) {
         color[3] = .12;
         fill(track.x(), track.y(), track.width(), track.height(), color);
@@ -1011,8 +1014,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     // 轨道矩形每帧重建：只有当前真正绘制出来的面板才有命中区，否则上一个页面留下的
     // 旧矩形会把点击抢走（同专辑曲目/专辑信息都曾被残留的评论轨道吞掉）。
     clearRails();
-    if (!m_playlistEdit.key.isEmpty() && (next["mode"] != "detail" || !samePlaylist())) {
-        resetPlaylistEdit();
+    if (!m_collectionEdit.key.isEmpty() && (next["mode"] != "detail" || !sameCollection())) {
+        resetCollectionEdit();
     }
     m_drawingModal = false;
     if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
@@ -1054,6 +1057,13 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                              : 0.;
     }
     const bool compactLayout = m_responsive.compact();
+    if (!wasCompact && compactLayout && (playlistSearchActive || !detailQuery.isEmpty())) {
+        // 竖屏使用独立的曲目搜索页，不能留下不可见、无法清空的横屏行内筛选。
+        playlistSearchActive = false;
+        detailQuery.clear();
+        m_detailSearchCursor = -1;
+        resetTrackOffset();
+    }
     const auto appliedScale = compactLayout || next["mode"] == "boot" ? 1. : m_interfaceScale;
     if (appliedScale != textScale()) {
         m_appliedInterfaceScale = appliedScale;
@@ -1727,9 +1737,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     auto scenePage = ScenePage::Other;
     if (m_responsive.showsSongPage()) {
         scenePage = ScenePage::Song;
-    } else if (modal.isEmpty() && frame["mode"] == "detail" && m_music->current["kind"] == "playlist" &&
+    } else if (modal.isEmpty() && frame["mode"] == "detail" &&
+               MusicData::isTrackCollection(m_music->current["kind"].toString()) &&
                !frame["viewer"].toBool() && !commentsMode && !lyricsMode) {
-        scenePage = ScenePage::Playlist;
+        scenePage = ScenePage::Collection;
     } else if (frame["mode"] == "archive" && !frame["viewer"].toBool() && modal.isEmpty() && !lyricsMode &&
                !commentsMode) {
         scenePage = ScenePage::Archive;
@@ -2012,7 +2023,7 @@ void NativeHud::empty(double width) {
                      ? QStringLiteral("archive:retry-playlist") : QString();
     } else if (music.directory) {
         title = music.libraryName();
-        label = "查看歌单详情 →";
+        label = music.directory->item["kind"] == "album" ? "查看专辑详情 →" : "查看歌单详情 →";
         action = "music:directory-info";
     } else if (music.selectedLane > 0) {
         title = music.sourceLoading() ? QStringLiteral("正在同步音乐资料…") : music.libraryName();
