@@ -15277,7 +15277,10 @@ static bool checkFavoriteSwipe(const QString &root, Glyphs &glyphs, const QJsonO
     return getHit(hud.hits, "open")["swipeWidth"].toDouble() == 60.;
 }
 
-static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+enum class LibraryPageAction { SelectAll, Search, SearchDuringLoad };
+
+static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, const QJsonObject &content,
+                                        LibraryPageAction action) {
     Host host(root, true);
     const QString provider = "selection-pages";
     const QJsonObject capabilities{{"mutations", QJsonObject{{"updatePlaylistTracks", true}}},
@@ -15350,6 +15353,28 @@ static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, con
         hud.draw({{"mode", "detail"}, {"detail", 1}}, 500., ++time);
     };
     draw();
+    if (action != LibraryPageAction::SelectAll) {
+        if (action == LibraryPageAction::SearchDuringLoad) {
+            music.loadMoreSource(1);
+        }
+        hud.action("mobile:playlist-search");
+        hud.setQuery("51");
+        const bool finished = wait([&] {
+            draw();
+            return !hud.state()["playlistSearchLoading"].toBool();
+        });
+        const auto state = hud.state();
+        if (!finished || !state["playlistSearchScoped"].toBool() || !state["playlistSearchComplete"].toBool() ||
+            offsets != QList<int>{50, 51} ||
+            state["playlistSearchLoaded"] != 51 || state["playlistSearchResultCount"] != 1 ||
+            !hasAction(hud.hits, "music:result:0:50")) {
+            qCritical() << "Generated library search" << offsets << state["playlistSearchLoaded"]
+                        << state["playlistSearchStatus"] << state["playlistSearchResultCount"];
+            return false;
+        }
+        hud.action("music:result:0:50");
+        return music.player.current["id"] == "51";
+    }
     hud.action("playlist:select");
     draw();
     hud.action("playlist:all");
@@ -17252,7 +17277,12 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("saved library covers", checkLibraryCovers(root, glyphs, content));
     ok &= record("collection editing", checkCollectionEditing(root, glyphs, content));
     ok &= record("album editing", checkAlbumEditing(root, glyphs, content));
-    ok &= record("playlist selection pages", checkPlaylistSelectionPages(root, glyphs, content));
+    ok &= record("playlist selection pages",
+                 checkPlaylistSelectionPages(root, glyphs, content, LibraryPageAction::SelectAll));
+    ok &= record("library search pages",
+                 checkPlaylistSelectionPages(root, glyphs, content, LibraryPageAction::Search));
+    ok &= record("library search during load",
+                 checkPlaylistSelectionPages(root, glyphs, content, LibraryPageAction::SearchDuringLoad));
     ok &= record("playlist manual order session", checkCollectionManualOrderSession(root, content, "playlist"));
     ok &= record("album manual order session", checkCollectionManualOrderSession(root, content, "album"));
     ok &= record("playlist order sync", checkPlaylistOrderSync(root, glyphs, content));

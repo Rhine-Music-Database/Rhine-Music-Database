@@ -804,15 +804,9 @@ void NativeHud::refreshPlaylistSearchResults() {
         m_playlistSearchTotal = std::max(
             {directory->item["trackCount"].toInt(), int(directory->ids.size()), m_playlistSearchLoaded});
     }
-    const bool hasMore = likedArchive ? m_music->hasMore[1] : directory->cursor < directory->ids.size();
-    bool metadataMissing = false;
-    if (likedArchive) {
-        const int likedIdCount = m_music->likedIDs ? int(m_music->likedIDs->size()) : 0;
-        const int expected = std::max({m_music->totals[1], likedIdCount, m_playlistSearchLoaded});
-        metadataMissing = !hasMore && m_playlistSearchLoaded < expected;
-    } else {
-        metadataMissing = !hasMore && m_playlistSearchLoaded < directory->ids.size();
-    }
+    const bool hasMore = trackPaging(likedArchive).more;
+    const auto expected = likedArchive ? m_playlistSearchTotal : directory->ids.size();
+    const bool metadataMissing = !hasMore && m_playlistSearchLoaded < expected;
     m_playlistSearchComplete = !hasMore && !metadataMissing && !m_playlistSearchLoadFailed;
     m_playlistSearchLoading = hasMore && !m_playlistSearchLoadFailed;
     if (m_playlistSearchLoadFailed) {
@@ -852,7 +846,7 @@ void NativeHud::ensurePlaylistSearchLoaded() {
     if (!valid || m_playlistSearchLoadFailed) {
         return;
     }
-    const bool hasMore = likedArchive ? m_music->hasMore[1] : directory->cursor < directory->ids.size();
+    const auto [progress, hasMore, librarySource] = trackPaging(likedArchive);
     if (!hasMore) {
         m_playlistSearchPagePending = false;
         m_playlistSearchLoadDispatched = false;
@@ -860,15 +854,14 @@ void NativeHud::ensurePlaylistSearchLoaded() {
         refreshPlaylistSearchResults();
         return;
     }
-    if (likedArchive ? m_music->sourceLoading() : m_music->directoryLoading) {
-        m_playlistSearchPagePending = true;
+    if (librarySource ? m_music->sourceLoading() : m_music->directoryLoading) {
+        // 进入搜索前已在加载的页不属于搜索请求，等待下一次 invalidated 再检查。
         refreshPlaylistSearchResults();
         return;
     }
     if (m_playlistSearchPagePending && !m_playlistSearchLoadDispatched) {
         return;
     }
-    const int progress = likedArchive ? m_music->likedCursor : directory->cursor;
     if (m_playlistSearchPagePending && progress == m_playlistSearchRequestedCursor) {
         m_playlistSearchLoadFailed = true;
         m_playlistSearchPagePending = false;
@@ -884,16 +877,20 @@ void NativeHud::ensurePlaylistSearchLoaded() {
     const auto provider = m_playlistSearchScope->provider;
     const auto account = m_playlistSearchScope->account;
     const QPointer<NativeHud> owner(this);
-    QTimer::singleShot(0, this, [owner, directory, key, provider, account, likedArchive] {
+    QTimer::singleShot(0, this, [owner, directory, key, provider, account, likedArchive, librarySource] {
         if (!owner || !owner->isPlaylistSearchScoped() || !owner->m_playlistSearchScope ||
             owner->m_playlistSearchScope->key != key || owner->m_music->provider != provider ||
             owner->m_music->accountGeneration() != account ||
             (likedArchive ? owner->m_music->directory || owner->m_music->selectedLane != 1
-                          : owner->m_music->directory != directory || owner->m_music->directoryLoading)) {
+                          : owner->m_music->directory != directory)) {
+            return;
+        }
+        if (librarySource ? owner->m_music->sourceLoading() : owner->m_music->directoryLoading) {
+            owner->m_playlistSearchPagePending = false;
             return;
         }
         owner->m_playlistSearchLoadDispatched = true;
-        if (likedArchive) {
+        if (librarySource) {
             owner->m_music->loadMoreSource(1);
         } else {
             owner->m_music->loadDirectoryPage();
@@ -3062,8 +3059,11 @@ void NativeHud::beginSort() {
     QTimer::singleShot(0, this, &NativeHud::continueSort);
 }
 
-NativeHud::TrackPaging NativeHud::trackPaging() const {
+NativeHud::TrackPaging NativeHud::trackPaging(bool likedArchive) const {
     const auto &music = *m_music;
+    if (likedArchive) {
+        return {music.likedCursor, music.hasMore[1], true};
+    }
     if (!music.directory) {
         return {music.trackCursor, music.trackCursor < music.trackIDs.size()};
     }

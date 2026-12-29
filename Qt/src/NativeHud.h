@@ -499,7 +499,7 @@ class NativeHud : public QObject {
         bool more;
         bool librarySource = false;
     };
-    TrackPaging trackPaging() const;
+    TrackPaging trackPaging(bool likedArchive = false) const;
     void beginSort();
     void continueSort();
     std::optional<SortRequest> m_sortRequest;
