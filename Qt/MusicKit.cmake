@@ -33,7 +33,7 @@ if(NOT RHINE_ECHO_SIREN_TEST)
             target_compile_definitions(RhineCore PUBLIC USE_MUSICKIT_LOCAL=1)
             target_compile_options(RhineMusicKit PRIVATE -DUSE_MUSICKIT_LOCAL)
         else()
-            target_sources(RhineMusicKit PRIVATE "${mk}/LyricFormats.swift" "${mk}/LyricSources.swift"
+            target_sources(RhineMusicKit PRIVATE "${mk}/LyricFormats.swift" "${mk}/LyricSources.swift" "${mk}/NeteaseSong.swift"
                 "${mk}/LyricTranslation.swift" "${mk}/Catalog.swift" "${mk}/LibraryWrites.swift"
                 "${mk}/AppleMusicImportBackend.swift")
             target_link_libraries(RhineCore PRIVATE "-weak_framework Translation" "-framework NaturalLanguage")
@@ -60,7 +60,7 @@ if(NOT RHINE_ECHO_SIREN_TEST)
     endif()
     set(RHINE_MUSICKIT_PLIST [=[
         <key>NSAppleMusicUsageDescription</key>
-        <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。播放时用歌曲目录 ID 查询 AMLL 社区镜像及原仓库，未命中时用歌名和歌手查询 LRCLIB。翻译在设备上完成。</string>
+        <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。歌词查询使用 AMLL（歌曲目录 ID）、LRCLIB 或网易云音乐（歌名和歌手）。歌曲分类和评论通过歌名和歌手匹配网易云音乐。翻译在设备上完成。</string>
         ]=])
     if(IOS)
         string(APPEND RHINE_MUSICKIT_PLIST "<key>UIBackgroundModes</key><array><string>audio</string></array>")

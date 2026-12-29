@@ -34,6 +34,10 @@ struct CatalogCandidate: @unchecked Sendable {
         self.rawSong = rawSong
     }
 
+    var canImport: Bool {
+        isPlayable && !catalogId.isEmpty && !catalogId.hasPrefix("library-")
+    }
+
     func withArtistQueryFlag(_ flag: Bool) -> CatalogCandidate {
         if fromArtistQuery == flag {
             return self
@@ -62,7 +66,7 @@ enum MatchConfidence: String, Equatable, Sendable {
     case medium
 }
 
-enum UnmatchReason: String, Equatable, Sendable {
+enum UnmatchReason: String, Error, Sendable {
     case noCandidates = "未找到候选"
     case versionMismatch = "版本不匹配"
     case durationMismatch = "时长差异过大"
@@ -295,65 +299,19 @@ enum TrackMatcher {
         return tokens
     }
 
+    private static func fingerprint(_ recording: Recording, primary: String) -> String {
+        let versions = recording.versions.map(\.rawValue).sorted().joined(separator: ",")
+        let edition = recording.edition.sorted().joined(separator: ",")
+        let guests = recording.guests.sorted().joined(separator: ",")
+        return "\(recording.title.key)|\(normalizeKey(stripParenthetical(primary)))|\(versions)|\(edition)|\(guests)"
+    }
+
     static func sourceFingerprint(for track: SourceTrack) -> String {
-        let titleKey = normalizeKey(coreTitle(track.title))
-        let primaryArtist = track.artists.first.map { normalizeKey(stripParenthetical($0)) } ?? ""
-        let versions = extractVersionTags(from: track.title).map(\.rawValue).sorted().joined(separator: ",")
-        return "\(titleKey)|\(primaryArtist)|\(versions)"
+        fingerprint(Recording(track), primary: track.artists.first ?? "")
     }
 
     static func candidateFingerprint(for candidate: CatalogCandidate) -> String {
-        let titleKey = normalizeKey(coreTitle(candidate.title))
-        let primaryArtist = splitArtists(candidate.artistName).first
-            .map { normalizeKey(stripParenthetical($0)) } ?? ""
-        let versions = extractVersionTags(from: candidate.title).map(\.rawValue).sorted().joined(separator: ",")
-        return "\(titleKey)|\(primaryArtist)|\(versions)"
-    }
-
-    /**
-     * 拆分中英双语拼接标题（如 "冰湖的凯旋礼 Triumph on the Ice" -> ["冰湖的凯旋礼", "Triumph on the Ice"]）。
-     * 仅在同时包含 CJK 与 ASCII 拉丁字母时触发，帮助跨区 Apple Music 命中单语标题。
-     */
-    static func bilingualTitleParts(from title: String) -> [String] {
-        let cleaned = bareTitle(title)
-        let hasCJK = cleaned.unicodeScalars.contains { isCJKScalar($0) }
-        let hasLatin = cleaned.unicodeScalars.contains { isASCIILatinScalar($0) }
-        guard hasCJK && hasLatin else {
-            return []
-        }
-
-        var parts = [String]()
-        var seen = Set<String>()
-        func appendPart(_ raw: String, minLength: Int) {
-            let trimmed = sanitizeQueryText(raw)
-            let key = normalizeKey(trimmed)
-            guard key.count >= minLength, seen.insert(key).inserted else {
-                return
-            }
-            parts.append(trimmed)
-        }
-
-        let cjkPattern = #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}][\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\s·・，,：:！!？?ー]*"#
-        if let regex = try? NSRegularExpression(pattern: cjkPattern) {
-            let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
-            for match in regex.matches(in: cleaned, range: range) {
-                if let swiftRange = Range(match.range, in: cleaned) {
-                    appendPart(String(cleaned[swiftRange]), minLength: 2)
-                }
-            }
-        }
-
-        let latinPattern = #"[A-Za-z][A-Za-z0-9\s'’&+\-.,!?]*"#
-        if let regex = try? NSRegularExpression(pattern: latinPattern) {
-            let range = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
-            for match in regex.matches(in: cleaned, range: range) {
-                if let swiftRange = Range(match.range, in: cleaned) {
-                    appendPart(String(cleaned[swiftRange]), minLength: 4)
-                }
-            }
-        }
-
-        return parts
+        fingerprint(Recording(candidate), primary: splitArtists(candidate.artistName).first ?? "")
     }
 
     /**
@@ -362,7 +320,8 @@ enum TrackMatcher {
      */
     static func searchQueries(for track: SourceTrack) -> [SearchQuery] {
         let cleanBare = bareTitle(track.title)
-        let cleanCore = sanitizeQueryText(coreTitle(track.title))
+        let title = Title(track.title)
+        let cleanCore = sanitizeQueryText(title.cleaned)
         let primaryArtist = track.artists.first.map {
             sanitizeQueryText(stripParenthetical($0))
         } ?? ""
@@ -385,11 +344,11 @@ enum TrackMatcher {
             if normalizeKey(cleanCore) != normalizeKey(cleanBare) {
                 appendQuery("\(cleanCore) \(primaryArtist)", includesArtist: true)
             }
-            for part in bilingualTitleParts(from: track.title) {
+            for part in title.translations {
                 appendQuery("\(part) \(primaryArtist)", includesArtist: true)
             }
         } else {
-            for part in bilingualTitleParts(from: track.title) {
+            for part in title.translations {
                 appendQuery(part, includesArtist: false)
             }
         }
@@ -411,313 +370,38 @@ enum TrackMatcher {
         return queries
     }
 
-    /**
-     * 对单个候选曲目执行硬门控过滤与动态权重评分。
-     */
-    static func evaluate(
-        source: SourceTrack,
-        candidate: CatalogCandidate
-    ) -> (score: Double, rejectReason: UnmatchReason?) {
-        // 1. 合法性与可播放检查。
-        guard !candidate.catalogId.isEmpty,
-              !candidate.catalogId.hasPrefix("library-"),
-              candidate.isPlayable else {
-            return (0, .unplayable)
-        }
-
-        // 2. 实质性版本标签硬校验。
-        let sourceVersions = extractVersionTags(from: source.title)
-        let candidateVersions = extractVersionTags(from: candidate.title)
-        guard sourceVersions == candidateVersions else {
-            return (0, .versionMismatch)
-        }
-
-        // 3. 歌名相似度（对比核心名、纯歌名、双语拆分标题、原名及别名）。
-        let sourceRawKey = normalizeKey(source.title)
-        let sourceCoreKey = normalizeKey(coreTitle(source.title))
-        let sourceBareKey = normalizeKey(bareTitle(source.title))
-        let candRawKey = normalizeKey(candidate.title)
-        let candCoreKey = normalizeKey(coreTitle(candidate.title))
-        let candBareKey = normalizeKey(bareTitle(candidate.title))
-        guard !sourceCoreKey.isEmpty, !candCoreKey.isEmpty else {
-            return (0, .lowConfidence)
-        }
-
-        var sourceKeys = Set<String>([sourceCoreKey])
-        if !sourceBareKey.isEmpty {
-            sourceKeys.insert(sourceBareKey)
-        }
-        for part in bilingualTitleParts(from: source.title) {
-            let key = normalizeKey(part)
-            if !key.isEmpty {
-                sourceKeys.insert(key)
-            }
-        }
-        for alias in source.aliases {
-            let aliasKey = normalizeKey(coreTitle(alias))
-            if !aliasKey.isEmpty {
-                sourceKeys.insert(aliasKey)
-            }
-        }
-
-        var candKeys = Set<String>([candCoreKey])
-        if !candBareKey.isEmpty {
-            candKeys.insert(candBareKey)
-        }
-        for part in bilingualTitleParts(from: candidate.title) {
-            let key = normalizeKey(part)
-            if !key.isEmpty {
-                candKeys.insert(key)
-            }
-        }
-
-        var titleScore = stringSimilarity(sourceRawKey, candRawKey)
-        var bestPairMinLength = min(sourceRawKey.count, candRawKey.count)
-        for srcKey in sourceKeys {
-            for dstKey in candKeys {
-                let similarity = stringSimilarity(srcKey, dstKey)
-                if similarity > titleScore || (similarity == titleScore && min(srcKey.count, dstKey.count) > bestPairMinLength) {
-                    titleScore = similarity
-                    bestPairMinLength = min(srcKey.count, dstKey.count)
-                }
-            }
-        }
-
-        // 短标题防误伤：按最佳命中标题对的长度检查，3 字/字符以内必须精确一致。
-        if bestPairMinLength <= 3 {
-            guard titleScore == 1.0 else {
-                return (0, .lowConfidence)
-            }
-        }
-        guard titleScore >= 0.70 else {
-            return (0, .lowConfidence)
-        }
-
-        // 4. 专辑仅作加分项，避免因 Single / 专辑 / 精选集不同而误扣分。
-        let sourceAlbumKey = normalizeKey(coreTitle(source.album))
-        let candAlbumKey = normalizeKey(coreTitle(candidate.albumTitle))
-        let albumScore: Double
-        if !sourceAlbumKey.isEmpty && !candAlbumKey.isEmpty {
-            albumScore = stringSimilarity(sourceAlbumKey, candAlbumKey)
-        } else {
-            albumScore = 0.0
-        }
-
-        let hasDurations = source.durationMs > 0 && candidate.durationMs > 0
-        let deltaSec = hasDurations
-            ? abs(Double(source.durationMs - candidate.durationMs)) / 1000.0
-            : 0.0
-        if hasDurations {
-            if deltaSec > 20.0 {
-                return (0, .durationMismatch)
-            }
-            if deltaSec > 12.0 && albumScore < 0.70 {
-                return (0, .durationMismatch)
-            }
-        }
-
-        let durationScore: Double
-        if !hasDurations {
-            durationScore = 0.0
-        } else if deltaSec <= 2.0 {
-            durationScore = 1.0
-        } else if deltaSec <= 5.0 {
-            durationScore = 0.85
-        } else if deltaSec <= 10.0 {
-            durationScore = 0.60
-        } else if deltaSec <= 15.0 {
-            durationScore = 0.30
-        } else {
-            durationScore = 0.10
-        }
-
-        // 5. 歌手校验与跨语种信任（如 周杰伦 ↔ Jay Chou）。
-        let sourceArtists = artistTokens(from: source.artists, title: source.title)
-        let primarySourceArtist = source.artists.first.map {
-            normalizeKey(stripParenthetical($0))
-        } ?? ""
-        let candArtists = artistTokens(from: [candidate.artistName], title: candidate.title)
-        var artistScore: Double
-        if sourceArtists.isEmpty {
-            guard titleScore == 1.0 else {
-                return (0, .lowConfidence)
-            }
-            artistScore = 0.5
-        } else {
-            artistScore = computeArtistScore(
-                primarySource: primarySourceArtist,
-                sourceTokens: sourceArtists,
-                candidateTokens: candArtists
-            )
-            // 带歌手词检索出的跨语种结果在歌名高度一致且时长相近时，认可其歌手关联。
-            if candidate.fromArtistQuery && titleScore >= 0.92 && (!hasDurations || deltaSec <= 5.0) {
-                artistScore = max(artistScore, 0.78)
-            }
-            let crossScriptConsensus = titleScore >= 0.95
-                && hasDurations
-                && deltaSec <= 3.0
-                && (albumScore >= 0.80 || sourceCoreKey.count >= 6)
-            guard artistScore >= 0.45 || crossScriptConsensus else {
-                return (0, .lowConfidence)
-            }
-        }
-
-        // 6. 动态权重归一化评分（缺失时长时不拉低总分；专辑命中仅加分）。
-        var weightedSum: Double
-        var totalWeight: Double
-        if artistScore < 0.45 {
-            weightedSum = 0.60 * titleScore
-            totalWeight = 0.60
-        } else {
-            weightedSum = 0.55 * titleScore + 0.35 * artistScore
-            totalWeight = 0.90
-        }
-        if hasDurations {
-            weightedSum += 0.15 * durationScore
-            totalWeight += 0.15
-        }
-        var score = weightedSum / totalWeight
-        if albumScore >= 0.60 {
-            score += 0.08 * albumScore
-        }
-        if sourceRawKey == candRawKey {
-            score += 0.02
-        }
-        if isRemastered(source.title) != isRemastered(candidate.title) {
-            score -= 0.03
-        }
-        let clamped = min(1.0, max(0.0, score))
-        if clamped < autoAcceptThreshold {
-            return (clamped, .lowConfidence)
-        }
-        return (clamped, nil)
+    private static func evaluate(_ source: Recording, _ candidate: CatalogCandidate) -> Result<Rank, UnmatchReason> {
+        guard candidate.canImport else { return .failure(.unplayable) }
+        return rank(source, Recording(candidate), fromArtistQuery: candidate.fromArtistQuery)
     }
 
-    /**
-     * 在候选列表中选出最优匹配；若最高分未过门槛则返回最具解释性的拒绝原因。
-     */
-    static func bestMatch(
-        for source: SourceTrack,
-        among candidates: [CatalogCandidate]
-    ) -> MatchDecision {
-        guard !candidates.isEmpty else {
-            return .unmatched(reason: .noCandidates)
+    static func evaluate(source: SourceTrack, candidate: CatalogCandidate) -> (score: Double, rejectReason: UnmatchReason?) {
+        switch evaluate(Recording(source), candidate) {
+        case .success(let rank): return (rank.importScore, nil)
+        case .failure(let reason): return (0, reason)
         }
+    }
 
-        var bestCandidate: CatalogCandidate?
-        var bestScore = -1.0
-        var bestRejectReason: UnmatchReason?
-        var rejectPriority = -1
-
-        func recordRejection(_ reason: UnmatchReason) {
-            let priority: Int
-            switch reason {
-            case .lowConfidence: priority = 4
-            case .durationMismatch: priority = 3
-            case .versionMismatch: priority = 2
-            case .unplayable: priority = 1
-            case .noCandidates: priority = 0
-            }
-            if priority > rejectPriority {
-                rejectPriority = priority
-                bestRejectReason = reason
-            }
-        }
-
+    static func bestMatch(for source: SourceTrack, among candidates: [CatalogCandidate]) -> MatchDecision {
+        let recording = Recording(source)
+        var accepted = [(CatalogCandidate, Rank)]()
+        var rejected = Set<UnmatchReason>()
         for candidate in candidates {
-            let result = evaluate(source: source, candidate: candidate)
-            if let reason = result.rejectReason {
-                recordRejection(reason)
-                continue
-            }
-            if result.score > bestScore {
-                bestScore = result.score
-                bestCandidate = candidate
+            switch evaluate(recording, candidate) {
+            case .success(let rank): accepted.append((candidate, rank))
+            case .failure(let reason): rejected.insert(reason)
             }
         }
-
-        guard let winner = bestCandidate else {
-            return .unmatched(reason: bestRejectReason ?? .lowConfidence)
+        if Set(accepted.compactMap { $0.1.inferredTitle }).count > 1 {
+            accepted.removeAll { $0.1.inferredTitle != nil }
+            rejected.insert(.lowConfidence)
         }
-        let confidence: MatchConfidence = bestScore >= highConfidenceThreshold ? .high : .medium
-        return .matched(winner, confidence: confidence, score: bestScore)
-    }
-
-    static func stringSimilarity(_ lhs: String, _ rhs: String) -> Double {
-        guard !lhs.isEmpty && !rhs.isEmpty else {
-            return 0
+        guard let (winner, rank) = accepted.min(by: { $0.1.precedes($1.1) }) else {
+            let reasons: [UnmatchReason] = [.lowConfidence, .durationMismatch, .versionMismatch, .unplayable]
+            return .unmatched(reason: reasons.first(where: rejected.contains) ?? .noCandidates)
         }
-        if lhs == rhs {
-            return 1.0
-        }
-        let maxLength = max(lhs.count, rhs.count)
-        guard maxLength <= 160 else {
-            return 0
-        }
-        let lhsChars = Array(lhs)
-        let rhsChars = Array(rhs)
-        var previousRow = Array(0...rhsChars.count)
-        for i in 0..<lhsChars.count {
-            var currentRow = [i + 1]
-            currentRow.reserveCapacity(rhsChars.count + 1)
-            for j in 0..<rhsChars.count {
-                let substitutionCost = lhsChars[i] == rhsChars[j] ? 0 : 1
-                let value = min(
-                    previousRow[j + 1] + 1,
-                    currentRow[j] + 1,
-                    previousRow[j] + substitutionCost
-                )
-                currentRow.append(value)
-            }
-            previousRow = currentRow
-        }
-        return 1.0 - Double(previousRow.last ?? maxLength) / Double(maxLength)
-    }
-
-    private static func computeArtistScore(
-        primarySource: String,
-        sourceTokens: Set<String>,
-        candidateTokens: Set<String>
-    ) -> Double {
-        guard !sourceTokens.isEmpty && !candidateTokens.isEmpty else {
-            return 0
-        }
-        if sourceTokens == candidateTokens || candidateTokens.isSubset(of: sourceTokens) {
-            return 1.0
-        }
-        var sourceOverlap = 0.0
-        for sourceToken in sourceTokens {
-            sourceOverlap += bestTokenMatch(sourceToken, in: candidateTokens)
-        }
-        var candOverlap = 0.0
-        for candToken in candidateTokens {
-            candOverlap += bestTokenMatch(candToken, in: sourceTokens)
-        }
-        var score = max(
-            sourceOverlap / Double(sourceTokens.count),
-            candOverlap / Double(candidateTokens.count)
-        )
-        // 主唱/第一歌手命中时至少给 0.85，避免合作曲因署名人数量差异被误拒。
-        if !primarySource.isEmpty && bestTokenMatch(primarySource, in: candidateTokens) >= 0.85 {
-            score = max(score, 0.85)
-        }
-        return min(1.0, score)
-    }
-
-    private static func bestTokenMatch(_ target: String, in pool: Set<String>) -> Double {
-        var best = 0.0
-        for candidate in pool {
-            if target == candidate {
-                return 1.0
-            }
-            if min(target.count, candidate.count) >= 4 {
-                let similarity = stringSimilarity(target, candidate)
-                if similarity >= 0.85 {
-                    best = max(best, similarity)
-                }
-            }
-        }
-        return best
+        let confidence: MatchConfidence = rank.importScore >= highConfidenceThreshold ? .high : .medium
+        return .matched(winner, confidence: confidence, score: rank.importScore)
     }
 
     private static func extractAnnotatedSections(from lowerTitle: String) -> [String] {
@@ -739,19 +423,6 @@ enum TrackMatcher {
             }
         }
         return sections
-    }
-
-    private static func isCJKScalar(_ scalar: UnicodeScalar) -> Bool {
-        switch scalar.value {
-        case 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xAC00...0xD7AF, 0xF900...0xFAFF:
-            return true
-        default:
-            return false
-        }
-    }
-
-    private static func isASCIILatinScalar(_ scalar: UnicodeScalar) -> Bool {
-        return (0x41...0x5A).contains(scalar.value) || (0x61...0x7A).contains(scalar.value)
     }
 
     private static func sanitizeQueryText(_ value: String) -> String {
@@ -795,5 +466,289 @@ enum TrackMatcher {
             return pair.0
         }
         return value
+    }
+}
+
+// Both lookup directions compare complete recording metadata. Provider-specific
+// query generation and access to the network stay outside the comparison.
+extension TrackMatcher {
+    struct Title: Hashable {
+        let original: String
+        let cleaned: String
+        let key: String
+        let translations: [String]
+
+        init(_ name: String) {
+            original = name.precomposedStringWithCompatibilityMapping
+            let simplified = original.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? original
+            let stripped = simplified.replacingOccurrences(
+                of: #"(?i)\s*[(\[【](?:[^)\]】]*(?:同人曲|印象曲|original soundtrack)|original ver\.?|monster siren records)\s*[)\]】]"#,
+                with: "", options: .regularExpression)
+            cleaned = TrackMatcher.coreTitle(stripped.isEmpty ? simplified : stripped)
+                .replacingOccurrences(of: #"(?i)\bpt\.?\s*(?=\d)"#, with: "Part ", options: .regularExpression)
+                .replacingOccurrences(of: #"(?i)\bver\.?(?=\s*[\])】])"#, with: "Version", options: .regularExpression)
+            key = Self.normalize(cleaned)
+            if stripped != simplified, simplified.localizedCaseInsensitiveContains("original soundtrack"),
+               let separator = cleaned.firstIndex(of: ":") {
+                let track = cleaned[cleaned.index(after: separator)...].trimmingCharacters(in: .whitespaces)
+                translations = track.count >= 3 ? [track] : []
+            } else {
+                translations = Self.pairedNames(cleaned)
+            }
+        }
+
+        static func normalize(_ name: String) -> String {
+            let normalized = TrackMatcher.normalizeKey(name)
+            return normalized.isEmpty ? name : normalized
+        }
+
+        // Preserve numbered movements and parenthetical qualifiers in the original.
+        // Only search queries may drop qualifiers with bareTitle.
+        private static func pairedNames(_ name: String) -> [String] {
+            guard name.range(of: #"\p{Han}.*\p{Han}"#, options: .regularExpression) != nil,
+                  name.range(of: #"[a-zA-Z]"#, options: .regularExpression) != nil else { return [] }
+            let patterns = [
+                #"^(.*?\p{Han}.*?\p{Han}.*?)\s+(?:[-–—]\s+)?([a-zA-Z].*)$"#,
+                #"^(.+?)\s*\(([^()]+)\)$"#,
+                #"^(.+?)\s+[-–—]\s+(\p{Han}.*)$"#
+            ]
+            for pattern in patterns {
+                guard let match = try? NSRegularExpression(pattern: pattern)
+                    .firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+                      let first = Range(match.range(at: 1), in: name),
+                      let second = Range(match.range(at: 2), in: name) else { continue }
+                let a = String(name[first]), b = String(name[second])
+                let (east, west) = a.range(of: #"\p{Han}"#, options: .regularExpression) == nil ? (b, a) : (a, b)
+                guard east.range(of: #"\p{Han}.*\p{Han}"#, options: .regularExpression) != nil,
+                      !east.hasSuffix("版"), east.range(of: #"\p{Han}.*[a-zA-Z]"#, options: .regularExpression) == nil,
+                      west.range(of: #"\p{Han}"#, options: .regularExpression) == nil,
+                      west.range(of: #"(?i)\b(?:ver|version|edit|edition|mix|part|vol|feat|live|remix|piano|instrumental|acoustic|cover|demo|karaoke|unplugged|remaster(?:ed)?)\b"#,
+                                 options: .regularExpression) == nil,
+                      TrackMatcher.normalizeKey(west).count >= 3 else { continue }
+                return [east, west]
+            }
+            return []
+        }
+    }
+
+    struct Recording: Hashable {
+        let title: Title
+        let artist: String
+        let billing: [String]
+        let artists: [String]
+        let album: String
+        let duration: Double
+        let aliases: [String]
+
+        init(_ source: SourceTrack) {
+            self.init(title: source.title, artists: source.artists, album: source.album,
+                      duration: Double(source.durationMs), aliases: source.aliases, artistAliases: source.artistAliases)
+        }
+
+        init(_ candidate: CatalogCandidate) {
+            self.init(title: candidate.title, artists: [candidate.artistName], album: candidate.albumTitle,
+                      duration: Double(candidate.durationMs))
+        }
+
+        init(title: String, artists: [String], album: String, duration: Double,
+             aliases: [String] = [], display: String = "", artistAliases: [String] = []) {
+            self.title = Title(title.trimmingCharacters(in: .whitespacesAndNewlines))
+            self.aliases = aliases
+            self.artist = display.isEmpty ? artists.first ?? "" : display
+            self.billing = artists.isEmpty ? [display] : artists
+            self.artists = artists + [display] + artistAliases
+            self.album = album
+            self.duration = duration
+        }
+
+        func sameVersion(as other: Recording) -> Bool {
+            versions == other.versions && edition == other.edition
+        }
+
+        var artistKeys: Set<String> {
+            // Treat a cast credit as a singer alias, without changing the displayed name.
+            let credits = artists.map {
+                $0.precomposedStringWithCompatibilityMapping
+                    .replacingOccurrences(of: #"(?i)([(\[【])\s*(?:c\.?v|vo|vocal)[.:\s]+"#,
+                                          with: "$1", options: .regularExpression)
+                    .replacingOccurrences(of: #"^(\p{Han}{2,})_([a-zA-Z]{3,})$"#,
+                                          with: "$1 ($2)", options: .regularExpression)
+            }
+            var keys = TrackMatcher.artistTokens(from: credits)
+            if keys.contains("monstersirenrecords") { keys.insert("塞壬唱片msr") }
+            for key in keys where key.range(of: #"^[\p{Katakana}\p{Hiragana}ー]{3,}$"#, options: .regularExpression) != nil {
+                if let latin = key.applyingTransform(.toLatin, reverse: false) {
+                    let token = TrackMatcher.normalizeKey(latin)
+                    if !token.isEmpty { keys.insert(token) }
+                }
+            }
+            return keys.union(guests)
+        }
+
+        // Use the actual billing, not aliases, guests or both names of a character/CV
+        // pair, when deciding whether two disjoint artist lists could be translations.
+        var creditedArtists: Set<String> {
+            TrackMatcher.artistTokens(from: billing.map {
+                $0.precomposedStringWithCompatibilityMapping.replacingOccurrences(
+                    of: #"[(\[【][^)\]】]*[)\]】]"#, with: "", options: .regularExpression)
+            })
+        }
+
+        var albumKey: String {
+            let name = album.precomposedStringWithCompatibilityMapping
+                .replacingOccurrences(of: #"(?i)\s*(?:-\s*EP$|(?:【通常盤】)?\s+歌[:：].+$)"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(?i)(\d+)(?:st|nd|rd|th)\s+season"#, with: "第$1期", options: .regularExpression)
+            return Title.normalize(TrackMatcher.coreTitle(name))
+        }
+
+        // Many releases omit guests entirely. A different explicit guest list is
+        // stronger evidence than a shared label or producer.
+        var guests: Set<String> {
+            TrackMatcher.artistTokens(from: TrackMatcher.extractFeaturedArtists(from: title.original))
+        }
+
+        var versions: Set<VersionTag> {
+            var tags = TrackMatcher.extractVersionTags(from: title.original).union(TrackMatcher.extractVersionTags(from: album))
+            if album.range(of: #"(?i)^live(?:\s+(?:at|in|from)\b|$)"#, options: .regularExpression) != nil {
+                tags.insert(.live)
+            }
+            let name = title.original
+            for (pattern, tag) in [(#"\blive\s+(?:at|in|from)\b"#, VersionTag.live),
+                                   (#"\bremix\s+by\b"#, .remix),
+                                   (#"\bpiano\s+solo\b|[(\[]piano[)\]]"#, .pianoOrOrchestral),
+                                   (#"\bacoustic\s+session\b"#, .acoustic)] {
+                if name.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil {
+                    tags.insert(tag)
+                }
+            }
+            return tags
+        }
+
+        var edition: Set<String> {
+            let text = TrackMatcher.toSimplified(title.original).replacingOccurrences(of: "’", with: "'")
+            var markers = Set(["国语", "粤语", "日语版", "中文版", "英文版", "重录", "taylor's version", "radio edit",
+                        "chinese ver", "japanese ver", "english ver", "rerecord", "re-record"]
+                .filter { text.contains($0) })
+            for label in ["explicit", "clean"] {
+                if text.range(of: #"[(\[【]\s*"# + label + #"\s*[)\]】]|[-–—]\s*"# + label + #"$"#,
+                              options: .regularExpression) != nil {
+                    markers.insert(label)
+                }
+            }
+            return markers
+        }
+    }
+
+    struct Rank {
+        // 5/4 = full title and all/some artists, 3 = declared alias,
+        // 2 = inferred translation, 1 = cross-script album fallback.
+        let tier: Int
+        let album: Bool
+        let delta: Double
+        let inferredTitle: String?
+        let remasterMismatch: Bool
+
+        // Lower-confidence cross-script matches wait for the remaining search queries.
+        var importScore: Double {
+            let score: Double
+            switch tier {
+            case 5: score = 1
+            case 4: score = 0.95
+            case 3: score = 0.90
+            case 2: score = highConfidenceThreshold
+            default: score = autoAcceptThreshold
+            }
+            return remasterMismatch ? max(autoAcceptThreshold, score - 0.03) : score
+        }
+
+        func precedes(_ other: Rank) -> Bool {
+            if tier != other.tier { return tier > other.tier }
+            if (delta <= 100) != (other.delta <= 100) { return delta <= 100 }
+            if remasterMismatch != other.remasterMismatch { return !remasterMismatch }
+            if album != other.album { return album }
+            return delta < other.delta
+        }
+    }
+
+    static func rank(_ source: Recording, _ candidate: Recording,
+                     fromArtistQuery: Bool = false) -> Result<Rank, UnmatchReason> {
+        let duration = candidate.duration
+        let timed = source.duration > 0 && duration > 0
+        let delta = timed ? abs(source.duration - duration) : Double.infinity
+        guard !timed || delta <= 4000 else { return .failure(.durationMismatch) }
+
+        let a = source.title, b = candidate.title
+        guard !a.key.isEmpty, !b.key.isEmpty else { return .failure(.lowConfidence) }
+        let direct = a.key == b.key || Title.normalize(a.original) == Title.normalize(b.original)
+        let declared = !direct && (candidate.aliases.contains { Title($0).key == a.key } ||
+                                   source.aliases.contains { Title($0).key == b.key })
+        let inferred = !direct && !declared
+        if inferred {
+            let translated = delta <= 100 && (
+                b.translations.contains { Title.normalize($0) == a.key } ||
+                a.translations.contains { Title.normalize($0) == b.key }
+            )
+            if !translated {
+                // Diagnose an appended version tag without scanning the title and
+                // album of every unrelated search result for version keywords.
+                if (a.key.hasPrefix(b.key) || b.key.hasPrefix(a.key)) && !source.sameVersion(as: candidate) {
+                    return .failure(.versionMismatch)
+                }
+                return .failure(.lowConfidence)
+            }
+        }
+        guard source.sameVersion(as: candidate) else { return .failure(.versionMismatch) }
+
+        func accepted(_ tier: Int, album: Bool) -> Result<Rank, UnmatchReason> {
+            .success(Rank(tier: tier, album: album, delta: delta, inferredTitle: inferred ? b.key : nil,
+                          remasterMismatch: isRemastered(a.original) != isRemastered(b.original)))
+        }
+
+        let lhs = source.artistKeys, rhs = candidate.artistKeys
+        let album = source.albumKey
+        // A self-titled single adds no independent evidence for a common title.
+        let otherAlbum = candidate.albumKey
+        let sameAlbum = !album.isEmpty && album == otherAlbum
+        let distinctAlbum = sameAlbum && album != a.key && album != b.key
+        let guests = source.guests, otherGuests = candidate.guests
+        if !guests.isEmpty && !otherGuests.isEmpty && guests.isDisjoint(with: otherGuests) { return .failure(.lowConfidence) }
+        if !lhs.isDisjoint(with: rhs) {
+            if !guests.isEmpty || !otherGuests.isEmpty {
+                // A guest on one title can also be listed as a regular artist on either side.
+                let featured = guests.union(otherGuests)
+                let left = lhs.subtracting(featured), right = rhs.subtracting(featured)
+                guard !left.isDisjoint(with: right) else { return .failure(.lowConfidence) }
+                let missingGuest = guests.isEmpty ? otherGuests.isDisjoint(with: lhs) : guests.isDisjoint(with: rhs)
+                if missingGuest && !left.isSubset(of: rhs) && !right.isSubset(of: lhs) { return .failure(.lowConfidence) }
+            }
+            // Aliases improve recall but must never demote an exact billing.
+            let billing = source.creditedArtists
+            let exact = timed && !billing.isEmpty && billing == candidate.creditedArtists
+            let tier = direct ? (exact ? 5 : 4) : (declared ? 3 : 2)
+            return accepted(tier, album: distinctAlbum)
+        }
+
+        func hasCJK(_ name: String) -> Bool {
+            name.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]"#, options: .regularExpression) != nil
+        }
+        guard direct, delta <= 2000 else { return .failure(.lowConfidence) }
+        let left = source.creditedArtists, right = candidate.creditedArtists
+        guard !left.isEmpty, left.count == right.count,
+              (left.allSatisfy(hasCJK) && !right.contains(where: hasCJK)) ||
+              (right.allSatisfy(hasCJK) && !left.contains(where: hasCJK)) else { return .failure(.lowConfidence) }
+        // Apple may return a romanized album (叶惠美 / Ye Hui Mei). Searching by
+        // artist alone is insufficient evidence for a different billed name.
+        if !sameAlbum {
+            guard fromArtistQuery, !album.isEmpty, !otherAlbum.isEmpty,
+                  album != a.key, otherAlbum != b.key,
+                  let lhs = album.applyingTransform(.toLatin, reverse: false),
+                  let rhs = otherAlbum.applyingTransform(.toLatin, reverse: false),
+                  !normalizeKey(lhs).isEmpty, normalizeKey(lhs) == normalizeKey(rhs) else {
+                return .failure(.lowConfidence)
+            }
+        } else if !distinctAlbum {
+            guard delta <= 100, a.key.count >= 6, a.key == b.key else { return .failure(.lowConfidence) }
+        }
+        return accepted(1, album: distinctAlbum)
     }
 }

@@ -346,39 +346,29 @@ void NativeHud::paintModal(double width, bool glass) {
         hits = {};
         m_modalControls = true;
         const bool isSirenTrack = music.player.current.value("provider") == "siren";
-        const QStringList sources = [&] {
-            if (isSirenTrack) {
-                return QStringList{"siren", "netease"};
-            }
-            QStringList values{"auto", "local"};
+        const bool isAppleTrack = music.player.current.value("provider") == "apple";
+        QList<QPair<QString, QString>> sources;
+        auto activeSource = music.player.lyrics.localSource;
+        if (isAppleTrack) {
+            sources = LyricsController::appleSources();
+            activeSource = music.player.lyrics.appleSource;
+        } else if (isSirenTrack) {
+            sources = {{"siren", "塞壬唱片"}, {"netease", "网易云音乐"}};
+            activeSource = music.player.lyrics.sirenSource;
+        } else {
+            sources = {{"auto", "自动（本地优先）"}, {"local", "本地歌词"}};
             const auto &registry = ProviderRegistry::instance();
             for (const auto &id : registry.ids()) {
                 if (id != "local" && registry.capability(id, "lyrics", false)) {
-                    values.append(id);
+                    sources.append({id, registry.name(id)});
                 }
             }
-            return values;
-        }();
-        const QStringList labels = [&] {
-            if (isSirenTrack) {
-                return QStringList{QStringLiteral("塞壬唱片"), QStringLiteral("网易云音乐")};
-            }
-            QStringList values{"自动（本地优先）", "本地歌词"};
-            const auto &registry = ProviderRegistry::instance();
-            for (const auto &id : registry.ids()) {
-                if (id != "local" && registry.capability(id, "lyrics", false)) {
-                    values.append(registry.name(id));
-                }
-            }
-            return values;
-        }();
-        const auto activeSource =
-            isSirenTrack ? music.player.lyrics.sirenSource : music.player.lyrics.localSource;
+        }
         for (int index = 0; index < sources.size(); ++index) {
-            const auto label =
-                (activeSource == sources[index] ? QStringLiteral("✓ ") : QString()) + labels[index];
+            const auto &[id, name] = sources.at(index);
+            const auto label = (activeSource == id ? QStringLiteral("✓ ") : QString()) + name;
             button(label, bounds.x() + 10, bounds.y() + 11 + index * 42, bounds.width() - 20, 42,
-                   "player:lyrics-source:" + sources[index], 15);
+                   "player:lyrics-source:" + id, 15);
         }
         if (PlatformFeatures::ExternalPlugins && isSirenTrack && !lyricsSourceNotice.isEmpty()) {
             limited(lyricsSourceNotice, bounds.x() + 14, bounds.y() + 110, 13, bounds.width() - 28);

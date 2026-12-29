@@ -1,5 +1,6 @@
 #include "ResponsiveHudLayout.h"
 #include "MusicData.h"
+#include "LyricsController.h"
 #include <algorithm>
 #include <cmath>
 
@@ -213,7 +214,13 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
                 "player:lyrics-cantonese"});
         }
         const auto playingProvider = source["playingProvider"].toString(source["provider"].toString());
-        if (m_player.hasTrack && (playingProvider == "local" || playingProvider == "siren")) {
+        if (m_player.hasTrack && playingProvider == "apple") {
+            const auto selected = source["appleLyricSource"].toString("auto");
+            for (const auto &[id, label] : LyricsController::appleSources()) {
+                actions.append({(selected == id ? QStringLiteral("✓ ") : QString()) + label,
+                                "player:lyrics-source:" + id});
+            }
+        } else if (m_player.hasTrack && (playingProvider == "local" || playingProvider == "siren")) {
             actions.append(SongDetailCard::Action{"歌词来源", "player:lyrics-sources"});
         }
     } else if (m_song) {

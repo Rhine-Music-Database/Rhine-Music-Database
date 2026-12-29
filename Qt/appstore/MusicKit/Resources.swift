@@ -185,6 +185,12 @@ extension Dictionary where Key == String, Value == Any {
 // A library ID is private to the current account. Keep both identities when Apple
 // supplies a catalog counterpart, including on tracks nested in library playlists.
 enum Resources {
+    static func artistAliases(in rows: [Object]) -> [String] {
+        rows.flatMap { row in
+            ["alias", "alia", "transNames"].flatMap { row[$0] as? [String] ?? [] }
+        }
+    }
+
     static let types = ["song": "songs", "artist": "artists", "album": "albums", "playlist": "playlists"]
 
     static func identifier(_ value: String) throws -> String {

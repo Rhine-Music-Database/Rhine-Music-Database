@@ -6589,6 +6589,7 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
 bool checkLyricsBrowsing(Host &host, Glyphs &glyphs, const QJsonObject &content, double width) {
     MusicLibrary music(&host, content);
     music.current = song(1);
+    music.current["provider"] = "siren";
     music.player.current = music.current;
     music.player.state = QJsonObject{{"seekable", true}};
     const QJsonArray lines{QJsonObject{{"text", "当前测试句"}, {"startMs", 0}},
@@ -6636,7 +6637,11 @@ bool checkLyricsBrowsing(Host &host, Glyphs &glyphs, const QJsonObject &content,
         music.player.lyrics.index = 0;
         hud.draw(frame, width, 50.3);
     } else {
-        if (follow["label"] != "回到当前句") {
+        const auto source = hudHitRect(getHit(hud.hits, "player:lyrics-sources"));
+        const auto offset = hudHitRect(getHit(hud.hits, "player:lyrics-offset"));
+        if (follow["label"] != "回到当前句" || source.isEmpty() || offset.isEmpty() ||
+            source.intersects(hudHitRect(follow)) || source.intersects(offset)) {
+            qCritical() << "Lyrics buttons overlap or missing" << width << offset << source << hudHitRect(follow);
             return false;
         }
         hud.action(follow["action"].toString());
@@ -9596,6 +9601,39 @@ bool checkSongComments(const QString &root, Glyphs &glyphs, const QJsonObject &c
 }
 
 namespace {
+// Community plugins can legally use "apple". The MusicKit-specific contract must stay private.
+bool checkAppleNamedPlugin(const QString &root, const QJsonObject &content) {
+    auto &registry = ProviderRegistry::instance();
+    const auto saved = registry;
+    const auto restore = qScopeGuard([&] { registry = saved; });
+    const QJsonObject manifest{{"id", "apple"}, {"display", QJsonObject{{"name", "Test Provider"}}},
+                               {"capabilities", QJsonObject{}},
+                               {"operations", QJsonObject{{"wiki", true}, {"comments", true}}}};
+    QJsonArray wikiArgs;
+    Host host(root, true);
+    host.interval = 1;
+    registry.load(root, {QJsonObject{{"manifest", manifest}}});
+    host.fixture = [&](QString route, QJsonObject params) {
+        if (route == "/native/apple/wiki") {
+            wikiArgs = params["args"].toArray();
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", "wiki"}}}};
+    };
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "apple";
+    music.current = MusicData::item("song", "42", "Test", "Singer", "apple");
+    music.loadSongWiki();
+    music.comments.load(music.current, true);
+    QElapsedTimer timer;
+    timer.start();
+    while (wikiArgs.isEmpty() && timer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+    }
+    return wikiArgs == QJsonArray{"42"} && music.comments.sourceName == "Test Provider" &&
+           !LyricsController::canSelectSource("apple");
+}
+
 /** 固定回包覆盖塞壬匹配、热门/最新分页、楼层展开与去重，不访问网络。 */
 bool checkCommentsController(const QString &root) {
     const auto provider = CommentsController::commentsProvider("siren");
@@ -16115,6 +16153,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));
     ok &= record("desktop lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1920));
+    ok &= record("square lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1080));
+    ok &= record("narrow lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1120));
+    ok &= record("community apple plugin", checkAppleNamedPlugin(root, content));
     ok &= record("compact lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 393. * 1080 / 852));
     ok &= record("desktop untimed Cantonese lyrics", checkUntimedCantoneseHud(root, glyphs, content, 1920));
     ok &= record("compact untimed Cantonese lyrics",
