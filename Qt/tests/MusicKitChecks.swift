@@ -1250,7 +1250,53 @@ struct MusicKitChecks {
         )
         let remasterScore = TrackMatcher.evaluate(source: remasterSource, candidate: remasterCand).score
         let plainScore = TrackMatcher.evaluate(source: remasterSource, candidate: plainCand).score
-        precondition(remasterScore >= TrackMatcher.autoAcceptThreshold && plainScore >= remasterScore)
+        precondition(remasterScore >= TrackMatcher.autoAcceptThreshold && plainScore > remasterScore)
+
+        // 导入和歌词查找使用相同的录音边界。检索词中包含歌手不能证明候选由其演唱。
+        func imported(_ title: String, _ artist: String = "Group", delta: Int = 0,
+                      album: String = "Archive", id: String = "candidate") -> CatalogCandidate {
+            CatalogCandidate(catalogId: id, title: title, artistName: artist, albumTitle: album,
+                             durationMs: 180000 + delta, fromArtistQuery: true)
+        }
+        func source(_ title: String, _ artists: [String] = ["Group"]) -> SourceTrack {
+            SourceTrack(title: title, artists: artists, album: "Archive", durationMs: 180000)
+        }
+        let wind = source("晚风")
+        for wrong in [imported("晚风 Live at Shanghai"), imported("晚风 (Piano Solo)"),
+                      imported("晚风 Another Remix by DJ"), imported("晚风", album: "Live at the Hall"),
+                      imported("晚风", "Unrelated"), imported("晚风", delta: 4001),
+                      imported("晚风 Evening Wind", delta: 101), imported("晚风 (其二)")] {
+            precondition(TrackMatcher.evaluate(source: wind, candidate: wrong).rejectReason != nil, wrong.title)
+        }
+        let guest = source("Rain (feat. Guest)", ["First", "Guest"])
+        precondition(TrackMatcher.evaluate(source: guest, candidate: imported("Rain", "Second & Guest")).rejectReason != nil)
+        precondition(TrackMatcher.evaluate(source: guest, candidate: imported("Rain", "First & Guest")).rejectReason == nil)
+        precondition(TrackMatcher.evaluate(source: source("City (Clean)"),
+                                           candidate: imported("City (Explicit)")).rejectReason == .versionMismatch)
+        precondition(TrackMatcher.evaluate(source: source("Flight, Pt. 2"),
+                                           candidate: imported("Flight Part.2")).rejectReason == nil)
+        precondition(TrackMatcher.evaluate(source: source("Song", ["小夏"]),
+                                           candidate: imported("Song", "角色（CV：小夏）")).rejectReason == nil)
+        precondition(TrackMatcher.evaluate(source: source("Song", ["ミツキヨ"]),
+                                           candidate: imported("Song", "Mitsukiyo")).rejectReason == nil)
+        let aliased = SourceTrack(title: "Night", aliases: ["夜曲"], artists: ["Group"], durationMs: 180000)
+        precondition(TrackMatcher.evaluate(source: aliased, candidate: imported("夜曲")).rejectReason == nil)
+        let artistAlias = try PlaylistOutParser.parseResponse(Data(#"""
+            {"name":"Aliases","tracks":[{"name":"Song","artists":[{"name":"小夏","alias":["Summer"]}]}]}
+            """#.utf8)).tracks[0]
+        precondition(artistAlias.artists == ["小夏"])
+        precondition(TrackMatcher.evaluate(source: artistAlias, candidate: imported("Song", "Summer")).rejectReason == nil)
+        let translations = [imported("晚风 Evening Wind", id: "a"), imported("晚风 Other Wind", id: "b")]
+        guard case .unmatched = TrackMatcher.bestMatch(for: wind, among: translations) else {
+            preconditionFailure("Ambiguous translations should not be written to a playlist")
+        }
+        let ranked = translations + [imported("晚风", delta: 3900, album: "Other", id: "far"),
+                                     imported("晚风", delta: 10, id: "exact")]
+        guard case .matched(let best, _, _) = TrackMatcher.bestMatch(for: wind, among: ranked),
+              best.catalogId == "exact" else { preconditionFailure("Prefer direct, close matches") }
+        let editions = ["City (Clean)", "City (Explicit)"]
+        precondition(PlaylistImporter.deduplicateSourceTracks(editions.map { source($0) }).unique.count == 2)
+        precondition(PlaylistImporter.deduplicateMatchedCandidates(editions.map { imported($0, id: $0) }).unique.count == 2)
 
         // 5. ISRC 快速通道、单次查询容错、三层去重与空目标不建歌单。
         struct FakeImportBackend: PlaylistImportBackend {
@@ -1364,6 +1410,27 @@ struct MusicKitChecks {
             var createCallCount = 0
         }
         let recorder = OrderRecorder()
+
+        let importBackend = FakeImportBackend(
+            isrcByCode: ["TEST": [CatalogCandidate(catalogId: "wrong-isrc-version", title: "City (Clean)",
+                                                   artistName: "Group", isrc: "TEST")]],
+            catalogByQuery: ["City Group": [imported("City (Explicit)", id: "explicit")],
+                             "晚风 Group": [imported("晚风", "Other", id: "unrelated")],
+                             "晚风": [imported("晚风", id: "wind")],
+                             "Rain First": [imported("Rain", "Second & Guest", id: "other-lead")]],
+            failQueries: [], existing: ExistingTrackIndex(),
+            recordFavorites: { _ in preconditionFailure() },
+            recordCreate: { _, ids in recorder.createdIDs = ids },
+            recordAppend: { _, _ in preconditionFailure() }
+        )
+        let city = SourceTrack(title: "City (Explicit)", artists: ["Group"], durationMs: 180000, isrc: "TEST")
+        let checked = try await PlaylistImporter.run(
+            playlist: ParsedPlaylist(playlistId: "versions", name: "录音", declaredTrackCount: 3,
+                                     tracks: [city, wind, guest], isTruncated: false),
+            target: .newPlaylist(name: "录音", description: ""), backend: importBackend)
+        precondition(recorder.createdIDs == ["explicit", "wind"] && checked.unmatched.map(\.track) == [guest])
+        recorder.createCallCount = 0
+        recorder.createdIDs = []
 
         let fakeBackend = FakeImportBackend(
             isrcByCode: ["TWK970300103": [candA]],

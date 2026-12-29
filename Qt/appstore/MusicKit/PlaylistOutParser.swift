@@ -6,6 +6,7 @@ struct SourceTrack: Equatable, Sendable {
     let title: String
     let aliases: [String]
     let artists: [String]
+    let artistAliases: [String]
     let album: String
     let durationMs: Int
     let isrc: String
@@ -15,6 +16,7 @@ struct SourceTrack: Equatable, Sendable {
         title: String,
         aliases: [String] = [],
         artists: [String] = [],
+        artistAliases: [String] = [],
         album: String = "",
         durationMs: Int = 0,
         isrc: String = ""
@@ -23,6 +25,7 @@ struct SourceTrack: Equatable, Sendable {
         self.title = title
         self.aliases = aliases
         self.artists = artists
+        self.artistAliases = artistAliases
         self.album = album
         self.durationMs = max(0, durationMs)
         self.isrc = isrc
@@ -335,6 +338,7 @@ enum PlaylistOutParser {
             title: title,
             aliases: aliases,
             artists: artists,
+            artistAliases: Resources.artistAliases(in: row["artists"] as? [Object] ?? []),
             album: album,
             durationMs: max(0, durationMs),
             isrc: isrc

@@ -33,249 +33,10 @@ actor NeteaseSong {
         self.get = get
     }
 
-    // Playlist import can search arbitrary fragments. A lyric timestamp needs a complete
-    // title on at least one side, even when the service appended a translation.
-    private struct Title: Hashable {
-        let original: String
-        let cleaned: String
-        let key: String
-        let translations: [String]
+    private typealias Recording = TrackMatcher.Recording
 
-        init(_ name: String) {
-            original = name.precomposedStringWithCompatibilityMapping
-            let simplified = original.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? original
-            let stripped = simplified.replacingOccurrences(
-                of: #"(?i)\s*[(\[【](?:[^)\]】]*(?:同人曲|印象曲|original soundtrack)|original ver\.?|monster siren records)\s*[)\]】]"#,
-                with: "", options: .regularExpression)
-            cleaned = TrackMatcher.coreTitle(stripped.isEmpty ? simplified : stripped)
-                .replacingOccurrences(of: #"(?i)\bpt\.?\s*(?=\d)"#, with: "Part ", options: .regularExpression)
-                .replacingOccurrences(of: #"(?i)\bver\.?(?=\s*[\])】])"#, with: "Version", options: .regularExpression)
-            key = Self.normalize(cleaned)
-            if stripped != simplified, simplified.localizedCaseInsensitiveContains("original soundtrack"),
-               let separator = cleaned.firstIndex(of: ":") {
-                let track = cleaned[cleaned.index(after: separator)...].trimmingCharacters(in: .whitespaces)
-                translations = track.count >= 3 ? [track] : []
-            } else {
-                translations = Self.pairedNames(cleaned)
-            }
-        }
-
-        static func normalize(_ name: String) -> String {
-            let normalized = TrackMatcher.normalizeKey(name)
-            return normalized.isEmpty ? name : normalized
-        }
-
-        // Preserve numbered movements and parenthetical qualifiers in the original.
-        // bareTitle/bilingualTitleParts would discard them or match just one fragment.
-        private static func pairedNames(_ name: String) -> [String] {
-            guard name.range(of: #"\p{Han}.*\p{Han}"#, options: .regularExpression) != nil,
-                  name.range(of: #"[a-zA-Z]"#, options: .regularExpression) != nil else { return [] }
-            let patterns = [
-                #"^(.*?\p{Han}.*?\p{Han}.*?)\s+(?:[-–—]\s+)?([a-zA-Z].*)$"#,
-                #"^(.+?)\s*\(([^()]+)\)$"#,
-                #"^(.+?)\s+[-–—]\s+(\p{Han}.*)$"#
-            ]
-            for pattern in patterns {
-                guard let match = try? NSRegularExpression(pattern: pattern)
-                    .firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
-                      let first = Range(match.range(at: 1), in: name),
-                      let second = Range(match.range(at: 2), in: name) else { continue }
-                let a = String(name[first]), b = String(name[second])
-                let (east, west) = a.range(of: #"\p{Han}"#, options: .regularExpression) == nil ? (b, a) : (a, b)
-                guard east.range(of: #"\p{Han}.*\p{Han}"#, options: .regularExpression) != nil,
-                      !east.hasSuffix("版"), east.range(of: #"\p{Han}.*[a-zA-Z]"#, options: .regularExpression) == nil,
-                      west.range(of: #"\p{Han}"#, options: .regularExpression) == nil,
-                      west.range(of: #"(?i)\b(?:ver|version|edit|edition|mix|part|vol|feat|live|remix|piano|instrumental|acoustic|cover|demo|karaoke|unplugged|remaster(?:ed)?)\b"#,
-                                 options: .regularExpression) == nil,
-                      TrackMatcher.normalizeKey(west).count >= 3 else { continue }
-                return [east, west]
-            }
-            return []
-        }
-    }
-
-    private struct Recording: Hashable {
-        let title: Title
-        let artist: String
-        let billing: [String]
-        let artists: [String]
-        let album: String
-        let duration: Double
-
-        init(_ song: Object) {
-            title = Title((song.text("title").isEmpty ? song.text("name") : song.text("title"))
-                .trimmingCharacters(in: .whitespacesAndNewlines))
-            let rows = song["artists"] as? [Object] ?? song["ar"] as? [Object] ?? []
-            let names = rows.map { $0.text("name") }.filter { !$0.isEmpty }
-            let display = song.text("artist").trimmingCharacters(in: .whitespacesAndNewlines)
-            artist = display.isEmpty ? names.first ?? "" : display
-            billing = names.isEmpty ? [display] : names
-            artists = names + [display] + rows.flatMap { row in
-                ["alias", "alia", "transNames"].flatMap { row[$0] as? [String] ?? [] }
-            }
-            album = song.object("album")["name"] as? String ?? song.object("al")["name"] as? String ?? song.text("album")
-            duration = Self.milliseconds(song)
-        }
-
-        static func milliseconds(_ song: Object) -> Double {
-            ((song["duration"] ?? song["dt"]) as? NSNumber)?.doubleValue ?? 0
-        }
-
-        var queries: [String] {
-            let name = title.original
-            guard !name.isEmpty, name.count <= 300, artist.count <= 300 else { return [] }
-            let primary = (artists.first(where: { !$0.isEmpty }) ?? artist)
-                .components(separatedBy: " & ").first ?? artist
-            var result = [String]()
-            for query in ["\(name) \(artist)", "\(title.cleaned) \(primary)", title.cleaned] + title.translations + [name] {
-                let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !q.isEmpty && q.count <= 601 && !result.contains(q) { result.append(q) }
-                if result.count == 4 { break }
-            }
-            return result
-        }
-
-        var artistKeys: Set<String> {
-            // Treat a cast credit as a singer alias, without changing the displayed name.
-            let credits = artists.map {
-                $0.precomposedStringWithCompatibilityMapping
-                    .replacingOccurrences(of: #"(?i)([(\[【])\s*(?:c\.?v|vo|vocal)[.:\s]+"#,
-                                          with: "$1", options: .regularExpression)
-                    .replacingOccurrences(of: #"^(\p{Han}{2,})_([a-zA-Z]{3,})$"#,
-                                          with: "$1 ($2)", options: .regularExpression)
-            }
-            var keys = TrackMatcher.artistTokens(from: credits)
-            if keys.contains("monstersirenrecords") { keys.insert("塞壬唱片msr") }
-            for key in keys where key.range(of: #"^[\p{Katakana}\p{Hiragana}ー]{3,}$"#, options: .regularExpression) != nil {
-                if let latin = key.applyingTransform(.toLatin, reverse: false) {
-                    let token = TrackMatcher.normalizeKey(latin)
-                    if !token.isEmpty { keys.insert(token) }
-                }
-            }
-            return keys.union(guests)
-        }
-
-        // Use the actual billing, not aliases, guests or both names of a character/CV
-        // pair, when deciding whether two disjoint artist lists could be translations.
-        var creditedArtists: Set<String> {
-            TrackMatcher.artistTokens(from: billing.map {
-                $0.precomposedStringWithCompatibilityMapping.replacingOccurrences(
-                    of: #"[(\[【][^)\]】]*[)\]】]"#, with: "", options: .regularExpression)
-            })
-        }
-
-        var albumKey: String {
-            let name = album.precomposedStringWithCompatibilityMapping
-                .replacingOccurrences(of: #"(?i)\s*(?:-\s*EP$|(?:【通常盤】)?\s+歌[:：].+$)"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?i)(\d+)(?:st|nd|rd|th)\s+season"#, with: "第$1期", options: .regularExpression)
-            return Title.normalize(TrackMatcher.coreTitle(name))
-        }
-
-        // Many releases omit guests entirely. A different explicit guest list is
-        // stronger evidence than a shared label or producer.
-        var guests: Set<String> {
-            TrackMatcher.artistTokens(from: TrackMatcher.extractFeaturedArtists(from: title.original))
-        }
-
-        var versions: Set<VersionTag> {
-            var tags = TrackMatcher.extractVersionTags(from: title.original).union(TrackMatcher.extractVersionTags(from: album))
-            if album.range(of: #"(?i)^live(?:\s+(?:at|in|from)\b|$)"#, options: .regularExpression) != nil {
-                tags.insert(.live)
-            }
-            let name = title.original
-            for (pattern, tag) in [(#"\blive\s+(?:at|in|from)\b"#, VersionTag.live),
-                                   (#"\bremix\s+by\b"#, .remix),
-                                   (#"\bpiano\s+solo\b|[(\[]piano[)\]]"#, .pianoOrOrchestral),
-                                   (#"\bacoustic\s+session\b"#, .acoustic)] {
-                if name.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil {
-                    tags.insert(tag)
-                }
-            }
-            return tags
-        }
-
-        var edition: Set<String> {
-            let text = TrackMatcher.toSimplified(title.original).replacingOccurrences(of: "’", with: "'")
-            var markers = Set(["国语", "粤语", "日语版", "中文版", "英文版", "重录", "taylor's version", "radio edit",
-                        "chinese ver", "japanese ver", "english ver", "rerecord", "re-record"]
-                .filter { text.contains($0) })
-            for label in ["explicit", "clean"] {
-                if text.range(of: #"[(\[【]\s*"# + label + #"\s*[)\]】]|[-–—]\s*"# + label + #"$"#,
-                              options: .regularExpression) != nil {
-                    markers.insert(label)
-                }
-            }
-            return markers
-        }
-    }
-
-    private struct Rank {
-        // 5/4 = full title and all/some artists, 3 = declared alias,
-        // 2 = inferred translation, 1 = cross-script album fallback.
-        let tier: Int
-        let album: Bool
-        let delta: Double
-        let inferredTitle: String?
-
-        func precedes(_ other: Rank) -> Bool {
-            if tier != other.tier { return tier > other.tier }
-            if (delta <= 100) != (other.delta <= 100) { return delta <= 100 }
-            if album != other.album { return album }
-            return delta < other.delta
-        }
-    }
-
-    private static func rank(_ source: Recording, _ song: Object) -> Rank? {
-        let duration = Recording.milliseconds(song)
-        let timed = source.duration > 0 && duration > 0
-        let delta = timed ? abs(source.duration - duration) : Double.infinity
-        guard !timed || delta <= 4000 else { return nil }
-
-        let candidate = Recording(song)
-        let a = source.title, b = candidate.title
-        guard !a.key.isEmpty, !b.key.isEmpty else { return nil }
-        let direct = a.key == b.key || Title.normalize(a.original) == Title.normalize(b.original)
-        let aliases = ["alias", "transNames", "tns"].flatMap { song[$0] as? [String] ?? [] }
-        let declared = !direct && aliases.contains { Title($0).key == a.key }
-        let inferred = !direct && !declared
-        if inferred {
-            guard delta <= 100, b.translations.contains(where: { Title.normalize($0) == a.key }) ||
-                a.translations.contains(where: { Title.normalize($0) == b.key }) else { return nil }
-        }
-        guard source.versions == candidate.versions, source.edition == candidate.edition else { return nil }
-
-        let lhs = source.artistKeys, rhs = candidate.artistKeys
-        let album = source.albumKey
-        // A self-titled single adds no independent evidence for a common title.
-        let sameAlbum = !album.isEmpty && album == candidate.albumKey
-        let distinctAlbum = sameAlbum && album != a.key && album != b.key
-        let guests = source.guests, otherGuests = candidate.guests
-        if !guests.isEmpty && !otherGuests.isEmpty && guests.isDisjoint(with: otherGuests) { return nil }
-        if !lhs.isDisjoint(with: rhs) {
-            if !guests.isEmpty || !otherGuests.isEmpty {
-                // A guest on one title can also be listed as a regular artist on either side.
-                let featured = guests.union(otherGuests)
-                let left = lhs.subtracting(featured), right = rhs.subtracting(featured)
-                guard !left.isDisjoint(with: right) else { return nil }
-                let missingGuest = guests.isEmpty ? otherGuests.isDisjoint(with: lhs) : guests.isDisjoint(with: rhs)
-                if missingGuest && !left.isSubset(of: rhs) && !right.isSubset(of: lhs) { return nil }
-            }
-            // Aliases improve recall but must never demote an exact billing.
-            let exact = timed && !source.creditedArtists.isEmpty && source.creditedArtists == candidate.creditedArtists
-            let tier = direct ? (exact ? 5 : 4) : (declared ? 3 : 2)
-            return Rank(tier: tier, album: distinctAlbum, delta: delta, inferredTitle: inferred ? b.key : nil)
-        }
-
-        func hasCJK(_ name: String) -> Bool {
-            name.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]"#, options: .regularExpression) != nil
-        }
-        guard direct, sameAlbum, delta <= 2000 else { return nil }
-        guard distinctAlbum || (delta <= 100 && a.key.count >= 6 && a.key == b.key) else { return nil }
-        let left = source.creditedArtists, right = candidate.creditedArtists
-        guard !left.isEmpty, left.count == right.count,
-              (left.allSatisfy(hasCJK) && !right.contains(where: hasCJK)) ||
-              (right.allSatisfy(hasCJK) && !left.contains(where: hasCJK)) else { return nil }
-        return Rank(tier: 1, album: distinctAlbum, delta: delta, inferredTitle: nil)
+    private static func rank(_ source: Recording, _ song: Object) -> TrackMatcher.Rank? {
+        try? TrackMatcher.rank(source, Recording(song)).get()
     }
 
     static func sameRecording(_ track: Object, candidate: Object) -> Bool {
@@ -312,7 +73,7 @@ actor NeteaseSong {
     }
 
     private func search(_ track: Recording, queries: [String], excluding: [String] = []) async throws -> Match {
-        var found = [String: Rank]()
+        var found = [String: TrackMatcher.Rank]()
         var ordered = [String]()
         var inferredTitles = Set<String>()
         var failure: Error?
@@ -528,6 +289,35 @@ actor NeteaseSong {
         let quoted = row["beReplied"] as? [Object] ?? []
         result["inlineReplies"] = quoted.prefix(2).map(item)
         result["replyTo"] = quoted.first?.object("user").text("nickname")
+        return result
+    }
+}
+
+// Translate provider JSON at the network boundary. Playlist import uses typed metadata directly.
+private extension TrackMatcher.Recording {
+    init(_ song: Object) {
+        let rows = song["artists"] as? [Object] ?? song["ar"] as? [Object] ?? []
+        let names = rows.map { $0.text("name") }.filter { !$0.isEmpty }
+        let display = song.text("artist").trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = song.object("album")["name"] as? String ?? song.object("al")["name"] as? String ?? song.text("album")
+        self.init(title: song.text("title").isEmpty ? song.text("name") : song.text("title"),
+                  artists: names, album: album,
+                  duration: ((song["duration"] ?? song["dt"]) as? NSNumber)?.doubleValue ?? 0,
+                  aliases: ["alias", "transNames", "tns"].flatMap { song[$0] as? [String] ?? [] },
+                  display: display, artistAliases: Resources.artistAliases(in: rows))
+    }
+
+    var queries: [String] {
+        let name = title.original
+        guard !name.isEmpty, name.count <= 300, artist.count <= 300 else { return [] }
+        let primary = (artists.first(where: { !$0.isEmpty }) ?? artist)
+            .components(separatedBy: " & ").first ?? artist
+        var result = [String]()
+        for query in ["\(name) \(artist)", "\(title.cleaned) \(primary)", title.cleaned] + title.translations + [name] {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !q.isEmpty && q.count <= 601 && !result.contains(q) { result.append(q) }
+            if result.count == 4 { break }
+        }
         return result
     }
 }
