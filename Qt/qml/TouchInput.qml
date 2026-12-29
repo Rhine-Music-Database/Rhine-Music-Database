@@ -25,7 +25,7 @@ Item {
     DragHandler {
         target: null
         acceptedDevices: PointerDevice.TouchScreen
-        enabled: !tuningInput.track && !root.stage.compactLayout && !root.backend.state.viewer &&
+        enabled: !tuningInput.track && !playlistDrag.pressed && !root.stage.compactLayout && !root.backend.state.viewer &&
             (!root.stage.ios || root.backend.state.archiveTrackList ||
              !!root.backend.state.modal || root.backend.state.mode === "detail")
         xAxis.enabled: false
@@ -36,6 +36,129 @@ Item {
                 const delta = translation.y - previousY;
                 previousY = translation.y;
                 root.backend.wheelInput(centroid.scenePosition.x / root.stage.stageScale, centroid.scenePosition.y / root.stage.stageScale, delta, 0);
+            }
+        }
+    }
+
+    // 手柄独占拖动，按下行正文仍由原列表处理。滚动重绘后按最新可见行计算落点。
+    MouseArea {
+        id: playlistDrag
+        anchors.fill: parent
+        z: 2
+        visible: root.backend.state.playlistSelecting === true
+        preventStealing: true
+        property string source: ""
+        property real originY: 0
+        property bool moving: false
+        readonly property var grips: visible
+            ? root.backend.hits.filter(hit => hit.action.startsWith("playlist:grip:")) : []
+        readonly property real scaleUnit: root.stage.stageScale
+        property real grabOffset: 0
+        property string preview: ""
+
+        function rowAt(py) {
+            const value = py / scaleUnit;
+            return grips.find(hit => value >= hit.y && value < hit.y + hit.height) || null;
+        }
+
+        // 手指按在手柄的上沿或下沿时，仍保持原有抓取点。使用浮起行的中心判断换位。
+        function targetAt(py) {
+            if (!grips.length || !source || source.split(":")[2] !== grips[0].action.split(":")[2])
+                return null;
+            const center = py / scaleUnit - grabOffset;
+            let hit = grips[0];
+            for (let i = 1; i < grips.length; i++) {
+                if (center < (hit.y + hit.height + grips[i].y) / 2)
+                    break;
+                hit = grips[i];
+            }
+            return hit;
+        }
+
+        function updatePreview(py) {
+            const hit = targetAt(py);
+            if (!hit) {
+                cancelDrag();
+                return;
+            }
+            const first = grips[0];
+            const last = grips[grips.length - 1];
+            const center = Math.max(first.y, Math.min(last.y + last.height, py / scaleUnit - grabOffset));
+            const command = source.replace(":grip:", ":drag:") + ":" + hit.action.split(":")[3] +
+                            ":" + center.toFixed(2);
+            if (command !== preview) {
+                preview = command;
+                root.backend.action(command);
+            }
+        }
+
+        onPressed: function(mouse) {
+            const hit = rowAt(mouse.y);
+            const px = mouse.x / scaleUnit;
+            if (!hit || px < hit.x || px >= hit.x + hit.width) {
+                mouse.accepted = false;
+                return;
+            }
+            root.stage.focusInputLayer();
+            root.backend.stopCompactFlick();
+            source = hit.action;
+            originY = mouse.y;
+            grabOffset = mouse.y / scaleUnit - hit.y - hit.height / 2;
+        }
+        onPositionChanged: function(mouse) {
+            if (pressed && source && (moving || Math.abs(mouse.y - originY) >= 5)) {
+                moving = true;
+                updatePreview(mouse.y);
+            }
+        }
+        function cancelDrag() {
+            const wasMoving = moving;
+            moving = false;
+            source = "";
+            preview = "";
+            if (wasMoving)
+                root.backend.action("playlist:cancel-drag");
+        }
+        onCanceled: cancelDrag()
+        onWidthChanged: cancelDrag()
+        onHeightChanged: cancelDrag()
+        onVisibleChanged: cancelDrag()
+        onReleased: function(mouse) {
+            const hit = targetAt(mouse.y);
+            if (!moving || !hit || mouse.y / scaleUnit < grips[0].y ||
+                mouse.y / scaleUnit > grips[grips.length - 1].y + grips[grips.length - 1].height) {
+                cancelDrag();
+                return;
+            }
+            updatePreview(mouse.y);
+            const command = source.replace(":grip:", ":move:") + ":" + hit.action.split(":")[3];
+            moving = false;
+            source = "";
+            preview = "";
+            root.backend.action(command);
+        }
+        Timer {
+            running: playlistDrag.moving && playlistDrag.pressed && playlistDrag.grips.length > 1
+            interval: 40
+            repeat: true
+            onTriggered: {
+                playlistDrag.updatePreview(playlistDrag.mouseY);
+                if (!playlistDrag.moving)
+                    return;
+                const rows = playlistDrag.grips;
+                const first = rows[0];
+                const last = rows[rows.length - 1];
+                const py = playlistDrag.mouseY / playlistDrag.scaleUnit;
+                const edge = 24 / playlistDrag.scaleUnit;
+                let step = 0;
+                if (py < first.y + edge) {
+                    step = 12;
+                } else if (py > last.y + last.height - edge) {
+                    step = -12;
+                }
+                if (step) {
+                    root.backend.wheelInput(first.x, first.y + first.height / 2, step, 0);
+                }
             }
         }
     }

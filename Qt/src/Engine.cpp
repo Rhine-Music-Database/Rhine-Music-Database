@@ -1388,7 +1388,7 @@ void Engine::action(QString value) {
         value.startsWith("mobile:lyrics-") || value == "mobile:archive-begin" ||
         value == "mobile:archive-release" || value.startsWith("mobile:comments-drag:") ||
         value == "mobile:comments-release" || value.startsWith("mobile:discover-scroll");
-    if (!app->hud.compactLayout() || !scrollGesture) {
+    if (!value.startsWith("playlist:drag:") && (!app->hud.compactLayout() || !scrollGesture)) {
         pollMedia();
     }
 #ifdef Q_OS_WIN
