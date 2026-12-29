@@ -407,6 +407,13 @@ void NativeHud::openModal(QString kind, bool returning) {
         m_shortcutSettingsOpen = false;
         m_shortcutSettingsMotion = {};
     }
+    if (kind == "playlist-form") {
+        formFromSaved = m_responsive.compact() && modal == "saved";
+        formOriginalName = formKind == "rename" && m_music->directory
+                               ? m_music->directory->item["title"].toString()
+                               : QString{};
+        formError.clear();
+    }
     const bool opening = modal != kind || closing;
     modal = kind;
     if (lyricsMode) {
@@ -530,6 +537,10 @@ void NativeHud::closeModal() {
         m_host->cancelPluginInstall();
         return;
     }
+    if (modal == "playlist-form" && formFromSaved && m_responsive.compact()) {
+        openModal("saved", true);
+        return;
+    }
     const bool wasOpen = !modal.isEmpty() && !closing;
     m_sortRequest.reset();
     ++m_searchGeneration;
@@ -549,7 +560,7 @@ void NativeHud::closeModal() {
     }
     const bool directNavigation =
         m_responsive.compact() && !desktopSettingsOpen() &&
-        QStringList{"search", "discover", "settings", "tuning", "saved", "quality"}.contains(modal);
+        QStringList{"search", "discover", "settings", "tuning", "saved", "quality", "playlist-form"}.contains(modal);
     motion.set(false, lastTime, reduced || directNavigation);
     if (wasOpen) {
         playSurfaceSound(false);
@@ -884,12 +895,19 @@ void NativeHud::form(QJsonObject fields) {
         fields["captcha"].toString().size() <= 8) {
         m_music->captchaLogin(fields["account"].toString(), fields["captcha"].toString());
     }
-    if (modal == "playlist-form" && fields["name"].isString()) {
+    if (modal == "playlist-form" && !closing && !m_music->writeLoading && fields["name"].isString()) {
+        formError.clear();
         const QPointer<NativeHud> owner(this);
         const auto token = m_searchGeneration;
         m_music->playlistForm(formKind, fields["name"].toString(), formPID, [owner, token](bool ok) {
-            if (ok && owner && owner->m_searchGeneration == token && owner->modal == "playlist-form") {
+            if (!owner || owner->m_searchGeneration != token || owner->modal != "playlist-form") {
+                return;
+            }
+            if (ok) {
                 owner->closeModal();
+            } else {
+                owner->formError = owner->m_music->status;
+                owner->m_host->invalidate();
             }
         });
     }

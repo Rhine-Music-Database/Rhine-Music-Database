@@ -48,6 +48,11 @@ Item {
     readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
     readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
+    readonly property bool playlistForm: rhine.state.modal === "playlist-form"
+    readonly property bool playlistPage: compactLayout && playlistForm
+    // 旋转时两个布局交接草稿，只在退出这次编辑后清空。
+    property var playlistDraft: null
+    onPlaylistFormChanged: if (!playlistForm) playlistDraft = null
     readonly property bool phoneLogin: rhine.state.phoneLogin === true
     readonly property bool guideVisible: rhine.state.onboarding?.visible === true
     readonly property bool importPageVisible: rhine.state.playlistImportVisible === true
@@ -61,6 +66,10 @@ Item {
 
     // 原 Main.qml 直接引用组件内部的 id，拆层后改为函数调用，效果等价。
     function focusInputLayer() {
+        if (playlistLoader.item && playlistPage) {
+            playlistLoader.item.forceActiveFocus();
+            return;
+        }
         if (guideLoader.item && overlay.guideVisible) {
             guideLoader.item.forceActiveFocus();
             return;
@@ -73,6 +82,10 @@ Item {
     }
     // 离屏窗口失去焦点后按当前面板恢复，不能把输入框焦点一律交回快捷键层。
     function restoreInputFocus() {
+        if (playlistPage) {
+            focusInputLayer();
+            return;
+        }
         if (guideLoader.item && overlay.guideVisible) {
             guideLoader.item.forceActiveFocus();
             return;
@@ -456,7 +469,7 @@ Item {
         }
     }
     TouchInput {
-        enabled: !overlay.guideVisible
+        enabled: !overlay.guideVisible && !overlay.playlistPage
         stage: overlay
         backend: rhine
     }
@@ -529,14 +542,14 @@ Item {
     // 验证码只在输入组件和单次登录请求中短暂存在，提交后立即清空。
     Item {
         id: formFields
-        visible: rhine.state.modal === "playlist-form" || overlay.phoneLogin
+        visible: (overlay.playlistForm && !overlay.compactLayout) || overlay.phoneLogin
         x: (rhine.state.inputX || 0) * overlay.stageScale
         y: (rhine.state.modalOffset || 0) * overlay.stageScale
         width: (rhine.state.inputWidth || 0) * overlay.stageScale
         height: overlay.height
         opacity: rhine.state.modalOpacity || 0
         onVisibleChanged: {
-            accountField.text = "";
+            accountField.text = visible && overlay.playlistForm ? (overlay.playlistDraft ?? "") : "";
             captchaField.text = "";
             if (visible) {
                 accountField.forceActiveFocus();
@@ -582,6 +595,7 @@ Item {
         TextInput {
             id: accountField
             objectName: "accountField"
+            onTextEdited: if (overlay.playlistForm) overlay.playlistDraft = text
             visible: formFields.accountVisible
             anchors.fill: accountBackground
             leftPadding: 14 * overlay.stageScale
@@ -595,7 +609,11 @@ Item {
             }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
             cursorVisible: activeFocus
-            maximumLength: rhine.state.modal === "login" ? 11 : 100
+            // maximumLength 按 UTF-16 单元截断。歌单保留完整草稿，由 playlistForm 按码点校验。
+            Binding on maximumLength {
+                when: rhine.state.modal === "login"
+                value: 11
+            }
             readOnly: rhine.state.modal === "login" && rhine.state.loginBusy
             inputMethodHints: rhine.state.modal === "login" ? Qt.ImhDigitsOnly : Qt.ImhNone
             Accessible.name: rhine.state.modal === "playlist-form" ? "歌单名称" : "手机号码"
@@ -1080,6 +1098,36 @@ Item {
             Keys.onReturnPressed: function (event) { submitSearch(event) }
             Keys.onEnterPressed: function (event) { submitSearch(event) }
             Keys.onEscapePressed: rhine.key("Escape", false)
+        }
+    }
+
+    Loader {
+        id: playlistLoader
+        anchors.fill: parent
+        z: 996
+        active: overlay.playlistPage
+        focus: active
+        readonly property var glassButtons: item ? item.glassButtons : []
+        onGlassButtonsChanged: rhine.setPlaylistNameBar(glassButtons)
+        onLoaded: item.start(overlay.playlistDraft ?? item.originalName)
+        onActiveChanged: {
+            if (!active && !overlay.playlistForm)
+                Qt.callLater(overlay.focusInputLayer)
+        }
+        sourceComponent: PlaylistNamePage {
+            rename: rhine.state.formKind === "rename"
+            originalName: rhine.state.formOriginalName ?? ""
+            fontName: rhineFontFamily
+            nativeGlass: glass && rhine.state.formNativeGlass === true
+            maximum: rhine.state.formMaximum ?? 100
+            busy: rhine.state.formBusy === true
+            errorMessage: rhine.state.formError ?? ""
+            dark: rhine.state.dark === true
+            glass: rhine.state.glassCase === true
+            textScale: rhine.state.interfaceScale || overlay.textScale
+            onEdited: name => overlay.playlistDraft = name
+            onSubmitted: name => rhine.submitForm(name, "")
+            onCancelled: rhine.action("close-modal")
         }
     }
 

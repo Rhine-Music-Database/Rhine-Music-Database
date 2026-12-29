@@ -173,6 +173,7 @@ class Engine : public QObject {
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
     Q_INVOKABLE void setRehearsalTransition(double sheet, double workspace);
     Q_INVOKABLE void setPerformancePanelBounds(QRectF bounds);
+    Q_INVOKABLE void setPlaylistNameBar(const QVariantList &buttons);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
     bool nativeFullscreenRequested() const;

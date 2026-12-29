@@ -582,6 +582,16 @@ QRectF NativeHud::detailBounds(double width) const {
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
+    if (m_responsive.compact() && modal == "playlist-form") {
+        auto result = sourceState();
+        result["compactLayout"] = true;
+        result["formOriginalName"] = formOriginalName;
+        result["formMaximum"] = m_music->playlistNameMaxLength();
+        result["formBusy"] = m_music->writeLoading;
+        result["formError"] = formError;
+        result["formNativeGlass"] = m_glassBackend == GlassBackend::Apple && !glassSurfaces.isEmpty();
+        return result;
+    }
     auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
     if (m_responsive.compact() && !desktopSettingsOpen() && !spotlightSearchOpen()) {
         if (m_responsive.showsSongPage()) {
@@ -1192,6 +1202,13 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         return;
     }
     if (m_responsive.compact() && frame["mode"] != "boot") {
+        // QML 保留编辑、焦点和命中。只为悬浮操作提供原生玻璃，来源页停在原滚动位置。
+        if (modal == "playlist-form") {
+            if (m_glassBackend == GlassBackend::Apple && windowWidth > 0.) {
+                drawPlaylistNameBar(actualStageWidth / windowWidth);
+            }
+            return;
+        }
         // 紧凑布局的面板直接绘制（不像桌面模态那样经 modalDraw）；模态面板期间同步标记层级。
         QScopedValueRollback<bool> modalLayer(m_drawingModal, !modal.isEmpty());
         const auto searchViewScope = m_playlistSearchScope
@@ -1495,7 +1512,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["provider"] = m_music->provider;
     mobile["appleLyricSource"] = m_music->player.lyrics.appleSource;
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
-    mobile["canCreatePlaylist"] = m_music->editable();
+    mobile["canCreatePlaylist"] = m_music->canCreatePlaylist();
     mobile["officialPlayback"] = PlatformFeatures::OfficialPlayback;
     mobile["detailBody"] = mobileBody();
     // 目录中的物理唱片会跨列排列，栏目始终使用最外层目录的来源。

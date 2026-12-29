@@ -50,7 +50,7 @@ final class MockMusicKitService: MusicServiceProtocol {
                                "attributes": ["name": values.text("name"), "canEdit": true] as Object]
             created.insert(raw)
             rows.append(row)
-            return ["item": Resources.item(row)!]
+            return ["applied": true, "item": Resources.item(row)!]
         case "/playlist/name/update", "/playlist/tracks":
             let target = route == "/playlist/tracks" ? values.text("pid") : id
             guard let index = rows.firstIndex(where: { Resources.item($0)?.text("id") == target }),
@@ -73,6 +73,9 @@ final class MockMusicKitService: MusicServiceProtocol {
                 rows[index]["relationships"] = ["tracks": ["data": tracks]]
             }
             rows[index]["attributes"] = attributes
+            if route == "/playlist/name/update" {
+                return ["applied": true, "name": attributes.text("name")]
+            }
             return [:]
         default:
             let kinds = ["/like": "song", "/playlist/subscribe": "playlist", "/artist/sub": "artist", "/album/sub": "album"]
@@ -106,7 +109,7 @@ final class MockMusicKitService: MusicServiceProtocol {
             return try page([favorite] + items("library-playlists") + items("playlists"))
         case "account": return ["uid": "apple", "nickname": "Echo Mock"]
         case "vip": return ["vipLevel": scenario == .unsubscribed ? "none" : "vip",
-                            "canBecomeSubscriber": scenario == .unsubscribed, "cloudLibrary": false] as Object
+                            "canBecomeSubscriber": scenario == .unsubscribed, "cloudLibrary": scenario != .unsubscribed] as Object
         case "search", "discover", "likedSongs", "likedAlbums", "artistAlbums", "trackPage":
             if scenario == .timeout { throw URLError(.timedOut) }
             if op == "likedSongs" {

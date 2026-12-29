@@ -56,6 +56,43 @@ bool NativeHud::samePlaylist() const {
            m_music->directory == m_playlistEdit.directory.lock();
 }
 
+// 按钮位置来自 QML 的安全区和实际字号。窗口逻辑坐标只在这里换算为 HUD 舞台坐标。
+void NativeHud::drawPlaylistNameBar(double unit) {
+    if (playlistNameBar.size() != 2) {
+        return;
+    }
+    ResponsiveHudCanvas canvas(*m_glyphs, unit, 1080. / unit, true, true, true);
+    for (const auto &value : playlistNameBar) {
+        const auto button = value.toMap();
+        const auto rect = button.value("bounds").toRectF();
+        const auto label = button.value("text").toString();
+        if (rect.isEmpty() || label.isEmpty()) {
+            return;
+        }
+        const bool enabled = button.value("enabled").toBool();
+        const bool primary = button.value("primary").toBool();
+        const bool pressed = button.value("pressed").toBool();
+        canvas.beginGlassSurface(rect, rect.height() / 2.);
+        if (primary && enabled) {
+            auto tint = canvas.amber;
+            tint[3] = pressed ? .72 : .90;
+            canvas.roundedFill(rect, rect.height() / 2., tint);
+        } else if (pressed) {
+            canvas.roundedFill(rect, rect.height() / 2., {1., 1., 1., .16});
+        }
+        if (button.value("focused").toBool()) {
+            canvas.border(rect.adjusted(2., 2., -2., -2.), primary && enabled ? canvas.paper : canvas.ink,
+                          HudUi::Shape::Capsule);
+        }
+        // 玻璃合成后比纸面更亮，禁用文字需要比普通次级文字更高的亮度。
+        const auto foreground = !enabled ? QJsonArray{.79, .83, .90, 1.} : primary ? canvas.paper : canvas.ink;
+        canvas.centered(label, rect.center().x(), rect.center().y(), button.value("fontSize").toDouble(),
+                        primary ? "demibold" : "regular", foreground);
+        canvas.endGlassSurface();
+    }
+    glassSurfaces = std::move(canvas.glassSurfaces);
+}
+
 void NativeHud::resetPlaylistEdit() {
     if (m_sortRequest && m_sortRequest->selectAll) {
         m_sortRequest.reset();

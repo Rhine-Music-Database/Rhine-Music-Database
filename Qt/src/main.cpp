@@ -484,6 +484,7 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
 
 #if !RHINE_MOBILE
 bool runLoginInputChecks(const QString &root);
+bool runPlaylistInputChecks(const QString &root);
 #endif
 
 static void registerNativeTypes() {
@@ -882,13 +883,14 @@ int main(int argc, char **argv) {
         if (args.contains("--portrait-frost-blur")) {
             return Engine::runPortraitFrostBlurChecks(root) ? 0 : 1;
         }
-        if (args.contains("--login-input")) {
+        const bool playlistInput = args.contains("--playlist-input");
+        if (playlistInput || args.contains("--login-input")) {
             QTemporaryDir storage;
             if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
                 return 1;
             }
             registerNativeTypes();
-            return runLoginInputChecks(root) ? 0 : 1;
+            return (playlistInput ? runPlaylistInputChecks(root) : runLoginInputChecks(root)) ? 0 : 1;
         }
 #ifdef Q_OS_MACOS
         if (QGuiApplication::platformName() == "cocoa") {

@@ -727,7 +727,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         music.like(name == "like" ? QJsonObject() : music.player.current);
     } else if (name == "subscribe") {
         music.subscribe();
-    } else if (name == "create-playlist") {
+    } else if (name == "create-playlist" && music.canCreatePlaylist()) {
         formKind = "create";
         formPID.clear();
         openModal("playlist-form");
@@ -762,7 +762,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         confirmLabel.clear();
         openModal("confirm");
     } else if (name == "rename-playlist") {
-        if (music.directory && music.canEditPlaylist(music.directory->item)) {
+        if (music.directory && music.canRenamePlaylist(music.directory->item)) {
             formKind = "rename";
             formPID = music.directory->item["id"].toString();
             openModal("playlist-form");

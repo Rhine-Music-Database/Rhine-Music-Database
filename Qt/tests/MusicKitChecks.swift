@@ -571,6 +571,7 @@ struct MusicKitChecks {
             precondition(!lyrics.isEmpty && missing.isEmpty)
             let vip = try await service.perform("vip", []) as! Object
             precondition((vip.text("vipLevel") == "none") == (scenario == .unsubscribed))
+            precondition(vip["cloudLibrary"] as? Bool == (scenario != .unsubscribed))
             precondition(vip["canBecomeSubscriber"] as? Bool == (scenario == .unsubscribed))
             do {
                 _ = try await service.perform("playback", [ref, 0.0, false, false])
@@ -600,10 +601,12 @@ struct MusicKitChecks {
         precondition(link.text("id") == "101" && link.text("kind") == "song")
         precondition((try? Resources.resolveLink("https://example.org/us/song/101")) == nil)
         let result = try await service.perform("mutate", ["/playlist/create", ["name": "Test"]]) as! Object
+        precondition(result["applied"] as? Bool == true)
         let list = result.object("item")
         precondition(list["owned"] as? Bool == true)
         let id = list.text("id")
-        _ = try await service.perform("mutate", ["/playlist/name/update", ["id": id, "name": "Updated"]])
+        let renamed = try await service.perform("mutate", ["/playlist/name/update", ["id": id, "name": "Updated"]]) as! Object
+        precondition(renamed["applied"] as? Bool == true && renamed.text("name") == "Updated")
         for track in ["101", "102", "101"] {
             _ = try await service.perform("mutate", ["/playlist/tracks", ["pid": id, "op": "add", "tracks": track]])
         }

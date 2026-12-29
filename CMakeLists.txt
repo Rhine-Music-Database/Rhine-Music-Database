@@ -1454,7 +1454,10 @@ if(NOT IOS)
     rhine_add_test(qt_login_input_regression ui.login.edit_credentials ui
                    "登录框文本输入"
                    COMMAND RhineMusicDatabase --self-test --login-input)
-    set_tests_properties(qt_login_input_regression PROPERTIES ENVIRONMENT
+    rhine_add_test(qt_playlist_name_rotation_regression ui.playlist.rotate_name ui
+                   "歌单名称跨屏幕方向编辑与提交"
+                   COMMAND RhineMusicDatabase --self-test --playlist-input)
+    set_tests_properties(qt_login_input_regression qt_playlist_name_rotation_regression PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 endif()
 set(RHINE_OFFLINE_QPA offscreen)

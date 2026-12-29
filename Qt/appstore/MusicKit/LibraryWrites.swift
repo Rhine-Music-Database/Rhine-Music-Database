@@ -83,7 +83,7 @@ enum LibraryWrites {
         switch route {
         case "/playlist/create":
 #if os(macOS)
-            return ["item": try await createPlaylist(name: values.text("name"))]
+            return ["applied": true, "item": try await createPlaylist(name: values.text("name"))]
 #else
             let result = try await library.createPlaylist(name: values.text("name"))
             recordCreation(result)
@@ -92,7 +92,7 @@ enum LibraryWrites {
                 "attributes": ["name": result.name, "canEdit": true] as Object,
             ]
             guard let created = Resources.item(item) else { throw MusicFailure.invalid }
-            return ["item": created]
+            return ["applied": true, "item": created]
 #endif
         case "/playlist/name/update":
 #if os(macOS)
@@ -100,8 +100,8 @@ enum LibraryWrites {
 #else
             let list = try await playlist(id, forRename: true)
             try Task.checkCancellation()
-            try await library.edit(list, name: values.text("name"))
-            return [:]
+            let edited = try await library.edit(list, name: values.text("name"))
+            return ["applied": true, "name": edited.name]
 #endif
         case "/playlist/tracks", "/playlist/tracks/order":
             let reorder = route == "/playlist/tracks/order"

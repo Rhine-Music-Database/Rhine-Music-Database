@@ -291,8 +291,6 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         title = "收藏到歌单";
     } else if (modal == "confirm") {
         title = "操作确认";
-    } else if (modal == "playlist-form") {
-        title = "编辑歌单";
     }
     if (modal == "saved" && !m_savedOverview) {
         title = source["collectionTitle"].toString("我的音乐");

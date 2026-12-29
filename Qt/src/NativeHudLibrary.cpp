@@ -100,7 +100,7 @@ double NativeHud::libraryToolbarActionWidth() const {
         return 0;
     }
     double total = 0;
-    if (m_music->editable()) {
+    if (m_music->canCreatePlaylist()) {
         total += LibraryCreateWidth;
     }
 #if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
@@ -156,7 +156,7 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
 
     const double right = x + width - LibraryInset;
     double buttonRight = right;
-    if (m_music->editable()) {
+    if (m_music->canCreatePlaylist()) {
         const QRectF create(buttonRight - LibraryCreateWidth, y + LibraryBarTop, LibraryCreateWidth,
                             LibraryBarHeight);
         libraryOutlineButton(create, QStringLiteral("创建歌单"), "music:create-playlist", 15, true);
