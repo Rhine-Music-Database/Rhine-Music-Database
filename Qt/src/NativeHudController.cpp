@@ -390,6 +390,13 @@ void NativeHud::openModal(QString kind, bool returning) {
         m_qualityFromSettings = false;
     }
     if (kind == "search") {
+        searchEditing = false;
+        m_browseFocus = -1;
+        m_browseGridOffset = 0.;
+        m_restoreBrowseOffset = false;
+        m_browseEntries.clear();
+        m_music->searchBrowse.select(-1);
+        m_music->suggest({});
         clearPlaylistSearchScope();
         m_searchTag.clear();
     }
@@ -594,6 +601,14 @@ void NativeHud::setQuery(QString value, bool submit) {
         openHiddenVideo();
         return;
     }
+    if (compactSearchOpen()) {
+        if (!searchEditing && query.trimmed().isEmpty() && !value.isEmpty()) {
+            m_browseGridOffset = m_responsive.searchOffset() / m_responsive.unit();
+        }
+        m_browseFocus = -1;
+        searchEditing = !submit;
+        m_music->suggest({});
+    }
     if (value != query) {
         m_searchTag.clear();
     }
@@ -607,8 +622,9 @@ void NativeHud::setQuery(QString value, bool submit) {
     const auto token = ++m_searchGeneration;
     if (modal == "search") {
         const QPointer<NativeHud> owner(this);
-        const auto search = [owner, token, value]() {
-            if (!owner || token != owner->m_searchGeneration) {
+        const auto account = m_music->accountGeneration();
+        const auto search = [owner, token, value, account]() {
+            if (!owner || token != owner->m_searchGeneration || account != owner->m_music->accountGeneration()) {
                 return;
             }
             if (owner->aggregateSearchOpen()) {
@@ -627,12 +643,25 @@ void NativeHud::setQuery(QString value, bool submit) {
             if (aggregateSearchOpen()) {
                 m_music->searchAll(value, false);
             }
+            if (compactSearchOpen() && !value.trimmed().isEmpty() && !value.contains("://") &&
+                value.toUcs4().size() <= ProviderRegistry::instance().maxQueryLength(m_music->provider)) {
+                m_host->schedule(220, [owner, token, account, value] {
+                    if (owner && owner->m_searchGeneration == token && owner->compactSearchOpen() &&
+                        owner->m_music->accountGeneration() == account &&
+                        (!owner->m_host->offline || owner->m_host->fixture)) {
+                        owner->m_music->suggest(value.trimmed());
+                    }
+                });
+            }
             m_host->schedule(700, search);
         }
     }
 }
 
 void NativeHud::submitSearchAndPlay(QString value) {
+    if (compactSearchOpen() && value.trimmed().isEmpty() && searchBrowseKey("Enter")) {
+        return;
+    }
     if (aggregateSearchOpen() && !closing && value == query && activateSpotlightSelection()) {
         return;
     }
@@ -786,15 +815,9 @@ void NativeHud::refreshPlaylistSearchResults() {
         m_playlistSearchTotal = std::max(
             {directory->item["trackCount"].toInt(), int(directory->ids.size()), m_playlistSearchLoaded});
     }
-    const bool hasMore = likedArchive ? m_music->hasMore[1] : directory->cursor < directory->ids.size();
-    bool metadataMissing = false;
-    if (likedArchive) {
-        const int likedIdCount = m_music->likedIDs ? int(m_music->likedIDs->size()) : 0;
-        const int expected = std::max({m_music->totals[1], likedIdCount, m_playlistSearchLoaded});
-        metadataMissing = !hasMore && m_playlistSearchLoaded < expected;
-    } else {
-        metadataMissing = !hasMore && m_playlistSearchLoaded < directory->ids.size();
-    }
+    const bool hasMore = trackPaging(likedArchive).more;
+    const auto expected = likedArchive ? m_playlistSearchTotal : directory->ids.size();
+    const bool metadataMissing = !hasMore && m_playlistSearchLoaded < expected;
     m_playlistSearchComplete = !hasMore && !metadataMissing && !m_playlistSearchLoadFailed;
     m_playlistSearchLoading = hasMore && !m_playlistSearchLoadFailed;
     if (m_playlistSearchLoadFailed) {
@@ -834,7 +857,7 @@ void NativeHud::ensurePlaylistSearchLoaded() {
     if (!valid || m_playlistSearchLoadFailed) {
         return;
     }
-    const bool hasMore = likedArchive ? m_music->hasMore[1] : directory->cursor < directory->ids.size();
+    const auto [progress, hasMore, librarySource] = trackPaging(likedArchive);
     if (!hasMore) {
         m_playlistSearchPagePending = false;
         m_playlistSearchLoadDispatched = false;
@@ -842,15 +865,14 @@ void NativeHud::ensurePlaylistSearchLoaded() {
         refreshPlaylistSearchResults();
         return;
     }
-    if (likedArchive ? m_music->sourceLoading() : m_music->directoryLoading) {
-        m_playlistSearchPagePending = true;
+    if (librarySource ? m_music->sourceLoading() : m_music->directoryLoading) {
+        // 进入搜索前已在加载的页不属于搜索请求，等待下一次 invalidated 再检查。
         refreshPlaylistSearchResults();
         return;
     }
     if (m_playlistSearchPagePending && !m_playlistSearchLoadDispatched) {
         return;
     }
-    const int progress = likedArchive ? m_music->likedCursor : directory->cursor;
     if (m_playlistSearchPagePending && progress == m_playlistSearchRequestedCursor) {
         m_playlistSearchLoadFailed = true;
         m_playlistSearchPagePending = false;
@@ -866,16 +888,20 @@ void NativeHud::ensurePlaylistSearchLoaded() {
     const auto provider = m_playlistSearchScope->provider;
     const auto account = m_playlistSearchScope->account;
     const QPointer<NativeHud> owner(this);
-    QTimer::singleShot(0, this, [owner, directory, key, provider, account, likedArchive] {
+    QTimer::singleShot(0, this, [owner, directory, key, provider, account, likedArchive, librarySource] {
         if (!owner || !owner->isPlaylistSearchScoped() || !owner->m_playlistSearchScope ||
             owner->m_playlistSearchScope->key != key || owner->m_music->provider != provider ||
             owner->m_music->accountGeneration() != account ||
             (likedArchive ? owner->m_music->directory || owner->m_music->selectedLane != 1
-                          : owner->m_music->directory != directory || owner->m_music->directoryLoading)) {
+                          : owner->m_music->directory != directory)) {
+            return;
+        }
+        if (librarySource ? owner->m_music->sourceLoading() : owner->m_music->directoryLoading) {
+            owner->m_playlistSearchPagePending = false;
             return;
         }
         owner->m_playlistSearchLoadDispatched = true;
-        if (likedArchive) {
+        if (librarySource) {
             owner->m_music->loadMoreSource(1);
         } else {
             owner->m_music->loadDirectoryPage();
@@ -1352,6 +1378,11 @@ void NativeHud::action(QString value) {
     if (value.startsWith("onboarding:")) {
         onboardingAction(value.mid(11));
         m_host->invalidate();
+        return;
+    }
+    if (value.startsWith("browse:")) {
+        stopCompactFlick();
+        searchBrowseAction(value);
         return;
     }
     if (value == "noop") {
@@ -2829,6 +2860,9 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         return;
     }
     if (aggregateSearchOpen() && !closing) {
+        if (compactSearchOpen() && !command && searchBrowseKey(value)) {
+            return;
+        }
         if (!command && (value == "Tab" || value == "Backtab")) {
             cycleSearchTag(value == "Backtab");
             return;
@@ -2983,6 +3017,9 @@ bool NativeHud::animating(double time) const {
         return true;
     }
 #endif
+    if (!reduced && compactSearchOpen() && time < m_browseTransition + .16) {
+        return true;
+    }
     if (!m_shortcutSettingsMotion.finished() ||
         (spotlightSearchOpen() && m_spotlightReveal && time < m_spotlightReveal->start + m_spotlightReveal->duration)) {
         return true;
@@ -3040,8 +3077,11 @@ void NativeHud::beginSort() {
     QTimer::singleShot(0, this, &NativeHud::continueSort);
 }
 
-NativeHud::TrackPaging NativeHud::trackPaging() const {
+NativeHud::TrackPaging NativeHud::trackPaging(bool likedArchive) const {
     const auto &music = *m_music;
+    if (likedArchive) {
+        return {music.likedCursor, music.hasMore[1], true};
+    }
     if (!music.directory) {
         return {music.trackCursor, music.trackCursor < music.trackIDs.size()};
     }

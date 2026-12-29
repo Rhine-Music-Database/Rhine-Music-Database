@@ -503,7 +503,7 @@ class NativeHud : public QObject {
         bool more;
         bool librarySource = false;
     };
-    TrackPaging trackPaging() const;
+    TrackPaging trackPaging(bool likedArchive = false) const;
     void beginSort();
     void continueSort();
     std::optional<SortRequest> m_sortRequest;
@@ -890,6 +890,27 @@ class NativeHud : public QObject {
     QRectF compactSearchInput() const;
     QRectF compactSearchViewport() const;
     void drawCompactSearch();
+    void drawSearchBrowse();
+    void searchBrowseAction(const QString &action);
+    bool searchBrowseKey(const QString &key);
+    struct BrowseEntry {
+        QRectF bounds;
+        QString label;
+        QString action;
+        int category = -1;
+        QJsonObject item;
+        bool heading = false;
+        int group = -1;
+    };
+    QVector<BrowseEntry> m_browseEntries;
+    double layoutSearchBrowse();
+    bool searchDetailOpen() const;
+    bool searchEditing = false;
+    double m_browseGridOffset = 0.;
+    bool m_restoreBrowseOffset = false;
+    double m_browseTransition = -1.;
+    int m_browseFocus = -1;
+    DiscoverArtwork *m_browseArtwork = nullptr;
     double searchResultRowHeight(bool playlistMatch) const;
     static constexpr double SpotlightPlaylistRowHeight = 44.;
     double spotlightContentHeight(const QVector<Row> &values) const;

@@ -143,6 +143,11 @@ final class MockMusicKitService: MusicServiceProtocol {
             let tracks = row.object("relationships").object("tracks").rows.compactMap { song($0.text("id")) }
             return [item, tracks, tracks.map { $0.text("id") }] as [Any]
         case "songs": return (args.first as? [String] ?? []).compactMap(song)
+        case "categories":
+            if scenario == .timeout { throw URLError(.timedOut) }
+            if scenario == .empty { return [[String: String]]() }
+            return [["id": "14", "name": "流行乐"], ["id": "21", "name": "摇滚"],
+                    ["id": "7", "name": "电子音乐"], ["id": "11", "name": "爵士乐"]]
         case "suggest": return ["Echo Lab", "回声"]
         case "translateLyrics": return Object()
         case "likedState":

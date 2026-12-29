@@ -13,6 +13,7 @@
 #include "SentryTelemetry.h"
 #endif
 #include "ProviderRegistry.h"
+#include "SearchArtwork.h"
 #include "PoolTaskGuard.h"
 #include "MusicProviders.h"
 #include "AccountService.h"
@@ -134,10 +135,14 @@ static QUrl coverRequestUrl(const QUrl &url, int maximumDimension) {
     if (host != QLatin1String("music.126.net") && !host.endsWith(QLatin1String(".music.126.net"))) {
         return url;
     }
+    QUrlQuery query(url);
+    // 分类歌单封面已带 imageView 处理链，混用 param 会让 CDN 返回 HTTP 400。
+    if (query.hasQueryItem(QStringLiteral("imageView"))) {
+        return url;
+    }
     const auto dimension = maximumDimension <= CoverListRequestDimension ? CoverListRequestDimension
                                                                          : CoverLargeRequestDimension;
     auto requestUrl = url;
-    QUrlQuery query(requestUrl);
     query.removeAllQueryItems(QStringLiteral("param"));
     query.addQueryItem(QStringLiteral("param"),
                        QString::number(dimension) + QLatin1Char('y') + QString::number(dimension));
@@ -1522,7 +1527,7 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
     if (input == "mock://cover/blue" || input == "mock://cover/orange") {
         QImage cover(256, 256, QImage::Format_RGB32);
         cover.fill(input.endsWith("blue") ? 0xff295ca6 : 0xffed7738);
-        images.insert(input, new QImage(cover), int(cover.sizeInBytes()));
+        images.insert(input, new QImage(cover), int(cover.sizeInBytes() / 1024));
         callback(input);
         return;
     }
@@ -1760,6 +1765,24 @@ QImage Host::image(const QString &key) const {
         // 图标四边各有 15px 透明留白。先取内框，再由头像控件做圆形裁剪。
         static const auto avatar = QImage(QStringLiteral(":/icons/icon-256.png")).copy(16, 16, 224, 224);
         return avatar;
+    }
+    if (key.startsWith("search-art:") || key.startsWith("search-charts:")) {
+        if (const auto cached = images.object(key)) {
+            return *cached;
+        }
+        QImage cover;
+        if (key.startsWith("search-charts:")) {
+            cover = SearchArtwork::charts(key.endsWith("glass"), key.endsWith("dark"));
+        } else {
+            bool ok = false;
+            const int index = key.mid(11).toInt(&ok);
+            if (!ok || index < 0) {
+                return {};
+            }
+            cover = SearchArtwork::render(index);
+        }
+        images.insert(key, new QImage(cover), int(cover.sizeInBytes() / 1024));
+        return cover;
     }
     if (key == ":/hud/quality-disc.png") {
         static const QImage disc(QStringLiteral(":/hud/quality-disc.png"));

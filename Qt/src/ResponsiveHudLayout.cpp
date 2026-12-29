@@ -376,6 +376,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         }
         if (modal == "discover") {
             c.terminalHeader(title, "01", "DISCOVER / 音乐观察");
+        } else if (aggregateSearch) {
+#ifndef Q_OS_IOS
+            c.text(RHINE_HUD_BRAND, 23., 39., 11., 115., "demibold", c.muted);
+#endif
+            c.text(title, 20., 66., 27., 185., "bold");
+            const auto provider = source["providerName"].toString();
+            const auto width = std::min(155., c.measure(provider, 13., "regular"));
+            c.text(provider, 373. - width, 78., 13., width + 1., "regular", c.muted);
         } else {
             const auto identifier = scopedPlaylistSearch
                                         ? "TRACK SEARCH / " + source["playlistSearchTitle"].toString()
@@ -913,7 +921,7 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
             ? m_fields.value("settingsScroll")
             : QJsonValue(QJsonValue::Null);
     if (s["compactAggregateSearch"].toBool()) {
-        s["compactInputVisible"] = true;
+        s["compactInputVisible"] = !s["searchBrowseDetail"].toBool();
         return s;
     }
     s["searchListWidth"] = 0;

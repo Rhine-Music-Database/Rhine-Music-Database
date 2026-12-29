@@ -174,6 +174,8 @@ set(RHINE_PLAYBACK_SOURCES
     Qt/src/PlaybackConnection.h
     Qt/src/Host.cpp
     Qt/src/Host.h
+    Qt/src/SearchArtwork.cpp
+    Qt/src/SearchArtwork.h
     Qt/src/MusicApi.cpp
     Qt/src/MusicApi.h
     Qt/src/ProviderRegistry.cpp
@@ -277,6 +279,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/GlassPlayerBar.cpp
     Qt/src/NativeHudLibrary.cpp
     Qt/src/NativeHudSearch.cpp
+    Qt/src/NativeHudSearchBrowse.cpp
     Qt/src/NativeHudDiscover.cpp
     Qt/src/SettingsSchema.cpp
     Qt/src/SettingsSchema.h
@@ -321,6 +324,8 @@ set(RHINE_CORE_SOURCES
     Qt/src/MusicDirectory.cpp
     Qt/src/MusicAccount.cpp
     Qt/src/MusicMutation.cpp
+    Qt/src/MusicSearchBrowse.cpp
+    Qt/src/MusicSearchBrowse.h
     Qt/src/MusicDiscover.cpp
     Qt/src/MusicDiscover.h
     Qt/src/DeferredWindowTransition.cpp
@@ -489,7 +494,9 @@ if(RHINE_ENABLE_UPDATER)
     target_sources(RhineCore PRIVATE Qt/src/AppUpdater.cpp Qt/src/AppUpdater.h)
 endif()
 qt_add_resources(RhineCore "rhine_avatar" PREFIX "/icons" BASE "Assets/icons" FILES Assets/icons/icon-256.png)
-qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES Assets/hud/quality-disc.png)
+qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES
+    Assets/hud/quality-disc.png Assets/hud/search-genres.png Assets/hud/search-genres-extra.png
+    Assets/hud/search-scenes.png Assets/hud/search-podcasts.png)
 if(APPLE AND NOT IOS)
     target_sources(RhineCore PRIVATE Qt/src/MacMenuBar.cpp Qt/src/MacMenuBar.h
                                      Qt/src/MacMenuBarSettings.h Qt/src/NativeHudMenuBarLyrics.cpp)

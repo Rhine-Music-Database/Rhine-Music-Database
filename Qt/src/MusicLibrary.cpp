@@ -292,6 +292,7 @@ void MusicLibrary::reloadPluginState() {
     ++m_wikiGeneration;
     ++m_suggestGeneration;
     discover->cancel();
+    searchBrowse.reset();
     m_sourcePlayback.reset();
     m_pendingLane = -1;
     restoringAccount = false;
@@ -1258,10 +1259,12 @@ void MusicLibrary::suggest(QString text) {
                 return;
             }
             for (const auto &value : result.value.toArray()) {
-                if (value.isString() && suggestions.size() < 4) {
-                    suggestions.append(value.toString());
+                const auto term = value.toString().trimmed();
+                if (!term.isEmpty() && !suggestions.contains(term) && suggestions.size() < 4) {
+                    suggestions.append(term);
                 }
             }
+            host->invalidate();
         },
         valid(token, &m_suggestGeneration));
 }

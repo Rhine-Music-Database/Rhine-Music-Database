@@ -53,6 +53,13 @@ QJsonObject descriptor() {
     })json")
                                 .object();
     Q_ASSERT(!descriptor.isEmpty());
+#ifndef USE_MUSICKIT_LOCAL
+    for (const auto &key : {"capabilities", "operations"}) {
+        auto fields = descriptor[key].toObject();
+        fields["categories"] = true;
+        descriptor[key] = fields;
+    }
+#endif
 #if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
     auto operations = descriptor["operations"].toObject();
     for (const auto *operation : {"wiki", "comments", "commentReplies"}) {
