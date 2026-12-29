@@ -127,6 +127,10 @@ int main(int argc, char **argv) {
         return glyphs.widthAtSize(text, size, weight, tracking);
     };
     UiMotion::RollingLabel rolling;
+    // 单条命令也必须保留外层数组，避免同类型初始化选中 QJsonArray 拷贝构造。
+    const auto singleCommand = [](const QJsonArray &command) {
+        return QJsonArray{QJsonValue(command)};
+    };
     const QJsonArray rollingInk{.12, .18, .33, .88};
     rolling.render(samples[0], 16.25, 28.75, 24., QStringLiteral("bold"), .12, 1., true, false,
                    rollingInk, measure);
@@ -224,8 +228,10 @@ int main(int argc, char **argv) {
         return image;
     };
     glyphs.clearRasterCache();
+    const auto uncachedMask = renderMaskedText(false).pixelColor(1200, 100);
     renderMaskedText(true);
-    renderMaskedText(true);
+    check(uncachedMask.alpha() > 0 && renderMaskedText(true).pixelColor(1200, 100) == uncachedMask,
+          "cached right mask preserves visible ink away from text");
     check(glyphs.rasterCacheHits() > 0, "translucent mask enters raster cache");
     const auto hitsBeforeBackgroundChange = glyphs.rasterCacheHits();
     const QColor changedBackground(30, 60, 80, 91);
@@ -236,8 +242,8 @@ int main(int argc, char **argv) {
     check(glyphs.rasterCacheBytes() == 0, "hidden-window trim releases raster cache");
     {
         // 背景与结果刚好占满像素预算时，键仍需要空间；应在分配临时画布前回退。
-        const QJsonArray largeMask{
-            QJsonArray{"right-mask", QJsonArray{.9, .89, .86, .5}, 0, 4096, 4096, 1024}};
+        const auto largeMask = singleCommand(
+            QJsonArray{"right-mask", QJsonArray{.9, .89, .86, .5}, 0, 4096, 4096, 1024});
         QImage image(4096, 1024, QImage::Format_RGBA8888_Premultiplied);
         for (int frame = 0; frame < 3; ++frame) {
             image.fill(Qt::transparent);
@@ -417,7 +423,7 @@ int main(int argc, char **argv) {
         check(initial.size() == 2 && initial.value("thumb") == 17 &&
                   initial != RhineRender::hudImageVersions(images, revision),
               "HUD detects decoded artwork despite unchanged commands");
-        const QJsonArray labels{QJsonArray{"text", "cover", 0, 0, 10}};
+        const auto labels = singleCommand(QJsonArray{"text", "cover", 0, 0, 10});
         check(RhineRender::hudImageVersions(labels, revision).isEmpty(),
               "HUD ignores artwork used only by the scene or native player");
         const QRect clipBand(0, 500, 393, 216);
@@ -473,8 +479,9 @@ int main(int argc, char **argv) {
             painter.setClipRect(24, 28, 420, 90);
             painter.scale(2., 2.);
             // 命令流颜色使用 [0, 1] 归一化 RGBA；避免传入 0..255 触发 ExtendedRgb 越界。
-            const QJsonArray row{QJsonArray{"text", QStringLiteral("资料库 Album"), 10.25, y, 14,
-                                           "regular", 0, QJsonArray{220. / 255., 170. / 255., 70. / 255., 1.}}};
+            const auto row = singleCommand(
+                QJsonArray{"text", QStringLiteral("资料库 Album"), 10.25, y, 14, "regular", 0,
+                           QJsonArray{220. / 255., 170. / 255., 70. / 255., 1.}});
             glyphs.commands(painter, row, {}, false, reuse);
             painter.end();
             return result;
@@ -485,8 +492,9 @@ int main(int argc, char **argv) {
             QPainter painter(&result);
             painter.setClipRect(3, 27, 467, 356);
             painter.scale(scale, scale);
-            const QJsonArray mask{QJsonArray{"vertical-mask", QJsonArray{14. / 255., 20. / 255., 32. / 255., .93},
-                                             0., 5.25, 393., 240., fade}};
+            const auto mask = singleCommand(
+                QJsonArray{"vertical-mask", QJsonArray{14. / 255., 20. / 255., 32. / 255., .93},
+                           0., 5.25, 393., 240., fade});
             glyphs.commands(painter, mask, {}, false, reuse);
             painter.end();
             return result;
