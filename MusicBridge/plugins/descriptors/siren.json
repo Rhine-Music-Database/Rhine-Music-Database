@@ -28,7 +28,6 @@
         "likedAlbums": false,
         "mv": false,
         "officialPlayback": false,
-        "alternativeSource": false,
         "mutations": {
             "likeSong": true
         },
@@ -110,7 +109,6 @@
             "hycdn.cn",
             "*.hycdn.cn"
         ],
-        "alternativeHosts": [],
         "coverHosts": [
             "hycdn.cn",
             "*.hycdn.cn"

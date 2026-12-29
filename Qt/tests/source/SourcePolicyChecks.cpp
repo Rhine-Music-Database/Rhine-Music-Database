@@ -60,7 +60,7 @@ private:
         QCOMPARE(httpRetryAfterMs(FakeNetworkReply("not-a-date-or-number")), 0);
     }
 
-    RHINE_TEST(enforce_media_endpoints, "校验媒体域名白名单、替代音源、协议限制与试听判定") {
+    RHINE_TEST(enforce_media_endpoints, "校验媒体域名白名单、旧版域名隔离、协议限制与试听判定") {
         const QJsonObject media{
             {"hosts", QJsonArray{"cdn.example.com", "*.media.example.org"}},
             {"alternativeHosts", QJsonArray{"alt.example.net"}},
@@ -68,21 +68,20 @@ private:
         };
 
         // 主域名与通配符域名 HTTPS 允许；HTTP 默认拒绝；非白名单域名拒绝。
-        QVERIFY(PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://cdn.example.com/a.mp3"), false, media));
-        QVERIFY(PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://a.media.example.org/b.flac"), false, media));
-        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("http://cdn.example.com/a.mp3"), false, media));
-        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://evil.example.com/a.mp3"), false, media));
-        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("file:///etc/passwd"), false, media));
+        QVERIFY(PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://cdn.example.com/a.mp3"), media));
+        QVERIFY(PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://a.media.example.org/b.flac"), media));
+        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("http://cdn.example.com/a.mp3"), media));
+        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://evil.example.com/a.mp3"), media));
+        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("file:///etc/passwd"), media));
 
-        // 替代音源域名仅在开启 alternative 时允许。
-        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://alt.example.net/x.mp3"), false, media));
-        QVERIFY(PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://alt.example.net/x.mp3"), true, media));
+        // 旧清单中的额外域名不再获得播放权限。
+        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("https://alt.example.net/x.mp3"), media));
 
         // 显式允许 http-or-https 时放行 HTTP，但仍拒绝其他协议。
         auto httpMedia = media;
         httpMedia["schemePolicy"] = QStringLiteral("http-or-https");
-        QVERIFY(PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("http://cdn.example.com/a.mp3"), false, httpMedia));
-        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("ftp://cdn.example.com/a.mp3"), false, httpMedia));
+        QVERIFY(PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("http://cdn.example.com/a.mp3"), httpMedia));
+        QVERIFY(!PlaybackSourcePolicy::allowsMediaEndpoint(QUrl("ftp://cdn.example.com/a.mp3"), httpMedia));
 
         // 试听判定覆盖各类 JSON 字段形态。
         QVERIFY(!PlaybackSourcePolicy::isTrialPlayback(QJsonObject{}));

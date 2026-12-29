@@ -1,0 +1,5 @@
+{
+    "provider": "rymusic",
+    "retiredQualities": ["yt-first", "bili-live"],
+    "importedSongPrefixes": ["ncm_song_", "qq_song_"]
+}

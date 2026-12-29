@@ -223,6 +223,8 @@ export interface PluginRuntime {
   也不要用同步日志污染 IPC；需要诊断时只能用 `host.diagnostics.record`。
 - 模块只 import 一次并缓存；**每次请求都会重新调用 `create(host)`**。
 - `create` 应轻量，不要依赖跨请求单例；需要共享的缓存放在模块级变量或 transport 单例里。
+- SDK 2.x 的播放与试听调用保留第三个参数，值固定为 `false`。新实现只需接收前两项，并忽略旧客户端传入的额外参数。
+- 播放和试听只请求所选曲目的原平台地址。无权播放时返回试听或错误，禁止改用其他平台的录音。旧插件的兼容规则见 [ADR 0002](../../../docs/adr/0002-retire-alternate-playback.md)。
 - `dispatchNative` 的 `args` 是 Qt 传下来的位置参数，不是对象；插件入口应按 manifest.operations 拒绝未声明 operation。
 - `dispatchRoute` 返回值是原始 body，不经过统一模型校验；只用于插件自己的原始路由/迁移 shim。
 - `capabilities()` 是可选运行时方法；Qt 的能力门控以 manifest.descriptor 为准。
@@ -240,8 +242,8 @@ export interface PluginRuntime {
 | `artistAlbums`  | `(id, offset)`                                            | `Page<Album>`                                   |
 | `trackPage`     | `(ref, offset)`，歌手页使用 `kind=artist`                  | `Page<Track>`                                   |
 | `catalog`       | `()`                                                      | `Page<MusicEntity>`                             |
-| `playback`      | `(track, qualityId, alternative)`                         | `PlaybackSource`                                |
-| `preview`       | `(track, qualityId, alternative)`                         | `PlaybackSource`                                |
+| `playback`      | `(track, qualityId, false)`                                    | `PlaybackSource`                                |
+| `preview`       | `(track, qualityId, false)`                                    | `PlaybackSource`                                |
 | `lyrics`        | `(track)`                                                 | `LyricsDocument \| null`                        |
 | `account`       | `()`                                                      | `Account \| null`                               |
 | `loginBegin`    | `(method)`                                                | `{ token, qrText?, qrImage?, pollIntervalMs? }` |
@@ -653,7 +655,7 @@ printf '%s\n' '{"id":"1","route":"/plugin/example/search","params":{"args":["hel
 - `manifest.routes.rawRoutes` 尚未成为 worker 的放行表。
 - Host 的凭据、缓存、封面和播放 host/scheme 策略都由 manifest/descriptor 驱动：凭据需要声明
   `credentials.auth`（以及需要持久化时的 `inject`/`responseSecrets`），缓存读取 `cache.ttlByOperation/
-  ttlByRoute/disk/maxEntries`，封面读取 `media.coverHosts`，播放地址读取 `media.hosts/alternativeHosts/
+  ttlByRoute/disk/maxEntries`，封面读取 `media.coverHosts`，播放地址读取 `media.hosts/
   allowHttp/schemePolicy`。`manifest.limits` 和 `manifest.network` 仍是声明性字段，尚未强制执行。
 - Qt 仍只暴露固定的 canonical 写操作路由（喜欢、订阅、歌单创建/改名/删除/曲目编辑）；新增 mutation
   类型需要同时更新 Qt 和插件契约。

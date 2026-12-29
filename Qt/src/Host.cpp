@@ -1905,8 +1905,8 @@ void Host::ensureAudioPlayer() {
     audio->enableSpectrum(audioSpectrumEnabled);
 }
 
-bool Host::mediaLoad(QString url, bool alternative, double position, bool paused) {
-    return mediaLoadWithCache(std::move(url), alternative, position, paused, {});
+bool Host::mediaLoad(QString url, double position, bool paused) {
+    return mediaLoadWithCache(std::move(url), position, paused, {});
 }
 
 #if RHINE_REHEARSAL
@@ -1931,11 +1931,11 @@ bool Host::loadContinuousMix(const QString &path, const QString &preset, double 
         position = duration * pendingFraction;
     }
     ensureAudioPlayer();
-    return audio->load(QUrl::fromLocalFile(file).toString(), offline, false, "local", position, paused);
+    return audio->load(QUrl::fromLocalFile(file).toString(), offline, "local", position, paused);
 }
 #endif
 
-bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
+bool Host::mediaLoadWithCache(QString url, double position, bool paused,
                               AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
 #ifdef RHINE_MUSICKIT
     return false;
@@ -1944,7 +1944,6 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
         lastMediaLoad = MediaLoadFailure::None;
         return remote
             ->call("host.mediaLoad", {{"url", url},
-                                      {"alternative", alternative},
                                       {"position", position},
                                       {"paused", paused}})["value"]
             .toBool();
@@ -1953,13 +1952,13 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
+        audio->load(url, offline, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
+        audio->load(url, offline, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     return prepared;
 #endif
@@ -1979,10 +1978,8 @@ void Host::setAppleTransitionPreparation(AppleTransitionPreparation preparation)
     }
 }
 
-bool Host::prepareAppleTransition(const QUrl &next, bool alternative,
-                                  AudioPlayer::CacheOptions nextCacheOptions) {
-    if (!audio ||
-        !audio->prepareAppleTransition(next, offline, alternative, provider, std::move(nextCacheOptions))) {
+bool Host::prepareAppleTransition(const QUrl &next, AudioPlayer::CacheOptions nextCacheOptions) {
+    if (!audio || !audio->prepareAppleTransition(next, offline, provider, std::move(nextCacheOptions))) {
         setAppleTransitionPreparation(AppleTransitionPreparation::PlaybackUnavailable);
         return false;
     }
@@ -2372,7 +2369,6 @@ const QStringList &preferenceKeys() {
 #endif
         "volume",
         "quality",
-        "alternate-source",
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
         "audio-output-policy",
 #endif

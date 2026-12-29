@@ -30,7 +30,7 @@ QJsonObject descriptor() {
             "search":true,"suggest":true,"resolveLink":true,"detail":true,"playback":true,
             "account":true,"login":true,"vip":true,"discover":true,"userPlaylists":true,
             "likedSongs":true,"likedAlbums":true,"lyrics":true,"preview":false,
-            "alternativeSource":false,"mv":false,"officialPlayback":false,
+            "mv":false,"officialPlayback":false,
             "mutations":{"likeSong":true,"subscribeAlbum":true,"subscribePlaylist":true,
                          "subscribeArtist":true,"updatePlaylistTracks":true},
             "playlistManagement":{"createPlaylist":true,"renamePlaylist":true,

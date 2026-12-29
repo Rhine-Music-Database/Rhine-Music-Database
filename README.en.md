@@ -176,7 +176,7 @@ Checked items are implemented; unchecked items are not currently implemented and
 - [x] Playback queue, removing upcoming tracks, repeat, and shuffle modes
 - [x] Search history, playback history, and local preference persistence
 - [x] Light mode, dark mode, follow system, and reduced motion
-- [x] Audio quality selection, preview indicators, and optional alternate sources
+- [x] Audio quality selection and preview indicators
 - [x] Windows taskbar track info, album artwork, and thumbnail playback controls
 - [x] macOS system media keys
 - [x] Builds and packaging for macOS Apple Silicon, Linux x86_64, and Windows x64

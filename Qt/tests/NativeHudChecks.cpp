@@ -175,7 +175,6 @@ bool checkSettingsSchema() {
     if (playback.exclusiveOutput) {
         audio.append("audio-exclusive");
     }
-    audio.append("alternative");
 #if RHINE_DSP
     audio.append({"dsp-eq", "dsp-band-32", "dsp-band-64", "dsp-band-125", "dsp-band-250", "dsp-band-500",
                   "dsp-band-1000", "dsp-band-2000", "dsp-band-4000", "dsp-band-8000", "dsp-band-16000",
@@ -517,7 +516,6 @@ MusicLibrary *createTestMusicLibrary(Host *host, const QString &provider, const 
         {"playing", true}, {"position", 45678}, {"duration", 180000}, {"volume", 0.7}, {"seekable", true}};
     music->player.status = "原生播放器";
     music->player.quality = "exhigh";
-    music->player.alternative = false;
     music->discover->items = songs;
     music->discover->status = "本地发现";
     music->discover->more = true;

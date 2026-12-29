@@ -19,7 +19,7 @@ class WindowsTransitionPlayer {
     enum class TransitionOutput { Unsupported, BuiltIn, Bluetooth, Wired };
     static std::unique_ptr<WindowsTransitionPlayer>
     open(const QUrl &source, std::shared_ptr<const AppleTransitionAudio> prepared = {}, QString provider = {},
-         bool alternative = false, std::shared_ptr<AudioCacheStore> cacheStore = {}, bool allowCache = false,
+         std::shared_ptr<AudioCacheStore> cacheStore = {}, bool allowCache = false,
          const AudioCacheMeta &cacheMeta = {}, AudioCachePin cachePin = {});
     static std::unique_ptr<WindowsTransitionPlayer> borrow(AudioPlayer &current);
     bool isBorrowed() const {

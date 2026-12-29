@@ -2209,8 +2209,7 @@ void NativeHud::action(QString value) {
         }
         return;
     }
-    if (music.isLocal() &&
-        (value.startsWith("discover:") || value.startsWith("quality") || value == "alternative")) {
+    if (music.isLocal() && (value.startsWith("discover:") || value.startsWith("quality"))) {
         return;
     }
     if (value.startsWith("discover:")) {
@@ -2446,8 +2445,6 @@ void NativeHud::action(QString value) {
             closing = false;
         }
         m_scene.mode("boot");
-    } else if (value == "alternative") {
-        music.player.setAlternative(!music.player.alternative);
     } else if (value == "quality") {
         QStringList qualities;
         for (const auto &option : MusicPlayer::qualityOptions(music.provider)) {
