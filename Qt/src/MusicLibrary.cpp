@@ -2305,6 +2305,13 @@ void MusicLibrary::playDirectory(bool includeAllSongSources) {
 
 void MusicLibrary::playDirectoryItems(bool includeAllSongSources) {
     m_sourcePlayback.reset();
+    // 分页来源可能只有已加载歌曲的 ID，沿用资料库的待选请求，换列时自动取消。
+    if (const int lane = archiveTrackLane(); lane > 0 && hasMore[lane] &&
+        directory->cursor >= directory->ids.size()) {
+        m_archivePendingTrack = ArchiveTrackRequest{.key = m_archiveKey, .playAll = true};
+        advanceArchiveTrackPage();
+        return;
+    }
     if (directory && directory->artistSongsPaged && directory->artistSongsMore) {
         directory->playArtistWhenLoaded = true;
         loadDirectoryPage();

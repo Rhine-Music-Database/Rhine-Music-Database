@@ -526,7 +526,8 @@ void paintContent(CALayer *layer, const QRectF &bounds, const QJsonArray &comman
 API_AVAILABLE(ios(26.0))
 void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduced) {
     auto *glass = (UIVisualEffectView *)panel.glass;
-    const double opacity = surface.opacity;
+    // 页面交叉淡化时保留完整材质，透明度只在外层视图应用一次。
+    const double opacity = surface.fadeAsGroup ? 1. : surface.opacity;
     // 资料库工具栏来回切换时共用同一个交互动画。换向只改变进度，
     // 避免在同一拍为每枚胶囊拆除和重建 UIKit 材质树。
     const bool visible = opacity > 0.;
@@ -583,8 +584,13 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.container.alphaValue = surface.opacity;
     }
 #else
-    if (panel.foreground.opacity != float(surface.opacity)) {
-        panel.foreground.opacity = surface.opacity;
+    const CGFloat groupAlpha = surface.fadeAsGroup ? surface.opacity : 1.;
+    const float foregroundOpacity = surface.fadeAsGroup ? 1.f : float(surface.opacity);
+    if (panel.container.alpha != groupAlpha) {
+        panel.container.alpha = groupAlpha;
+    }
+    if (panel.foreground.opacity != foregroundOpacity) {
+        panel.foreground.opacity = foregroundOpacity;
     }
 #endif
 

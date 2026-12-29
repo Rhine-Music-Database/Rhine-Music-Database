@@ -1756,6 +1756,11 @@ QString Host::qr(QString text) {
     return name;
 }
 QImage Host::image(const QString &key) const {
+    if (key == "hud:profile-avatar") {
+        // 图标四边各有 15px 透明留白。先取内框，再由头像控件做圆形裁剪。
+        static const auto avatar = QImage(QStringLiteral(":/icons/icon-256.png")).copy(16, 16, 224, 224);
+        return avatar;
+    }
     if (key == ":/hud/quality-disc.png") {
         static const QImage disc(QStringLiteral(":/hud/quality-disc.png"));
         return disc;

@@ -32,7 +32,7 @@ class ResponsiveHudTransition {
         return m_drag >= 90;
     }
     bool active(double time) const {
-        return time < m_start + .46 || m_sceneRunning || (m_returning && m_drag > .5);
+        return time < m_start + duration() || m_sceneRunning || (m_returning && m_drag > .5);
     }
     double songPanelOpacity() const {
         return m_lastSongPanelOpacity;
@@ -114,6 +114,10 @@ class ResponsiveHudTransition {
             m_followScene = m_enteringScene || (m_scenePage == ScenePage::Song && scenePage == ScenePage::Archive);
             m_old = m_last;
             m_oldGlass = m_lastGlass;
+            const auto mineChild = [](const QString &page) {
+                return page == "mine-detail" || page.startsWith("settings:");
+            };
+            m_mineFade = (m_key == "mine" && mineChild(key)) || (key == "mine" && mineChild(m_key));
             m_fromQuality = m_key.startsWith("quality:");
             m_fromPage = isFullPage(m_key);
             m_toPage = isFullPage(key);
@@ -123,7 +127,7 @@ class ResponsiveHudTransition {
             m_scenePage = scenePage;
             m_start = time;
             // 标签切换直接更新内容，不复用整页快照或移动整个 HUD。
-            if (!m_followScene && !m_fromPage && !m_toPage) {
+            if (!m_followScene && !m_fromPage && !m_toPage && !m_mineFade) {
                 m_start = -1;
                 m_old = {};
                 m_oldGlass.clear();
@@ -143,7 +147,7 @@ class ResponsiveHudTransition {
             }
         }
         m_lastTime = time;
-        double progress = std::clamp((time - m_start) / .46, 0., 1.);
+        double progress = std::clamp((time - m_start) / duration(), 0., 1.);
         if (m_followScene) {
             progress = std::clamp(m_enteringScene ? sceneProgress : 1 - sceneProgress, 0., 1.);
             if (progress > .995) {
@@ -179,7 +183,33 @@ class ResponsiveHudTransition {
             }
             result.append(QJsonArray{"restore"});
         };
-        if (progress < 1 && (m_fromPage || m_toPage)) {
+        if (progress < 1 && m_mineFade) {
+            const double fade = progress * progress * (3. - 2. * progress);
+            layer(m_old, 1. - fade, 0.);
+            layer(commands, fade, 0.);
+            m_composition = {true, m_old, commands, 1. - fade, 0., fade, 0.};
+            if (glassSurfaces) {
+                // 两页共用的底栏只绘制一次。其余玻璃与各自页面共用透明度，不独立计时。
+                auto outgoing = m_oldGlass;
+                for (auto &surface : *glassSurfaces) {
+                    surface.acceptsInput = false;
+                    const auto match = std::find_if(outgoing.begin(), outgoing.end(), [&](const auto &old) {
+                        return old.bounds == surface.bounds && old.tabBar.has_value() == surface.tabBar.has_value();
+                    });
+                    if (match != outgoing.end()) {
+                        outgoing.erase(match);
+                    } else {
+                        surface.fadeAsGroup = true;
+                        surface.opacity *= m_composition.incomingOpacity;
+                    }
+                }
+                transformGlass(outgoing, m_composition.outgoingOpacity, 0., true);
+                for (auto &surface : outgoing) {
+                    surface.fadeAsGroup = true;
+                }
+                *glassSurfaces += outgoing;
+            }
+        } else if (progress < 1 && (m_fromPage || m_toPage)) {
             const bool enteringGlassPage = glassSurfaces && !glassSurfaces->isEmpty();
             // 音质页没有玻璃底栏，仍沿用玻璃评论页的短距离淡入淡出。
             const bool slide = m_toPage && !enteringGlassPage && !m_key.startsWith("quality:");
@@ -264,6 +294,10 @@ class ResponsiveHudTransition {
     double m_drag = 0;
     double m_lastTime = 0;
     double m_lastSongPanelOpacity = 0.;
+    double duration() const {
+        return m_mineFade ? .24 : .46;
+    }
+    bool m_mineFade = false;
     bool m_fromQuality = false;
     bool m_fromPage = false;
     bool m_toPage = false;

@@ -56,6 +56,10 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGla
         m_scrollCurve.reset();
         stopFlick();
     }
+    if (m_scope.startsWith("mine:")) {
+        m_savedScope = m_scope;
+        m_savedOffset = m_scroll;
+    }
     m_scope = scope;
     m_scopeChanged = true;
     m_discoverHorizontal.clear();
@@ -63,7 +67,7 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGla
     m_discoverSwipeZones = {};
     m_discoverTabKey.clear();
     if (!home) {
-        m_scroll = 0;
+        m_scroll = scope == m_savedScope ? m_savedOffset : 0.;
     }
     m_queueModesExpanded = false;
     m_songOptionsExpanded = false;
@@ -248,12 +252,13 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             m_scroll = std::clamp(m_scrollCurve->sample(m_time)[0], 0., m_maximum);
         }
     }
+    const bool savedIndex = modal == "saved" && m_savedOverview;
     const bool terminalPage = modal == "discover" || modal == "search";
     const bool aggregateSearch = source["compactAggregateSearch"].toBool();
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
     if (!home && !songPage && !lyric && !m_settings) {
-        if ((modal == "discover" || modal == "audio-cache" || aggregateSearch || quality) &&
+        if ((savedIndex || modal == "discover" || modal == "audio-cache" || aggregateSearch || quality) &&
             !source["dark"].toBool() && !glassCase) {
             // 发现页浅色主题使用规范中的精确语义色，深色主题保留现有可读性配色。
             c.paper = {241. / 255., 240. / 255., 231. / 255., 1.};
@@ -349,6 +354,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.hit({10, 64, 46, 50}, "close-modal", "返回");
         c.text(RHINE_HUD_BRAND " / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
         c.text("播放音质", 57, 81, 26, 310, "demibold");
+    } else if (savedIndex) {
+        savedHeader(c, source);
     } else if (terminalPage) {
         if (scopedPlaylistSearch) {
             const double center = c.glass() ? 66. + c.textBounds(title, 27., 300., "bold").center().y() : 76.;
@@ -364,7 +371,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.terminalHeader(title, "02", identifier, scopedPlaylistSearch ? 56. : 20.);
         }
     } else if (!home && !m_settings) {
-        c.header(title, modal != "saved" || !m_savedOverview, m_collection.has_value(), !comments);
+        const bool fromSaved = source["savedDetail"].toBool() && modal.isEmpty();
+        c.header(title, true, m_collection.has_value() && !fromSaved, !comments && !fromSaved);
         if (comments && !c.glass()) {
             c.text("COMMENT ARCHIVE / 评论档案", 20, 126, 8, 353, "regular", c.muted);
         }
@@ -415,11 +423,12 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         settings(c, source);
     } else {
         const auto searchViewport = source["compactSearchViewport"].toObject();
-        const double contentTop = aggregateSearch ? searchViewport["y"].toDouble() / m_unit
+        const double contentTop = aggregateSearch             ? searchViewport["y"].toDouble() / m_unit
+                                  : savedIndex                ? savedViewportTop()
                                   : (terminalPage || quality) ? 130
-                                  : songPage   ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
-                                  : lyric      ? lyricsTop
-                                               : 158;
+                                  : songPage ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
+                                  : lyric    ? lyricsTop
+                                             : 158;
         c.beginContent(contentTop);
         if (quality) {
             end = qualityPage(c, source);
@@ -479,6 +488,11 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (!songPage) {
             c.field("compactScrollRect",
                     {0, contentTop, 393, std::max(0., c.interactionBottom() - contentTop)});
+            if (savedIndex) {
+                // MouseArea 用本地坐标计算增量，手势接收范围要独立于移动的列表裁剪框。
+                c.field("savedGestureRect",
+                        {0, TopSafeInset, 393, std::max(0., c.interactionBottom() - TopSafeInset)});
+            }
         } else if (lyric && !m_songOptionsExpanded && playerModeProgress > .001) {
             const double bottom = c.fields.value("playerBounds").toObject().value("y").toDouble() / m_unit;
             c.field("compactScrollRect", {0, lyricsTop, 393, std::max(0., bottom - lyricsTop)});
@@ -504,10 +518,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             activeTab = QStringLiteral("discover");
         } else if (modal == "search") {
             activeTab = QStringLiteral("search");
-        } else if (modal == "saved") {
+        } else if (modal == "saved" || modal == "settings" || modal == "tuning" || qualityFromSettings ||
+                   source["savedDetail"].toBool()) {
             activeTab = QStringLiteral("saved");
-        } else if (modal == "settings" || modal == "tuning" || qualityFromSettings) {
-            activeTab = QStringLiteral("settings");
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
                source["discoverAvailable"].toBool(true));
@@ -612,7 +625,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         } else if (route == "search") {
             captions.append("SEARCH");
         } else {
-            captions.append("SETTINGS");
+            captions.append("ME");
         }
     }
     if (nativeTabs && !immersive) {
@@ -837,7 +850,8 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     s["lyricsContentTop"] = (m_song ? m_songLayout.lyricsTop : TopSafeInset + 112.) * m_unit;
     s["archiveListY"] = m_archiveListY;
     s["archiveHeaderButton"] = m_fields.value("archiveHeaderButton");
-    s["compactScrollRect"] = m_fields.value("compactScrollRect");
+    s["compactScrollRect"] = m_fields.contains("savedGestureRect") ? m_fields.value("savedGestureRect")
+                                                                   : m_fields.value("compactScrollRect");
     s["discoverSwipeZones"] = m_discoverSwipeZones;
     QJsonObject discoverOffsets;
     for (auto it = m_discoverHorizontal.cbegin(); it != m_discoverHorizontal.cend(); ++it) {
@@ -1113,7 +1127,22 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     return false;
 }
 
+// 页头收起后列表从分类控件下方滑过。近方形窗口为首行保留空间。
+double ResponsiveHudLayout::savedListTop() const {
+    return SavedCompactTop + (m_height < 500. ? 0. : SavedHeaderTravel) - m_scroll;
+}
+
+double ResponsiveHudLayout::savedViewportTop() const {
+    return std::max(SavedCompactTop, savedListTop());
+}
+
 QPair<int, int> ResponsiveHudLayout::resultWindow(int count, bool search, bool gallery, bool liked) const {
+    if (!search && m_savedOverview) {
+        const double top = savedListTop();
+        const int first = std::clamp(int(std::floor((savedViewportTop() - top) / SavedRowHeight)), 0, count);
+        const int last = std::clamp(int(std::ceil((m_height - top) / SavedRowHeight)), first, count);
+        return {first, last};
+    }
     const double top = search ? 266 : liked ? 413 : gallery ? 211 : 294;
     const int columns = gallery ? 2 : 1;
     const double stride = gallery ? 224 : 68;

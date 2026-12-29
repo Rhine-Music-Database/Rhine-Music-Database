@@ -1564,7 +1564,7 @@ void NativeHud::container(double width, double opacity) {
     if (!albums) {
         const bool playingCollection = music.directoryIsPlaybackSource();
         card.playAll = {playingCollection ? QStringLiteral("正在播放") : QStringLiteral("▶  播放全部"),
-                        "music:play-loaded", false, !playingCollection};
+                        "music:play-loaded", false, !playingCollection && (!savedDetailActive() || !songs.isEmpty())};
     }
     if (music.archiveCanReturnToPlaybackSource()) {
         card.returnToPlayback = {"← 返回正在播放的列表", "archive:return-playing"};
@@ -1624,9 +1624,12 @@ void NativeHud::container(double width, double opacity) {
     } else if (!albums && music.directory && music.directory->artistSongsPaged &&
                music.directory->artistSongsMore) {
         card.more = {music.directoryLoading ? "载入中…" : "加载更多 ↓", "music:directory-more"};
-    } else if (!searching && !albums && (!music.directory || !music.directory->artistSongsPaged) &&
-               songs.size() < card.totalCount) {
-        card.more = {music.directoryLoading ? "载入中…" : "加载更多 ↓", "music:directory-more"};
+    } else if (!searching && !albums && (!music.directory || !music.directory->artistSongsPaged)) {
+        const int lane = music.archiveTrackLane();
+        if (lane > 0 ? music.hasMore[lane] : songs.size() < card.totalCount) {
+            const bool loading = lane > 0 ? music.sourceLoading() : music.directoryLoading;
+            card.more = {loading ? "载入中…" : "加载更多 ↓", "music:directory-more"};
+        }
     }
     if (resultCount == 0) {
         if (music.directoryLoading || music.detailLoading) {
