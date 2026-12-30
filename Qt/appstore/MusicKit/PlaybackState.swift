@@ -15,6 +15,7 @@ struct PlaybackState {
         lostQueue = false
         entries.removeAll()
         order.removeAll()
+        queueRows.removeAll()
         currentEntry = nil
         currentIndex = nil
         observedPlayback = false
@@ -38,10 +39,24 @@ struct PlaybackState {
     }
     private var entries: [String: Upcoming] = [:]
     private var order: [Upcoming] = []
+    private var queueRows: [Int] = []
     private var currentEntry: String?
     private(set) var currentIndex: Int?
 
+    // 系统队列可从中段起播、循环回绕或替换待播段，位置不等于客户端行号。
+    var currentQueueRow: Int? {
+        guard let index = currentIndex, queueRows.indices.contains(index), queueRows[index] >= 0 else {
+            return nil
+        }
+        return queueRows[index]
+    }
+
+    mutating func mapQueueRows(_ desired: [QueueTrack]) {
+        queueRows = desired.prefix(order.count).map { $0.row ?? -1 }
+    }
+
     mutating func install(_ queue: [Upcoming], current: String) {
+        queueRows.removeAll()
         order = queue
         entries = Dictionary(queue.map { ($0.entryID, $0) }, uniquingKeysWith: { first, _ in first })
         currentEntry = current

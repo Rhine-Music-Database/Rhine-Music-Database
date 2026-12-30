@@ -30,6 +30,7 @@ class PlaybackQueue : public QObject {
     const QString &collectionKey() const;
     int indexOf(const QJsonObject &track) const;
     int indexOfId(const QString &id) const;
+    int nativePlaybackIndex(const QString &id, const QString &mode, int reportedRow) const;
     bool isLoading() const;
 
     /// 用完整曲目替换队列；selected 非空时按歌曲身份选中。

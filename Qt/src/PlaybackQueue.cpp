@@ -183,6 +183,15 @@ int PlaybackQueue::indexOfId(const QString &id) const {
     return -1;
 }
 
+int PlaybackQueue::nativePlaybackIndex(const QString &id, const QString &mode, int reportedRow) const {
+    // 原生队列可能在两次轮询之间推进多行。编辑队列后，旧行号仍须和当前曲目核对。
+    if (reportedRow >= 0 && reportedRow < size() && at(reportedRow)["id"] == id) {
+        return reportedRow;
+    }
+    const int expected = nextIndex(mode);
+    return at(expected)["id"].toString() == id ? expected : indexOfId(id);
+}
+
 bool PlaybackQueue::isLoading() const {
     return m_snapshotLoading || (m_loading && sameRequestScope());
 }

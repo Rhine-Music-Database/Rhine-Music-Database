@@ -6,6 +6,7 @@ struct QueueTrack: Codable, Equatable {
     let id: String
     let libraryId: String?
     var current: Bool?
+    var row: Int?
 
     // 每次换曲只补足接下来的三首，避免连续向还未落定的系统队尾追加。
     static let lookahead = 3

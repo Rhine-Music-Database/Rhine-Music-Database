@@ -601,7 +601,7 @@ void MusicPlayer::publishAppleQueue() {
         for (int row = 0; row < items.size(); ++row) {
             const auto song = items.at(row).toObject();
             if (song["provider"] == "apple" && song["kind"] == "song" && (!single || row == selected)) {
-                QJsonObject entry{{"id", song["id"]}, {"libraryId", song["libraryId"]}};
+                QJsonObject entry{{"id", song["id"]}, {"libraryId", song["libraryId"]}, {"row", row}};
                 if (row == selected) {
                     entry["current"] = true;
                 }
@@ -1269,9 +1269,7 @@ void MusicPlayer::applyMediaState(const QJsonObject &update) {
     if (!loading && !failed && !current.isEmpty() && !nativeID.isEmpty() &&
         (nativeID != current["id"].toString() || changedEntry)) {
         // MusicKit 已起播。相邻两行可指向同一首歌，优先按当前顺序接管，不再次调用 play()。
-        const auto expected = queue.nextIndex(mode);
-        m_appleNextIndex =
-            queue.at(expected)["id"].toString() == nativeID ? expected : queue.indexOfId(nativeID);
+        m_appleNextIndex = queue.nativePlaybackIndex(nativeID, mode, update["musicKitQueueIndex"].toInt(-1));
         if (m_appleNextIndex >= 0) {
             commitAppleTransition();
         } else if (pauseAfterCurrentTrack || !next(1, true)) {

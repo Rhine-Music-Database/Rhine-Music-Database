@@ -229,6 +229,18 @@ void checkRepeatedQueueEntries(MusicApi &api, const auto &check) {
     const auto b = song("b");
     const auto c = song("c");
     const QJsonArray repeated{a, a, b, c};
+    // 系统队列已从第一个 A 跨过 B 到第二个 A，Qt 只看到了最后一次通知。
+    queue.restore({a, b, a, c}, 0, false);
+    const int adopted = queue.nativePlaybackIndex("a", "off", 2);
+    queue.select(adopted);
+    check(adopted == 2 && queue.at(queue.nextIndex("off")) == c,
+          "native queue catches up to the actual copy after skipping a poll");
+    check(queue.nativePlaybackIndex("c", "off", 1) == 3 &&
+              queue.nativePlaybackIndex("b", "off", 99) == 1 &&
+              queue.nativePlaybackIndex("missing", "off", 0) == -1,
+          "stale native positions must match the expected track");
+    queue.restore(repeated, 0, false);
+    check(queue.nativePlaybackIndex("a", "off", -1) == 1, "legacy native state advances adjacent copies");
     for (bool hydrate : {false, true}) {
         queue.restore(repeated, 1, hydrate);
         check(queue.items() == repeated && queue.index() == 1 && queue.nextIndex("off") == 2,

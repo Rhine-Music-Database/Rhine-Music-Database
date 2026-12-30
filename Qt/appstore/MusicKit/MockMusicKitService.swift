@@ -18,7 +18,8 @@ final class MockMusicKitService: MusicServiceProtocol {
     private var duration = 0.0
     private var ended = 0
     private var advances = 0
-    private var upcoming: (id: String, advances: Bool)?
+    private var currentRow = -1
+    private var upcoming: (id: String, row: Int, advances: Bool)?
     private var failure = ""
     private(set) var authorized = false
     var changed: (() -> Void)?
@@ -196,11 +197,12 @@ final class MockMusicKitService: MusicServiceProtocol {
     func setQueue(_ tracks: [QueueTrack], mode: String) {
         let ordered = QueueTrack.upcoming(tracks, from: current, wrap: mode == "all" || mode == "shuffle")
         upcoming = nil
+        currentRow = ordered.first?.row ?? -1
         guard !ordered.isEmpty else { return }
         if mode == "one" || (mode != "off" && tracks.count == 1) {
-            upcoming = (current, false)
+            upcoming = (current, currentRow, false)
         } else if ordered.count > 1 {
-            upcoming = (ordered[1].id, true)
+            upcoming = (ordered[1].id, ordered[1].row ?? -1, true)
         }
     }
     private var time: Double { position + (started.map { clock() - $0 } ?? 0) }
@@ -208,6 +210,7 @@ final class MockMusicKitService: MusicServiceProtocol {
     func control(_ action: String, _ value: Double) {
         switch action {
         case "stop":
+            currentRow = -1
             current = ""; upcoming = nil; failure = ""; started = nil; duration = 0; position = 0
 #if os(iOS)
             audio?.stop()
@@ -240,6 +243,7 @@ final class MockMusicKitService: MusicServiceProtocol {
             if let next = upcoming {
                 do {
                     try load(next.id, at: 0, paused: false)
+                    currentRow = next.row
                     if next.advances { advances += 1 }
                     else { upcoming = next }
                 }
@@ -250,6 +254,7 @@ final class MockMusicKitService: MusicServiceProtocol {
             }
         }
         return ["musicKitTrack": current, "musicKitAdvance": advances,
+            "musicKitQueueIndex": currentRow,
             "playing": started != nil, "requested": started != nil,
             "buffering": false, "seekable": duration > 0, "position": min(time, duration),
             "duration": duration, "ended": ended, "error": failure, "audioVariant": "Mock"]
