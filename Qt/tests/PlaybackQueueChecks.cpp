@@ -592,6 +592,32 @@ int main(int argc, char **argv) {
     }
     PlaybackQueue queue(nullptr);
 
+    // 拖动只改本轮未播的顺序。取消、越界或跨过当前歌曲时不发布任何修改。
+    {
+        const QJsonArray original{song("1"), song("2"), song("3"), song("4"), song("5")};
+        queue.replace(original, song("2"));
+        int changed = 0;
+        const auto connection = QObject::connect(&queue, &PlaybackQueue::changed, [&] { ++changed; });
+        check(!queue.moveUpcoming(-1, 2) && !queue.moveUpcoming(2, 5) && !queue.moveUpcoming(0, 3) &&
+                  !queue.moveUpcoming(1, 2) && !queue.moveUpcoming(3, 1) && !queue.moveUpcoming(2, 2) &&
+                  !changed && queue.items() == original,
+              "queue reorder rejects invalid moves and preserves playback history");
+        check(queue.moveUpcoming(4, 2) && changed == 1 && queue.current() == song("2") &&
+                  queue.index() == 1 && queue.at(queue.nextIndex("off")) == song("5") &&
+                  queue.toJson() == QJsonArray{song("1"), song("2"), song("5"), song("3"), song("4")},
+              "an upward move selects the new next track without changing the current one");
+        check(queue.moveUpcoming(2, 4) && changed == 2 && queue.items() == original,
+              "a downward move uses the final row as its destination");
+        QObject::disconnect(connection);
+        queue.setShuffle(true);
+        const auto shuffled = queue.items();
+        check(queue.moveUpcoming(1, 3) && queue.at(3) == shuffled.at(1) && queue.at(1) == shuffled.at(2),
+              "queue reorder edits the visible shuffle round");
+        queue.setShuffle(false);
+        check(queue.items() == original && queue.index() == 1,
+              "leaving shuffle restores the original order and playing index after a drag");
+    }
+
     // 替换只接受完整歌曲，按身份去重并保持输入顺序。
     queue.replace(QJsonArray{song("1"), song("2"), song("1"), QJsonObject{{"kind", "playlist"}}, song("3")},
                   song("2"));
@@ -693,6 +719,15 @@ int main(int argc, char **argv) {
     check(queue.size() == 2 && queue.index() == 1 && queue.at(1)["id"] == "6" &&
               queue.collectionKey() == "collection-b",
           "snapshot replaces order, index and playback source");
+    const QJsonArray repeated{song("5"), song("5"), song("6"), song("7")};
+    queue.syncSnapshot(repeated, 1, "collection-b", false, true);
+    check(queue.items() == repeated && queue.index() == 1 && queue.current() == song("5") &&
+              queue.isLoading() && !queue.moveUpcoming(2, 3),
+          "a loading service snapshot preserves duplicate rows and blocks reordering");
+    queue.syncSnapshot(repeated, 1, "collection-b");
+    check(!queue.isLoading() && queue.moveUpcoming(2, 3) && queue.at(3) == song("6") &&
+              queue.remove(2) && queue.at(2) == song("6") && queue.index() == 1,
+          "completed snapshots allow edits at the original service row numbers");
     queue.clear();
     check(queue.isEmpty() && queue.index() == -1 && queue.collectionKey().isEmpty(),
           "clear empties the queue and drops its playback source");
@@ -895,6 +930,7 @@ int main(int argc, char **argv) {
                hydrated.at(4) == nextBatch.at(2) && hydrated.at(5) == nextBatch.at(3);
     };
     check(keptNext(), "play-next requests are ordered before hydration completes");
+    check(!hydrated.moveUpcoming(2, 1) && keptNext(), "pending hydration cannot overwrite a manual move");
     check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 207 &&
               hydrated.orderBeforeShuffle().size() == 207 && keptNext(),
           "deferred shuffle must keep explicitly queued songs immediately after the current song");

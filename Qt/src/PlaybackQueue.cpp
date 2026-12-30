@@ -127,7 +127,7 @@ int PlaybackQueue::indexOfId(const QString &id) const {
 }
 
 bool PlaybackQueue::isLoading() const {
-    return m_loading && sameRequestScope();
+    return m_snapshotLoading || (m_loading && sameRequestScope());
 }
 
 bool PlaybackQueue::sameRequestScope() const {
@@ -137,6 +137,7 @@ bool PlaybackQueue::sameRequestScope() const {
 void PlaybackQueue::cancelLoad() {
     ++m_generation;
     m_loading = false;
+    m_snapshotLoading = false;
     m_pendingShuffle = false;
     m_pendingNext.clear();
     m_ids = {};
@@ -168,10 +169,13 @@ void PlaybackQueue::replace(const QJsonArray &values, const QJsonObject &selecte
     publish(sanitized(values), selected.isEmpty() ? QString() : identity(selected));
 }
 
-void PlaybackQueue::syncSnapshot(const QJsonArray &values, int row, const QString &collectionKey, bool temporary) {
+void PlaybackQueue::syncSnapshot(const QJsonArray &values, int row, const QString &collectionKey,
+                                 bool temporary, bool loading) {
     cancelLoad();
     m_orderBeforeShuffle.clear();
-    m_items = sanitized(values);
+    // 服务已生成可播放队列。当前曲也能再次排到下一首，去重会让后续操作的行号错位。
+    m_items = values;
+    m_snapshotLoading = loading;
     m_index = row >= 0 && row < m_items.size() ? row : -1;
     m_collectionKey = collectionKey;
     m_collectionTemporary = temporary;
@@ -347,6 +351,18 @@ bool PlaybackQueue::remove(int row) {
     if (row < m_index) {
         --m_index;
     }
+    emit changed();
+    return true;
+}
+
+bool PlaybackQueue::moveUpcoming(int from, int to) {
+    // 补全中的队列还会按 ID 顺序重新发布。随机模式只调整本轮，退出时仍恢复原顺序。
+    if (m_loading || m_snapshotLoading || from <= m_index || to <= m_index || from >= size() ||
+        to >= size() || from == to) {
+        return false;
+    }
+    const auto track = m_items.takeAt(from);
+    m_items.insert(to, track);
     emit changed();
     return true;
 }

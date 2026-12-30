@@ -1014,7 +1014,7 @@ bool Engine::compactSceneObscured() const {
     if (hud.modal == "quality" && !hud.qualityFromSettings() && hud.animating(m_animationTime)) {
         return false;
     }
-    return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
+    return !hud.modal.isEmpty() || hud.lyricsMode || hud.inlineQueue() || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
 /** 隐藏与已停稳页面继续推进 HUD，场景只在路由、选中曲目或可见视口变化时恢复。 */
@@ -1384,10 +1384,11 @@ void Engine::action(QString value) {
     }
     app->hud.action(value);
     // 连续拖动只更新页面位置，不反复同步查询后台播放服务。
-    const bool scrollGesture =
-        value.startsWith("mobile:lyrics-") || value == "mobile:archive-begin" ||
-        value == "mobile:archive-release" || value.startsWith("mobile:comments-drag:") ||
-        value == "mobile:comments-release" || value.startsWith("mobile:discover-scroll");
+    const bool scrollGesture = value.startsWith("queue:drag:") || value.startsWith("mobile:lyrics-") ||
+                               value == "mobile:archive-begin" || value == "mobile:archive-release" ||
+                               value.startsWith("mobile:comments-drag:") ||
+                               value == "mobile:comments-release" ||
+                               value.startsWith("mobile:discover-scroll");
     if (!value.startsWith("playlist:drag:") && (!app->hud.compactLayout() || !scrollGesture)) {
         pollMedia();
     }
@@ -2142,7 +2143,7 @@ void Engine::wakeCompactScroll() {
     }
 }
 
-void Engine::setCompactGlassPress(QRectF bounds) {
+void Engine::setCompactGlassPress(QRectF bounds, QString action) {
 #ifdef Q_OS_IOS
     if (!app || (!bounds.isEmpty() && !compactLayout())) {
         return;
@@ -2150,8 +2151,12 @@ void Engine::setCompactGlassPress(QRectF bounds) {
     if (m_appleHudGlass) {
         m_appleHudGlass->setPress(bounds, app->hud.reduced);
     }
+    if (app->hud.setSongPress(action)) {
+        wake(false);
+    }
 #else
     Q_UNUSED(bounds);
+    Q_UNUSED(action);
 #endif
 }
 
@@ -3617,7 +3622,8 @@ void Engine::step(double seconds) {
     const bool rotationRequested = DiscRotation::requested(
         app->hud.discRotation, PlatformFeatures::discRotationAvailable(), app->hud.reduced);
     m_discRotating = m_visible && rotationRequested && app->hud.modal.isEmpty() &&
-                     (!compact || (compactSong && !app->hud.lyricsMode)) &&
+                     (!compact || (compactSong && !app->hud.lyricsMode && !app->hud.inlineQueue() &&
+                                   !app->hud.commentsMode)) &&
                      m_frame.value("mode") == "detail" && !m_frame.value("viewer").toBool() &&
                      current["kind"] == "song" && PlaybackQueue::identity(current) == identity && playing;
     m_discAngle = DiscRotation::step(m_discAngle, seconds - m_discTime, m_discRotating, rotationRequested,

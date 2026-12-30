@@ -989,7 +989,7 @@ bool runNativeHostChecks(const QString &root) {
 
 // 正方形窗口下的唱片、歌曲详情和资料库布局检查。
 namespace {
-constexpr double SongPanelRequiredHeight = 36. + 354. + 34.; // titleReserve + 控制区 + 手势区 = 424
+constexpr double SongProgressOffset = 146.; // 标题预留 36 + 进度行偏移 110
 QJsonObject songVisibilityFrame(double aspect) {
     return QJsonObject{{"mobileHud", true},
                        {"mode", QStringLiteral("detail")},
@@ -1011,7 +1011,7 @@ SongLayoutProbe probeSongLayout(Glyphs &glyphs, double aspect) {
     player.hasTrack = true;
     player.durationMs = 243000;
     layout.setPlayer(player);
-    SongDetailCard::Model song;
+    SongDetailCard::Model song{};
     song.title = player.title;
     song.artist = player.artist;
     song.dark = true;
@@ -1025,7 +1025,9 @@ SongLayoutProbe probeSongLayout(Glyphs &glyphs, double aspect) {
     probe.mHeight = 1080. / layout.unit();
     const auto top = state["songPanelTop"];
     probe.panelTop = top.toDouble() * probe.mHeight;
-    probe.sheetScale = (probe.mHeight - probe.panelTop) / SongPanelRequiredHeight;
+    // 独立测量面板内部偏移，整体上移产生的底部留白不参与缩放。
+    const double progressTop = state["lyricsControlsTop"].toDouble() / layout.unit();
+    probe.sheetScale = (progressTop - probe.panelTop) / SongProgressOffset;
     return probe;
 }
 struct ArchiveMaskProbe {
@@ -1122,9 +1124,9 @@ bool checkShortSongRecordVisibility() {
 bool checkSongNavigationLayout(Glyphs &glyphs) {
     bool ok = true;
     constexpr double navBottom = 108.;
-    constexpr double panelNeed = 424.;
+    constexpr double tallPanelHeight = 456.;
     constexpr double titleWidth = 310.;
-    for (const double aspect : {0.460, 0.600, 0.739, 0.750, 0.800, 0.850, 0.900, 0.920, 0.950, 0.990}) {
+    for (const double aspect : {0.460, 0.5625, 0.600, 0.739, 0.750, 0.800, 0.850, 0.900, 0.920, 0.950, 0.990}) {
         ResponsiveHudLayout layout;
         layout.resize(1080. * aspect);
         const double mHeight = 1080. / layout.unit();
@@ -1133,7 +1135,7 @@ bool checkSongNavigationLayout(Glyphs &glyphs) {
         player.artist = QStringLiteral("塞壬唱片-MSR");
         player.durationMs = 243000;
         layout.setPlayer(player);
-        SongDetailCard::Model song;
+        SongDetailCard::Model song{};
         song.title = player.title;
         song.artist = player.artist;
         song.dark = true;
@@ -1174,13 +1176,9 @@ bool checkSongNavigationLayout(Glyphs &glyphs) {
         if (!clearsNav || !clearsLike || !fits) {
             ok = false;
         }
-        if (aspect <= 0.600) {
-            const bool unchanged = std::abs(panelTop - std::max(0., mHeight - panelNeed)) < 1e-6;
-            if (!unchanged) {
-                qCritical() << "[song layout] tall layout changed for aspect" << aspect << "panelTop"
-                            << panelTop;
-                ok = false;
-            }
+        if (mHeight >= 660. && std::abs(mHeight - panelTop - tallPanelHeight) > 1e-6) {
+            qCritical() << "[song layout] tall layout changed for aspect" << aspect << "panelTop" << panelTop;
+            ok = false;
         }
     }
     return ok;
@@ -1214,9 +1212,9 @@ bool checkSongControlHitAreas(Glyphs &glyphs) {
         const char *action;
         double minHeight;
     };
-    const QVector<Expected> expected{{"player:prev", 48.}, {"player:toggle", 48.}, {"player:next", 48.},
-                                     {"player:lyrics", 44.}, {"player:mode", 44.}, {"player:open", 44.},
-                                     {"mobile:song-options", 44.}};
+    const QVector<Expected> expected{
+        {"player:prev", 48.}, {"player:toggle", 48.},  {"player:next", 48.},        {"player:lyrics", 44.},
+        {"player:open", 44.}, {"music:comments", 44.}, {"mobile:song-options", 44.}};
     bool ok = true;
     for (const double aspect : {0.750, 0.850, 0.920, 0.950, 0.990}) {
         for (const bool twoLineTitle : {false, true}) {
@@ -1231,7 +1229,7 @@ bool checkSongControlHitAreas(Glyphs &glyphs) {
             player.seekable = true;
             player.durationMs = 243000;
             layout.setPlayer(player);
-            SongDetailCard::Model song;
+            SongDetailCard::Model song{};
             song.title = player.title;
             song.artist = player.artist;
             song.dark = true;
@@ -1239,6 +1237,8 @@ bool checkSongControlHitAreas(Glyphs &glyphs) {
             const QJsonObject source{{"dark", true},
                                      {"mode", QStringLiteral("detail")},
                                      {"selectedSongIsCurrent", true},
+                                     {"qualitySystemManaged", true},
+                                     {"commentsAvailable", true},
                                      {"playerAudioVariant", QStringLiteral("Lossless")}};
             QJsonArray commands;
             QJsonArray hits;
@@ -1266,13 +1266,13 @@ bool checkSongControlHitAreas(Glyphs &glyphs) {
                 }
                 rects.append({action, rect});
             }
-            const QRectF quality = songHitRect(hits, QStringLiteral("quality:open"), unit);
+            const QRectF quality = songHitRect(hits, QStringLiteral("mobile:quality"), unit);
             const QRectF seek = songFieldRect(state, QStringLiteral("seek"), unit);
             if (quality.isEmpty() || seek.isEmpty()) {
                 qCritical() << "[song layout] quality or seek rect missing" << aspect << twoLineTitle << quality << seek;
                 ok = false;
             } else {
-                rects.append({QStringLiteral("quality:open"), quality});
+                rects.append({QStringLiteral("mobile:quality"), quality});
                 rects.append({QStringLiteral("seek"), seek});
             }
             for (int first = 0; first < rects.size(); ++first) {
@@ -1294,7 +1294,7 @@ bool checkSongControlHitAreas(Glyphs &glyphs) {
 bool checkGlassSongLayout(Glyphs &glyphs) {
     bool ok = true;
     const QString artist = QStringLiteral("Rhine Artist");
-    for (const double aspect : {0.600, 0.750, 0.850, 0.920, 0.950, 0.990}) {
+    for (const double aspect : {0.460, 0.600, 0.750, 0.850, 0.920, 0.950, 0.990, 0.999}) {
         for (const bool twoLineTitle : {false, true}) {
             ResponsiveHudLayout layout;
             layout.resize(1080. * aspect);
@@ -1307,7 +1307,7 @@ bool checkGlassSongLayout(Glyphs &glyphs) {
             player.seekable = true;
             player.durationMs = 243000;
             layout.setPlayer(player);
-            SongDetailCard::Model song;
+            SongDetailCard::Model song{};
             song.title = player.title;
             song.artist = artist;
             song.dark = true;
@@ -1315,14 +1315,31 @@ bool checkGlassSongLayout(Glyphs &glyphs) {
             const QJsonObject source{{"dark", true},
                                      {"glassCase", true},
                                      {"mode", QStringLiteral("detail")},
+                                     {"playerAudioVariant", "无损"},
+                                     {"qualitySystemManaged", true},
                                      {"selectedSongIsCurrent", true}};
             QJsonArray commands;
             QJsonArray hits;
             layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
             const QJsonObject state = layout.state(source);
             const QRectF seek = songFieldRect(state, QStringLiteral("seek"), unit);
-            // 透明主题的进度轨道中心在拖动区顶之下 18，厚度 4。
-            const double trackTop = seek.top() + 18. - 2.;
+            const auto play = songHitRect(hits, QStringLiteral("player:toggle"), unit);
+            const auto queue = songHitRect(hits, QStringLiteral("player:open"), unit);
+            if (queue.height() < 43.99 || play.isEmpty() || play.bottom() > queue.top() + .01 ||
+                queue.bottom() > 1080. / unit - ResponsiveHudLayout::BottomGestureInset + .01) {
+                qCritical() << "[song layout] glass footer overlaps playback or bottom inset" << aspect
+                            << play << queue;
+                ok = false;
+            }
+            // 可点音质的进度轨道中心在拖动区顶之下 26，厚度 4。
+            const auto quality = songHitRect(hits, QStringLiteral("mobile:quality"), unit);
+            const double trackCenter = seek.top() + 26.;
+            const double trackTop = trackCenter - 2.;
+            if (quality.isEmpty() || seek.bottom() > quality.top() || quality.bottom() > play.top() + .01 ||
+                (aspect <= .75 && std::abs(2. * play.center().y() - trackCenter - queue.center().y()) > .01)) {
+                qCritical() << "[song layout] glass control spacing" << aspect << seek << quality << play << queue;
+                ok = false;
+            }
             double artistBottom = -1.;
             for (const QJsonValue &entry : commands) {
                 const QJsonArray command = entry.toArray();
@@ -1353,7 +1370,7 @@ bool checkShortSongSheetScale(Glyphs &glyphs) {
     for (const double aspect : {0.600, 0.750, 0.920, 0.950, 0.999}) {
         const auto probe = probeSongLayout(glyphs, aspect);
         // 面板顶来自真实排版；是否越界由 checkSongControlHitAreas 直接检查控件命中区。
-        const bool fits = probe.panelTop >= -1e-6 && probe.sheetScale <= 1. + 1e-6;
+        const bool fits = probe.panelTop >= -1e-6 && probe.sheetScale > 0. && probe.sheetScale <= 1. + 1e-6;
         qInfo().noquote() << "[compact layout] sheet aspect=" << QString::number(aspect, 'f', 3) << "m_height="
                           << QString::number(probe.mHeight, 'f', 2) << "panelTop="
                           << QString::number(probe.panelTop, 'f', 2) << "sheetScale="

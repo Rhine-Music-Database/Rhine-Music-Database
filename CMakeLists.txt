@@ -253,6 +253,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/LyricPronunciation.h
     Qt/src/ResponsiveComments.cpp
     Qt/src/ResponsiveHudPages.cpp
+    Qt/src/ResponsiveHudQueue.cpp
     Qt/src/ResponsiveSettings.cpp
     Qt/src/ResponsiveHudContent.cpp
     Qt/src/ResponsiveHudContent.h

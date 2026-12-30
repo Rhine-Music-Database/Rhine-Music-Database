@@ -153,8 +153,10 @@ class ResponsiveHudTransition {
             const bool returning = childOf(key, m_key);
             m_back = returning || (!toTab.isEmpty() && fromTab.isEmpty()) ||
                      (isFullPage(m_key) && !isFullPage(key));
-            m_navigationSlide = returning || childOf(m_key, key);
-            m_fromQuality = m_key.startsWith("quality:");
+            // 从迷你播放条进入/返回时没有可跟随的资料库唱片镜头，复用二级页过渡。
+            m_navigationSlide = returning || childOf(m_key, key) ||
+                                (!m_followScene && ((!fromTab.isEmpty() && scenePage == ScenePage::Song) ||
+                                                    (!toTab.isEmpty() && m_scenePage == ScenePage::Song)));
             m_fromPage = isFullPage(m_key);
             m_toPage = isFullPage(key);
             m_drag = 0;
@@ -247,17 +249,16 @@ class ResponsiveHudTransition {
                 *glassSurfaces += outgoing;
             }
         } else if (progress < 1 && (m_fromPage || m_toPage)) {
-            // 评论从右侧进入，返回时沿原路退出。音质页保留原有纵向淡入淡出。
-            const bool qualityTransition = m_fromQuality || m_key.startsWith("quality:");
-            const double shift = qualityTransition ? 0. : (m_back ? -1. : 1.) * height * .065;
+            // 评论从右侧进入，返回时沿原路退出。
+            const double shift = (m_back ? -1. : 1.) * height * .065;
             const double offset = shift * (1. - eased);
             // 纸色遮住下层唱片，出发页保留到目标页可见，避免切换时露出空白底色。
             if (!m_old.isEmpty()) {
-                layer(m_old, 1. - eased, qualityTransition ? -18. * eased : 0., -shift * eased);
+                layer(m_old, 1. - eased, 0., -shift * eased);
             }
-            layer(commands, eased, qualityTransition ? 18. * (1. - eased) : 0., offset);
+            layer(commands, eased, 0., offset);
             if (glassSurfaces) {
-                // 原生玻璃与所属页面同步过渡，避免旧控件在第一帧消失。
+                // 原生玻璃单独渲染，同步保留两侧的控件，避免播放页圆钮切到评论播控时突变。
                 slideGlass(*glassSurfaces, eased, offset);
                 auto outgoing = m_oldGlass;
                 slideGlass(outgoing, 1. - eased, -shift * eased, true);
@@ -291,7 +292,11 @@ class ResponsiveHudTransition {
             }
             if (glassSurfaces) {
                 // 底栏固定在原位，透明度跟随所属列表的转场进度。
-                if (!glassSurfaces->isEmpty()) {
+                if (sharedControls && progress < .5) {
+                    // 播放页也有独立玻璃按钮。上下半程分别保留旧、新控件，避免系统底栏提前消失。
+                    *glassSurfaces = m_oldGlass;
+                    transformGlass(*glassSurfaces, outgoingOpacity, 0., true);
+                } else if (!glassSurfaces->isEmpty()) {
                     const bool sharedTabs = m_collectionFade && std::any_of(
                         m_oldGlass.cbegin(), m_oldGlass.cend(), [](const auto &s) { return s.tabBar.has_value(); });
                     for (auto &surface : *glassSurfaces) {
@@ -301,6 +306,8 @@ class ResponsiveHudTransition {
                         }
                         if (surface.collectionControl) {
                             surface.offsetX += m_composition.incomingOffsetX;
+                        } else if (sharedControls && !surface.tabBar) {
+                            surface.offsetY += incomingOffset;
                         }
                         surface.acceptsInput = false;
                     }
@@ -337,9 +344,6 @@ class ResponsiveHudTransition {
         if (m_tabFade) {
             return .16;
         }
-        if (m_fromQuality || m_key.startsWith("quality:")) {
-            return .46;
-        }
         return m_collectionFade || m_navigationSlide || m_toPage || m_fromPage ? .26 : .46;
     }
     bool m_tabFade = false;
@@ -347,7 +351,7 @@ class ResponsiveHudTransition {
     bool m_collectionFade = false;
     bool m_navigationSlide = false;
     static bool isFullPage(const QString &key) {
-        return key == "comments" || key.startsWith("quality:");
+        return key == "comments" || key.startsWith("player:") || key.startsWith("quality:");
     }
 
     QString m_key;
@@ -361,7 +365,6 @@ class ResponsiveHudTransition {
     double m_drag = 0;
     double m_lastTime = 0;
     double m_lastSongPanelOpacity = 0.;
-    bool m_fromQuality = false;
     bool m_fromPage = false;
     bool m_toPage = false;
     bool m_returning = false;

@@ -46,6 +46,7 @@
 - (void)openPlayer;
 - (void)togglePlayback;
 - (void)nextTrack;
+- (void)openQueue;
 @end
 
 @implementation RhineHudTabDelegate
@@ -80,6 +81,11 @@
 - (void)nextTrack {
     if (navigate) {
         navigate(QStringLiteral("player:next"));
+    }
+}
+- (void)openQueue {
+    if (navigate) {
+        navigate(QStringLiteral("player:open"));
     }
 }
 @end
@@ -124,6 +130,7 @@ API_AVAILABLE(ios(26.0))
     UIButton *_play;
     NSString *_playSymbol;
     UIButton *_next;
+    UIButton *_queue;
     UIImageView *_artwork;
     UILabel *_title;
     UILabel *_subtitle;
@@ -175,7 +182,12 @@ API_AVAILABLE(ios(26.0))
     [_next addTarget:delegate action:@selector(nextTrack) forControlEvents:UIControlEventTouchUpInside];
     [_next setImage:[UIImage systemImageNamed:@"forward.end.fill"] forState:UIControlStateNormal];
     _next.accessibilityLabel = @"下一首";
-    for (UIButton *button in @[ _details, _play, _next ]) {
+    _queue = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_queue addTarget:delegate action:@selector(openQueue) forControlEvents:UIControlEventTouchUpInside];
+    [_queue setImage:[UIImage systemImageNamed:@"list.bullet"] forState:UIControlStateNormal];
+    _queue.accessibilityLabel = @"播放队列";
+    _queue.tintColor = UIColor.labelColor;
+    for (UIButton *button in @[ _details, _play, _next, _queue ]) {
         [button addTarget:self
                       action:@selector(pressControl:)
             forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
@@ -218,7 +230,7 @@ API_AVAILABLE(ios(26.0))
     details.translatesAutoresizingMaskIntoConstraints = NO;
     [_details addSubview:details];
 
-    auto *controls = [[UIStackView alloc] initWithArrangedSubviews:@[_details, _play, _next]];
+    auto *controls = [[UIStackView alloc] initWithArrangedSubviews:@[ _details, _play, _next, _queue ]];
     controls.alignment = UIStackViewAlignmentFill;
     controls.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:controls];
@@ -235,6 +247,7 @@ API_AVAILABLE(ios(26.0))
         [_artwork.heightAnchor constraintEqualToAnchor:_artwork.widthAnchor],
         [_play.widthAnchor constraintEqualToConstant:44.],
         [_next.widthAnchor constraintEqualToConstant:44.],
+        [_queue.widthAnchor constraintEqualToConstant:44.],
     ]];
     return self;
 }

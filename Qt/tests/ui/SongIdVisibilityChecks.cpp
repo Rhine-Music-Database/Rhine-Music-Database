@@ -491,14 +491,14 @@ CompactDiagnostics runCompact(const QString &root, bool glass, const QString &ta
               anyHit(off.hits, "player:next") && anyHit(off.hits, "back"),
           tag + ": off keeps artist and ordinary playback controls", joined(off.texts.labels));
     {
-        const QStringList titleLines = rig.glyphs.wrap(title, 310, 30, "demibold");
+        const QStringList titleLines = rig.glyphs.wrap(title, 294, 30, "demibold");
         const bool titleShown = !titleLines.isEmpty() &&
                                 std::all_of(titleLines.cbegin(), titleLines.cend(), [&](const QString &line) {
                                     return off.texts.labels.contains(line);
                                 });
-        check(titleShown && off.texts.labels.contains(QStringLiteral("歌词")) &&
-                  off.texts.labels.contains(QStringLiteral("队列")),
-              tag + ": compact song page keeps title and lyrics/queue controls", joined(titleLines) + QStringLiteral(" in ") + joined(off.texts.labels));
+        check(titleShown && anyHit(off.hits, "player:lyrics") && anyHit(off.hits, "player:open"),
+              tag + ": compact song page keeps title and lyrics/queue controls",
+              joined(titleLines) + QStringLiteral(" in ") + joined(off.texts.labels));
         if (!glass) check(off.texts.labels.contains(QStringLiteral("测试专辑")) && off.texts.labels.contains(QStringLiteral("已暂停")),
                           "compact ordinary off keeps album and paused metadata", joined(off.texts.labels));
     }
@@ -514,7 +514,7 @@ CompactDiagnostics runCompact(const QString &root, bool glass, const QString &ta
               anyHit(on.hits, "player:next") && anyHit(on.hits, "back"),
           tag + ": on retains artist, transport and back controls", joined(on.texts.labels));
     if (!idCommand.isEmpty()) {
-        const auto titleCommand = findText(on.texts, rig.glyphs.wrap(title, 310, 30, "demibold").value(0));
+        const auto titleCommand = findText(on.texts, rig.glyphs.wrap(title, 294, 30, "demibold").value(0));
         const auto artistCommand = findText(on.texts, artist);
         const double idSize = idCommand.at(4).toDouble();
         const double idTop = idCommand.at(3).toDouble();

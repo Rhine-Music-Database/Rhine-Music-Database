@@ -55,6 +55,7 @@ class MusicPlayer : public QObject {
     static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
                                            const QJsonObject &track, int attempts);
     void remove(int index);
+    bool moveUpcoming(int from, int to);
     void clearUpcoming();
     void stop();
     void setQuality(const QString &value);
@@ -155,7 +156,7 @@ class MusicPlayer : public QObject {
 #ifdef Q_OS_IOS
     std::unique_ptr<QObject> m_playbackBackgroundTask;
 #endif
-    bool remoteCommand(const QString &method, QJsonObject arguments = {});
+    bool remoteCommand(const QString &method, QJsonObject arguments = {}, QJsonObject *result = nullptr);
     void setLoading(bool value);
     bool tryRecoverPlayback(double position, bool requested, int retryAfterMs = 0);
     MusicApi::Valid valid(quint64 generation);

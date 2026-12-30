@@ -35,13 +35,16 @@ class PlaybackQueue : public QObject {
     /// 用完整曲目替换队列；selected 非空时按歌曲身份选中。
     void replace(const QJsonArray &values, const QJsonObject &selected = {});
     /// 同步服务端快照；调用方负责通知界面，避免中间状态被提前绘制。
-    void syncSnapshot(const QJsonArray &values, int row, const QString &collectionKey = {}, bool temporary = false);
+    void syncSnapshot(const QJsonArray &values, int row, const QString &collectionKey = {},
+                      bool temporary = false, bool loading = false);
     void select(int row);
     /// 保持已选中的同一首歌，否则查找或追加到队尾。
     void selectTrack(const QJsonObject &track);
     bool enqueueNext(const QJsonArray &tracks);
     bool enqueue(const QJsonObject &track, bool next = false);
     bool remove(int row);
+    /// 只调整还没有播放的行，to 是移动后的行号，不改变当前歌曲或原歌单。
+    bool moveUpcoming(int from, int to);
     /// 用同一首歌的新元数据刷新当前项，身份不一致时忽略。
     void updateCurrent(const QJsonObject &track);
     void clearUpcoming(const QJsonObject &current);
@@ -98,6 +101,7 @@ class PlaybackQueue : public QObject {
     int m_index = -1;
     quint64 m_generation = 0;
     bool m_loading = false;
+    bool m_snapshotLoading = false;
     bool m_shuffle = false;
     bool m_pendingShuffle = false;
     // 补页期间用户指定的下一首，顺序仍以队列为准。

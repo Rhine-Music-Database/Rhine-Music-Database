@@ -656,7 +656,10 @@ void CommentsController::applyFloor(const QString &commentId, const QJsonObject 
         replies.append(reply);
     }
     item["replies"] = replies;
-    item["repliesExpanded"] = true;
+    // 翻页途中可能已经收起楼层，只在首次加载时自动展开。
+    if (first) {
+        item["repliesExpanded"] = true;
+    }
     item["repliesLoading"] = false;
     item["repliesError"] = QString();
     item["repliesHasMore"] = body["hasMore"].toBool(data["hasMore"].toBool(false));

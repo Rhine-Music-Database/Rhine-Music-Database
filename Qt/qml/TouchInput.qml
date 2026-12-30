@@ -45,13 +45,15 @@ Item {
         id: playlistDrag
         anchors.fill: parent
         z: 2
-        visible: root.backend.state.playlistSelecting === true
+        readonly property bool queueActive: root.stage.compactLayout && root.backend.state.queueMode === true &&
+            !root.backend.state.compactMenu && !root.backend.state.modal && !compactScrollInput.swipeToken
+        visible: root.backend.state.playlistSelecting === true || queueActive
         preventStealing: true
         property string source: ""
         property real originY: 0
         property bool moving: false
         readonly property var grips: visible
-            ? root.backend.hits.filter(hit => hit.action.startsWith("playlist:grip:")) : []
+            ? root.backend.hits.filter(hit => hit.action.startsWith(queueActive ? "queue:grip:" : "playlist:grip:")) : []
         readonly property real scaleUnit: root.stage.stageScale
         property real grabOffset: 0
         property string preview: ""
@@ -113,11 +115,12 @@ Item {
         }
         function cancelDrag() {
             const wasMoving = moving;
+            const scope = source.split(":")[0];
             moving = false;
             source = "";
             preview = "";
             if (wasMoving)
-                root.backend.action("playlist:cancel-drag");
+                root.backend.action(scope + ":cancel-drag");
         }
         onCanceled: cancelDrag()
         onWidthChanged: cancelDrag()
@@ -286,7 +289,7 @@ Item {
         readonly property var region: settings ? root.backend.state.settingsScrollRect
                                                : root.backend.state.compactScrollRect
         readonly property string gestureScope: [root.backend.state.modal, root.backend.state.mode,
-            root.backend.state.lyricsMode, root.backend.state.commentsMode, root.backend.state.archiveOverviewActive,
+            root.backend.state.lyricsMode, root.backend.state.queueMode, root.backend.state.commentsMode, root.backend.state.archiveOverviewActive,
             root.width, root.height].join(":")
         visible: root.stage.compactLayout && !root.backend.state.closing && !root.backend.state.viewer &&
             (archive || !!region) && height > 0
@@ -324,19 +327,20 @@ Item {
         property string scrollGroup: ""
         property string pressedAction: ""
         readonly property bool glassPressed: root.stage.ios && root.backend.state.glassCase === true &&
-            pressed && pressedAction !== ""
+            pressed && pressedAction !== "" && !root.backend.state.compactMenu
         onGlassPressedChanged: {
             const scale = root.stage.stageScale;
             root.backend.setCompactGlassPress(glassPressed
                 ? Qt.rect((x + pressedBounds.x) / scale, (y + pressedBounds.y) / scale,
                           pressedBounds.width / scale, pressedBounds.height / scale)
-                : Qt.rect(0, 0, 0, 0));
+                : Qt.rect(0, 0, 0, 0), glassPressed ? pressedAction : "");
         }
         property string hoverAction: ""
         property bool outsideTolerance: false
 
         property string swipeToken: ""
         property string pressedToken: ""
+        property string pressedQueueItem: ""
         property real reveal: 0
         property real initialReveal: 0
         property real swipeWidth: 0
@@ -442,6 +446,12 @@ Item {
             if (axisLock === "" && action !== "") {
                 if (action.startsWith("browse:") && hitAt(mouseX, mouseY).action !== action)
                     return;
+                // 点击期间切歌、删除或随机重排，旧索引不能操作新曲目。
+                if (pressedQueueItem) {
+                    const current = hitAt(mouseX, mouseY);
+                    if (current.action !== action || current.queueItem !== pressedQueueItem)
+                        return;
+                }
                 root.backend.action(action);
             } else if (axisLock === "" && action === "" && !outsideTolerance &&
                        Math.hypot(mouseX - originX, mouseY - originY) <= 6 &&
@@ -471,7 +481,8 @@ Item {
                 (y + mouse.y) / root.stage.stageScale) : "";
             const hit = hitAt(mouse.x, mouse.y);
             pressedAction = stoppedFlick ? "" : (hit.action || "");
-            pressedToken = archiveGesture ? (hit.swipeToken || "") : "";
+            pressedToken = hit.swipeToken || "";
+            pressedQueueItem = hit.queueItem || "";
             pressedWidth = hit.swipeWidth || 0;
             initialReveal = pressedToken === swipeToken ? reveal : 0;
             if (archiveGesture) {
@@ -565,7 +576,8 @@ Item {
 
     // 歌词和评论的页头下拉保留原来的独立手势。
     MouseArea {
-        visible: root.stage.compactLayout && (root.backend.state.lyricsMode || root.backend.state.commentsMode) && !root.backend.state.modal
+        visible: root.stage.compactLayout && !root.backend.state.viewer && !root.backend.state.compactMenu &&
+            (root.backend.state.lyricsMode || root.backend.state.commentsMode) && !root.backend.state.modal
         y: 60 * root.stage.stageScale * (root.backend.state.compactUnit || 1)
         width: root.width
         height: 96 * root.stage.stageScale * (root.backend.state.compactUnit || 1)
@@ -573,6 +585,10 @@ Item {
         property real originY: 0
         property bool moved: false
         property string tapAction: ""
+        // 页头优先接收下拉手势，也要传递与普通按钮一致的按压和取消状态。
+        readonly property bool glassPressed: root.stage.ios && root.backend.state.glassCase === true &&
+            pressed && !moved && tapAction !== ""
+        onGlassPressedChanged: root.backend.setCompactGlassPress(Qt.rect(0, 0, 0, 0), glassPressed ? tapAction : "")
         onPressed: function (mouse) {
             root.backend.stopCompactFlick();
             originY = mouse.y;
@@ -598,15 +614,18 @@ Item {
             root.backend.action(prefix + Math.max(0, mouse.y - originY) / root.stage.stageScale);
         }
         onReleased: {
+            const action = tapAction;
+            tapAction = "";
             if (moved) {
                 root.backend.action(root.backend.state.commentsMode ? "mobile:comments-release" : "mobile:lyrics-release");
-            } else if (tapAction) {
-                root.backend.action(tapAction);
+            } else if (action) {
+                root.backend.action(action);
             } else if (root.backend.state.lyricsMode) {
                 root.backend.action("mobile:lyrics-reveal");
             }
         }
         onCanceled: {
+            tapAction = "";
             root.backend.action(root.backend.state.commentsMode ? "mobile:comments-drag:0" : "mobile:lyrics-drag:0");
             root.backend.action(root.backend.state.commentsMode ? "mobile:comments-release" : "mobile:lyrics-release");
         }

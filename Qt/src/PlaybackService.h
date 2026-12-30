@@ -86,7 +86,7 @@ class PlaybackService : public QObject {
     bool queuePluginPackages(const QJsonValue &value, QString &error);
     void deliverPluginPackages();
     QJsonObject hostCommand(const QString &method, const QJsonObject &arguments, bool &known);
-    bool playerCommand(const QString &method, const QJsonObject &arguments);
+    bool playerCommand(const QString &method, const QJsonObject &arguments, QJsonObject &result);
     bool lyricsCommand(const QString &method, const QJsonObject &arguments);
     void send(QLocalSocket *socket, const QJsonObject &message);
     void publish();

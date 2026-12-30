@@ -49,8 +49,8 @@ bool NativeHud::canRemoveArchiveTrack() const {
 }
 
 void NativeHud::setArchiveSwipe(const QString &token, double distance) {
-    m_archiveSwipeToken = token;
     m_archiveSwipeDistance = std::isfinite(distance) ? std::clamp(distance, 0., 180.) : 0.;
+    m_archiveSwipeToken = m_archiveSwipeDistance > 0. ? token : QString{};
 }
 
 void NativeHud::archiveSwipeAction(const QString &action) {

@@ -63,6 +63,9 @@ class ResponsiveHudCanvas {
     void clip(QRectF rect);
     void text(QString value, double x, double y, double size = 14, double width = 353,
               QString weight = "regular", QJsonArray color = {});
+    // 逐个字素省略，返回实际文字宽度，便于在曲名或昵称后紧跟辅助信息。
+    double textElided(const QString &value, double x, double y, double size, double width,
+                      const QString &weight = "regular", const QJsonArray &color = {});
     void blurText(QString value, double x, double y, double size = 14, double width = 353,
                   QString weight = "regular", QJsonArray color = {}, double radius = 1.6);
     void rightText(QString value, double right, double y, double size, QString weight, QJsonArray color);

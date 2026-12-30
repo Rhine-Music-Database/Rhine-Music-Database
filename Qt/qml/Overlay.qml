@@ -418,12 +418,12 @@ Item {
                     property string pressedLabel: ""
                     readonly property bool glassPressed: overlay.ios && overlay.compactLayout &&
                         rhine.state.glassCase === true && pressed && containsMouse &&
-                        pressedAction === modelData.action
+                        pressedAction === modelData.action && !rhine.state.compactMenu
                     onGlassPressedChanged: rhine.setCompactGlassPress(
-                        glassPressed ? hitItem.area : Qt.rect(0, 0, 0, 0))
+                        glassPressed ? hitItem.area : Qt.rect(0, 0, 0, 0), glassPressed ? pressedAction : "")
                     Component.onDestruction: {
                         if (glassPressed)
-                            rhine.setCompactGlassPress(Qt.rect(0, 0, 0, 0));
+                            rhine.setCompactGlassPress(Qt.rect(0, 0, 0, 0), "");
                     }
                     anchors.fill: parent
                     enabled: !hitItem.radioOption

@@ -1502,10 +1502,24 @@ bool MusicPlayer::next(int direction, bool ended, bool paused) {
 }
 
 void MusicPlayer::remove(int selected) {
-    if (remoteCommand("remove", {{"index", selected}})) {
+    if (remoteCommand("remove",
+                      {{"index", selected}, {"trackKey", PlaybackQueue::identity(queue.at(selected))}})) {
         return;
     }
     queue.remove(selected);
+}
+
+bool MusicPlayer::moveUpcoming(int from, int to) {
+    QJsonObject result;
+    if (remoteCommand("moveUpcoming",
+                      {{"from", from},
+                       {"to", to},
+                       {"fromKey", PlaybackQueue::identity(queue.at(from))},
+                       {"toKey", PlaybackQueue::identity(queue.at(to))}},
+                      &result)) {
+        return result["moved"].toBool();
+    }
+    return queue.moveUpcoming(from, to);
 }
 
 void MusicPlayer::clearUpcoming() {
@@ -1554,7 +1568,7 @@ void MusicPlayer::stop() {
 }
 
 /** GUI 播放操作统一交给服务；服务不可用时明确报错，不能回退到第二个本地播放器。 */
-bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments) {
+bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments, QJsonObject *result) {
     auto connection = m_host->playbackConnection();
     if (!connection) {
         return false;
@@ -1566,7 +1580,10 @@ bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments) {
     if (startsPlayback) {
         emit playbackStarting();
     }
-    connection->call("player." + method, arguments);
+    const auto response = connection->call("player." + method, arguments);
+    if (result) {
+        *result = response;
+    }
     applyPlaybackSnapshot();
     if (!connection->error().isEmpty()) {
         failed = true;
@@ -1695,6 +1712,7 @@ QJsonObject MusicPlayer::playbackSnapshot() const {
             {"mixManifest", mixManifest},
 #endif
             {"queue", queue.toJson()},
+            {"queueLoading", queue.isLoading()},
             {"collectionKey", queue.collectionKey()},
             {"collectionTemporary", queue.collectionTemporary()},
             {"history", history},
@@ -1731,7 +1749,8 @@ void MusicPlayer::applyPlaybackSnapshot() {
     const auto previousTrack = current;
     current = snapshot["current"].toObject();
     queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1),
-                       snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool());
+                       snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool(),
+                       snapshot["queueLoading"].toBool());
     history = snapshot["history"].toArray();
     mode = snapshot["mode"].toString("all");
 #if RHINE_REHEARSAL
