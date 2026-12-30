@@ -760,7 +760,7 @@ void PlaybackService::dispatch(QLocalSocket *socket, const QJsonObject &request)
             error = QStringLiteral("未知后台服务命令");
         }
     } else if (method.startsWith("player.")) {
-        if (!playerCommand(method.mid(7), arguments)) {
+        if (!playerCommand(method.mid(7), arguments, result)) {
             error = QStringLiteral("未知播放命令");
         }
     } else if (method.startsWith("lyrics.")) {
@@ -837,7 +837,8 @@ QJsonObject PlaybackService::hostCommand(const QString &method, const QJsonObjec
     return result;
 }
 
-bool PlaybackService::playerCommand(const QString &method, const QJsonObject &arguments) {
+bool PlaybackService::playerCommand(const QString &method, const QJsonObject &arguments,
+                                    QJsonObject &result) {
     if (method == "play") {
         const auto collection = arguments["collection"].toObject();
         m_player.play(
@@ -871,7 +872,16 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
         m_player.next(arguments["direction"].toInt(1), arguments["ended"].toBool(),
                       arguments["paused"].toBool());
     } else if (method == "remove") {
-        m_player.remove(arguments["index"].toInt(-1));
+        const int index = arguments["index"].toInt(-1);
+        if (arguments["trackKey"] == PlaybackQueue::identity(m_player.queue.at(index))) {
+            m_player.remove(index);
+        }
+    } else if (method == "moveUpcoming") {
+        const int from = arguments["from"].toInt(-1);
+        const int to = arguments["to"].toInt(-1);
+        result["moved"] = arguments["fromKey"] == PlaybackQueue::identity(m_player.queue.at(from)) &&
+                          arguments["toKey"] == PlaybackQueue::identity(m_player.queue.at(to)) &&
+                          m_player.moveUpcoming(from, to);
     } else if (method == "clear") {
         m_player.clearUpcoming();
     } else if (method == "stop") {

@@ -402,6 +402,14 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
                 status = QStringLiteral("平台未确认歌单修改，请刷新后核实");
             }
             host->invalidateMetadata();
+        } else if (ok && route == "/playlist/tracks" && body["applied"] == false) {
+            // 插件可在正常响应中拒绝写入。原生 MusicKit 成功时允许返回空对象。
+            ok = false;
+            status = body["message"].toString().trimmed();
+            if (status.isEmpty()) {
+                status = QStringLiteral("平台未确认歌单曲目修改，请刷新后核实");
+            }
+            host->invalidateMetadata();
         } else if (ok && route == "/playlist/tracks/order" &&
             (body["applied"] != true || body["code"].toInt(200) != 200)) {
             ok = false;

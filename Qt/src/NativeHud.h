@@ -135,6 +135,7 @@ class NativeHud : public QObject {
               double trailingInset = 0.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
+    bool setSongPress(const QString &action);
     void setRehearsalTransition(double sheet, double workspace);
     GlassBackend glassBackend = GlassBackend::None;
     std::optional<double> nativeBottomBarInset;
@@ -145,6 +146,9 @@ class NativeHud : public QObject {
     QJsonObject state() const;
     bool m_playlistImportVisible = false;
     bool m_qualityFromSettings = false;
+    bool m_commentsFromLyrics = false;
+    QString m_queueReturnPage;
+    QString m_songReturnPage;
     bool qualityFromSettings() const {
         return m_qualityFromSettings;
     }
@@ -446,6 +450,18 @@ class NativeHud : public QObject {
     UiMotion::SurfaceMotion motion;
     UiMotion::SurfaceMotion m_playerModeMotion;
     UiMotion::SurfaceMotion m_lyricsControlsMotion;
+    // 歌词、队列、评论共用展开动画，切换时只淡换中间区域。
+    enum class QueueOrigin { None, Song, Lyrics, MiniPlayer };
+    QueueOrigin m_queueOrigin = QueueOrigin::None;
+    bool inlineQueue() const {
+        return m_queueOrigin != QueueOrigin::None;
+    }
+    UiMotion::SurfaceMotion m_queueBlend;
+    UiMotion::SurfaceMotion m_commentsBlend;
+    bool m_commentsTarget = false;
+    QString m_queueModeCover;
+    QJsonObject m_queueModeColors;
+    bool m_queueTarget = false;
     bool m_playerModeTarget = false;
     std::optional<QRectF> playerBounds;
     std::optional<QRectF> playerOverflowBounds;
@@ -453,6 +469,7 @@ class NativeHud : public QObject {
     std::optional<QRectF> playerOverflowTrigger;
     std::optional<QPointF> playerOverflowPointer;
     std::optional<QRectF> playerSeekRect;
+    std::optional<double> seekPreview;
     std::optional<QRectF> playerVolumeRect;
 
   signals:
@@ -523,6 +540,8 @@ class NativeHud : public QObject {
     bool m_glassSeekExpanded = false;
     double m_rehearsalSheet = 0., m_rehearsalWorkspace = 0.;
     UiMotion::SurfaceMotion m_glassSeekMotion;
+    UiMotion::SurfaceMotion m_songPressMotion;
+    QString m_songPressAction;
     Glyphs *m_glyphs;
     MusicLibrary *m_music;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
@@ -937,6 +956,7 @@ class NativeHud : public QObject {
     double footerCaptionTop() const;
     void playerBar(double width);
     std::optional<double> m_desktopPlayerHeight;
+    int currentQueueIndex() const;
     void playerPanel(double x, double y, double width);
     QStringList providerPlaylistEditors() const;
     QRectF pluginMarketViewport(double width) const;

@@ -17,7 +17,9 @@ final class MockMusicKitService: MusicServiceProtocol {
     private var started: Double?
     private var duration = 0.0
     private var ended = 0
-    private var upcoming = ""
+    private var advances = 0
+    private var currentRow = -1
+    private var upcoming: (id: String, row: Int, advances: Bool)?
     private var failure = ""
     private(set) var authorized = false
     var changed: (() -> Void)?
@@ -193,18 +195,23 @@ final class MockMusicKitService: MusicServiceProtocol {
     }
 
     func setQueue(_ tracks: [QueueTrack], mode: String) {
-        upcoming = ""
-        guard let index = tracks.firstIndex(where: { $0.id == current }) else { return }
-        if mode == "one" { upcoming = current }
-        else if index + 1 < tracks.count { upcoming = tracks[index + 1].id }
-        else if mode != "off" { upcoming = tracks[0].id }
+        let ordered = QueueTrack.upcoming(tracks, from: current, wrap: mode == "all" || mode == "shuffle")
+        upcoming = nil
+        currentRow = ordered.first?.row ?? -1
+        guard !ordered.isEmpty else { return }
+        if mode == "one" || (mode != "off" && tracks.count == 1) {
+            upcoming = (current, currentRow, false)
+        } else if ordered.count > 1 {
+            upcoming = (ordered[1].id, ordered[1].row ?? -1, true)
+        }
     }
     private var time: Double { position + (started.map { clock() - $0 } ?? 0) }
 
     func control(_ action: String, _ value: Double) {
         switch action {
         case "stop":
-            current = ""; upcoming = ""; failure = ""; started = nil; duration = 0; position = 0
+            currentRow = -1
+            current = ""; upcoming = nil; failure = ""; started = nil; duration = 0; position = 0
 #if os(iOS)
             audio?.stop()
             audio = nil
@@ -233,15 +240,22 @@ final class MockMusicKitService: MusicServiceProtocol {
 
     func state() -> Object {
         if started != nil && time >= duration {
-            if !upcoming.isEmpty {
-                do { try load(upcoming, at: 0, paused: false) }
+            if let next = upcoming {
+                do {
+                    try load(next.id, at: 0, paused: false)
+                    currentRow = next.row
+                    if next.advances { advances += 1 }
+                    else { upcoming = next }
+                }
                 catch { control("stop", 0); failure = error.localizedDescription }
             } else {
                 control("pause", 0)
                 ended += 1
             }
         }
-        return ["musicKitTrack": current, "playing": started != nil, "requested": started != nil,
+        return ["musicKitTrack": current, "musicKitAdvance": advances,
+            "musicKitQueueIndex": currentRow,
+            "playing": started != nil, "requested": started != nil,
             "buffering": false, "seekable": duration > 0, "position": min(time, duration),
             "duration": duration, "ended": ended, "error": failure, "audioVariant": "Mock"]
     }

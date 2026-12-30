@@ -49,8 +49,8 @@ bool NativeHud::canRemoveArchiveTrack() const {
 }
 
 void NativeHud::setArchiveSwipe(const QString &token, double distance) {
-    m_archiveSwipeToken = token;
     m_archiveSwipeDistance = std::isfinite(distance) ? std::clamp(distance, 0., 180.) : 0.;
+    m_archiveSwipeToken = m_archiveSwipeDistance > 0. ? token : QString{};
 }
 
 void NativeHud::archiveSwipeAction(const QString &action) {
@@ -288,6 +288,13 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         const auto bounds = m_responsive.state(sourceState())["playerBounds"].toObject();
         if (!bounds.isEmpty() && y >= bounds["y"].toDouble()) {
             return;
+        }
+        // 没有底栏的列表仍有固定页头与手势安全区，滚轮和触屏共用内容边界。
+        if (bounds.isEmpty() && !compactSearchOpen()) {
+            const auto viewport = m_responsive.scrollViewport();
+            if (!viewport.isEmpty() && !viewport.contains(x, y)) {
+                return;
+            }
         }
         const bool archive = modal.isEmpty() && frame["mode"] == "archive" && !lyricsMode && !commentsMode;
         if (archive && y < m_responsive.archiveListY()) {

@@ -255,6 +255,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/LyricPronunciation.h
     Qt/src/ResponsiveComments.cpp
     Qt/src/ResponsiveHudPages.cpp
+    Qt/src/ResponsiveHudQueue.cpp
     Qt/src/ResponsiveSettings.cpp
     Qt/src/ResponsiveHudContent.cpp
     Qt/src/ResponsiveHudContent.h
@@ -1228,6 +1229,10 @@ rhine_add_test(qt_search_caret_regression ui.search.position_caret ui
                "搜索框光标定位"
                COMMAND RhineSearchCaretChecks "${CMAKE_CURRENT_SOURCE_DIR}/Qt/qml/Overlay.qml")
 set_tests_properties(qt_search_caret_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+rhine_add_test(qt_player_seek_gesture_regression ui.player.preview_seek ui
+               "拖动播放进度预览、取消与松手提交"
+               COMMAND RhineSearchCaretChecks "${CMAKE_CURRENT_SOURCE_DIR}/Qt/qml/Overlay.qml" --seek)
+set_tests_properties(qt_player_seek_gesture_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(RhineAudioPlaybackRegression Qt/tests/AudioPlaybackChecks.cpp)
 target_link_libraries(RhineAudioPlaybackRegression PRIVATE Qt6::Core Qt6::Multimedia)
 if(MSVC)

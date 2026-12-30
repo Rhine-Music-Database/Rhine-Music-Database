@@ -133,13 +133,22 @@ QJsonObject MusicLibrary::sessionState() const {
     for (auto index : groupIndices) {
         indices.append(index);
     }
+    // 会话文件由所有音源共用。保留旧版当前账号字段，其他账号只存排序，不恢复其浏览状态。
+    const auto activeAccount = accountKey() + ':' + uid;
+    QJsonObject otherOrders;
+    for (auto it = m_archiveManualOrders.cbegin(); it != m_archiveManualOrders.cend(); ++it) {
+        if (it.key() != activeAccount && !it.value().isEmpty()) {
+            otherOrders.insert(it.key(), it.value());
+        }
+    }
     return {{"provider", provider},
             {"variant", providerVariant},
             {"uid", uid},
             {"sources", sources},
             {"directories", folders},
             {"archiveCollections", archiveCollections},
-            {"archiveManualOrders", m_archiveManualOrders.value(accountKey() + ':' + uid)},
+            {"archiveManualOrders", m_archiveManualOrders.value(activeAccount)},
+            {"otherArchiveManualOrders", otherOrders},
             {"current", inArchive ? QJsonObject{} : current},
             {"selectedPhysical", selectedPhysical},
             {"selectedLane", selectedLane},
@@ -179,6 +188,18 @@ QJsonObject MusicLibrary::sessionState() const {
 
 bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     const auto savedVariant = saved["variant"].toString(saved["edition"].toString());
+    // 启动时可能已经切换音源或尚未恢复登录。先取回各自的排序，避免下一次保存覆盖它们。
+    const auto savedProvider = saved["provider"].toString();
+    if (!savedProvider.isEmpty()) {
+        const auto scope = savedVariant.isEmpty() ? savedProvider : savedProvider + "-" + savedVariant;
+        auto accounts = saved["otherArchiveManualOrders"].toObject();
+        accounts.insert(scope + ':' + saved["uid"].toString(), saved["archiveManualOrders"].toObject());
+        for (auto it = accounts.constBegin(); it != accounts.constEnd(); ++it) {
+            if (!m_archiveManualOrders.contains(it.key()) && !it.value().toObject().isEmpty()) {
+                m_archiveManualOrders.insert(it.key(), it.value().toObject());
+            }
+        }
+    }
     if (saved["provider"] != provider || savedVariant != providerVariant ||
         saved["uid"].toString() != uid) {
         return false;
