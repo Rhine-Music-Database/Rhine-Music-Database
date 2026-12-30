@@ -74,6 +74,10 @@ void ProviderRegistry::load(const QString &root, const QJsonArray &verified) {
     // 构建产物缺失时仍保证 core 自带来源可用；插件 descriptor 存在时不会被覆盖。
     addBuiltin("siren", "塞壬唱片", "MONSTER SIREN", "官网曲库", "MONSTER SIREN", 0);
     addBuiltin("local", "本地音乐", "LOCAL", "文件夹管理 · 导入与索引 · 本地检索 · 播放", "LOCAL LIBRARY", 4);
+#ifdef RHINE_ANDROID_APPLE_MUSIC
+    // Android 的 Apple Music 是内置来源，但仍保留社区插件能力（与商店版不同）。
+    m_descriptors.insert("apple", AppleMusic::descriptor());
+#endif
     m_loaded = true;
 }
 

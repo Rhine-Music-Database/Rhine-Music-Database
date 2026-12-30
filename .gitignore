@@ -6,6 +6,8 @@ node_modules/
 /worktrees/
 /build-*/
 /vendor/node-*/
+# Apple MusicKit for Android SDK（受 Apple 许可约束，不能入库）
+/vendor/apple-musickit-android/
 account.dpapi
 /data/
 *.app/

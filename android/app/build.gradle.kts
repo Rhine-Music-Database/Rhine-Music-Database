@@ -79,6 +79,12 @@ if (releaseSigningMessage != null) {
     logger.warn(releaseSigningMessage)
 }
 
+// Apple Music Developer Token：由 Gradle 属性/环境变量外部注入，绝不入库。
+val appleMusicDeveloperToken: String =
+    (project.findProperty("rhineAppleMusicDeveloperToken")?.toString()
+        ?: System.getenv("RHINE_APPLE_MUSIC_DEVELOPER_TOKEN")
+        ?: "").trim()
+
 // 说明：签名材料在配置阶段读取。若将来启用 configuration cache，Gradle 会把这里读到的文件与
 // 环境变量作为配置输入；口令只来自仓库外的 properties 或环境变量，绝不写入仓库。
 
@@ -96,6 +102,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "rhine.music.database"
         // You can update the following values to match your application needs.
@@ -111,6 +121,12 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Apple Music Developer Token：由 Gradle 属性/环境变量外部注入，绝不入库。
+        buildConfigField(
+            "String",
+            "APPLE_MUSIC_DEVELOPER_TOKEN",
+            "\"${appleMusicDeveloperToken.replace("\"", "\\\"")}\"",
+        )
 
         // nodehost 由 Gradle/NDK 的 externalNativeBuild 编译；显式钉住 NDK 的
         // 弹性页大小支持，避免外部或旧缓存把它退回 4 KB 对齐。
@@ -167,6 +183,32 @@ kotlin {
 dependencies {
     implementation(project(":media-kit-core"))
     testImplementation("junit:junit:4.13.2")
+}
+
+// ---------------------------------------------------------------------------
+// Android Apple Music（阶段 B，可选）：
+// 官方 MusicKit for Android SDK 以 .aar 分发且受许可约束，不能提交到仓库。
+// 打开 RHINE_ENABLE_ANDROID_APPLE_MUSIC=ON 时，从
+//   <repo>/vendor/apple-musickit-android/*.aar
+// 读取 MusicKitAuth / MediaPlayback；缺文件时在配置阶段直接失败。
+// ---------------------------------------------------------------------------
+val androidAppleMusicEnabled: Boolean =
+    (project.findProperty("rhineAndroidAppleMusic")?.toString()
+        ?: System.getenv("RHINE_ENABLE_ANDROID_APPLE_MUSIC")
+        ?: "OFF").equals("ON", ignoreCase = true)
+val appleMusicAarDir: File =
+    File(rootProject.projectDir.parentFile, "vendor/apple-musickit-android")
+val appleMusicAars: FileCollection =
+    fileTree(appleMusicAarDir) { include("*.aar") }
+
+if (androidAppleMusicEnabled) {
+    if (appleMusicAars.isEmpty) {
+        throw org.gradle.api.GradleException(
+            "RHINE_ENABLE_ANDROID_APPLE_MUSIC=ON 但缺少 Apple MusicKit for Android SDK：\n" +
+                "  期望目录：${appleMusicAarDir.absolutePath}\n" +
+                "  需要 Apple 官方 MusicKitAuth 与 MediaPlayback 的 .aar（需 Apple Developer 账号下载，不能入库）。",
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -616,6 +658,9 @@ dependencies {
     // Qt 的 Java 对端（QtActivityBase/QtNative/QtLoader/QtWindow…）必须与 app 在
     // 同一个 classloader 里。这里用 deploy 目录里的 jar，保证 Java 与 .so 来自同一次构建。
     implementation(fileTree(qtAndroidLibsDir) { include("*.jar") })
+    if (androidAppleMusicEnabled) {
+        implementation(appleMusicAars)
+    }
 }
 
 flutter {

@@ -113,3 +113,38 @@ test('App Store default privacy policy URL is valid HTTPS', () => {
     assert.equal(urlMatch[1], expected);
     assert.match(urlMatch[1], /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_/%.~-]*$/);
 });
+
+test('Android Apple Music switch is reset by distributionArgs and forwarded by the Android build script', () => {
+    const cleared = distributionArgs({});
+    assert.ok(cleared.includes('-URHINE_ENABLE_ANDROID_APPLE_MUSIC'), 'distributionArgs must clear the switch');
+    const enabled = distributionArgs({ RHINE_ENABLE_ANDROID_APPLE_MUSIC: 'ON' });
+    assert.ok(enabled.includes('-DRHINE_ENABLE_ANDROID_APPLE_MUSIC=ON'));
+
+    const script = fs.readFileSync(path.resolve(__dirname, 'build-flutter-android.cjs'), 'utf8');
+    assert.match(script, /RHINE_ENABLE_ANDROID_APPLE_MUSIC/);
+    assert.match(script, /rhineAndroidAppleMusic=/);
+
+    // Gradle 侧必须从 gitignored 目录读取 .aar，并在开关 ON 且缺文件时失败。
+    const gradle = fs.readFileSync(path.resolve(__dirname, '../android/app/build.gradle.kts'), 'utf8');
+    assert.match(gradle, /rhineAndroidAppleMusic/);
+    assert.match(gradle, /vendor\/apple-musickit-android/);
+    assert.match(gradle, /appleMusicAars/);
+    const manifest = fs.readFileSync(
+        path.resolve(__dirname, '../android/app/src/main/AndroidManifest.xml'),
+        'utf8',
+    );
+    assert.match(manifest, /com\.apple\.android\.music/);
+    assert.match(manifest, /com\.apple\.android\.sdk\.authentication\.SDKUriHandlerActivity/);
+    const gitignore = fs.readFileSync(path.resolve(__dirname, '../.gitignore'), 'utf8');
+    assert.match(gitignore, /vendor\/apple-musickit-android\//);
+
+    // 非 Android 平台必须拒绝开启该开关（特性只在 Android 路径编译）。
+    const result = spawnSync('cmake', [
+        '-DCMAKE_SYSTEM_NAME=Linux',
+        '-DRHINE_ENABLE_ANDROID_APPLE_MUSIC=ON',
+        '-P',
+        'scripts/test-distribution.cmake',
+    ], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /only supported on Android/);
+});

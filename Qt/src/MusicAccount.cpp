@@ -693,6 +693,15 @@ void MusicLibrary::startLogin() {
             failLogin({{}, result.error, {}});
             return;
         }
+        const auto page = result.value.toObject();
+        if (page["authorizing"].toBool()) {
+            // Android MusicKitAuth 通过系统 Activity 异步授权；等授权回调触发
+            // Host::mediaChanged 后再确认账号。
+            loginPhase = "waiting";
+            loginStatus = status = QStringLiteral("请在 Apple Music 授权界面完成登录…");
+            changed();
+            return;
+        }
         confirmLogin(generation);
     }, valid(generation, &m_loginGeneration));
     return;

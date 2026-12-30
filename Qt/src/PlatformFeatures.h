@@ -14,7 +14,8 @@ inline constexpr bool TouchInterface = false;
 #if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
 void requestMusicAuthorization(QObject *owner);
 #endif
-#if defined(RHINE_APP_STORE) && (defined(Q_OS_IOS) || !defined(USE_MUSICKIT_MOCK))
+#if (defined(RHINE_APP_STORE) || (defined(Q_OS_ANDROID) && defined(RHINE_MUSICKIT))) && \
+    (defined(Q_OS_IOS) || defined(Q_OS_ANDROID) || !defined(USE_MUSICKIT_MOCK))
 int musicAuthorization();
 #endif
 #ifdef Q_OS_MACOS

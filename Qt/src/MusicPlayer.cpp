@@ -983,7 +983,7 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryA
     return true;
 }
 
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN) || defined(RHINE_MUSICKIT)
 /** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
 void MusicPlayer::prepareAppleTransition() {
 #if RHINE_REHEARSAL
@@ -1156,7 +1156,7 @@ void MusicPlayer::invalidateAppleTransition(bool keepSelection) {
     m_appleOutgoingKey.clear();
     m_appleIncomingKey.clear();
     m_appleTransitionAttempted = false;
-#ifndef RHINE_APP_STORE
+#if !defined(RHINE_APP_STORE) && !defined(RHINE_MUSICKIT)
     m_host->cancelAppleTransition();
 #endif
 }
