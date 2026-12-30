@@ -16831,6 +16831,7 @@ static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, con
     target["creatorID"] = music.uid;
     QList<int> offsets;
     QStringList writes;
+    QJsonObject writeResult{{"applied", true}};
     host.fixture = [&](QString route, QJsonObject params) -> QJsonObject {
         QJsonValue result;
         if (route.endsWith("/likedSongs")) {
@@ -16844,7 +16845,7 @@ static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, con
         } else if (route.endsWith("/mutate")) {
             const auto change = params["args"].toArray().at(1).toObject();
             writes.append(change["op"].toString() + ":" + change["tracks"].toString());
-            result = QJsonObject{{"applied", true}};
+            result = writeResult;
         } else {
             return {{"body", QJsonObject{{"code", 404}}}};
         }
@@ -16964,6 +16965,45 @@ static bool checkPlaylistSelectionPages(const QString &root, Glyphs &glyphs, con
         }) || writes != QStringList{"add:1", "add:2"}) {
         qCritical() << "Repeated songs must be collected once in display order" << writes << music.status;
         return false;
+    }
+    // 外层请求成功，插件明确拒绝第一首。不能取消选择或继续提交第二首。
+    writeResult = {{"applied", false}, {"message", "denied"}};
+    writes.clear();
+    hud.action("playlist:all");
+    draw();
+    hud.action("playlist:collect");
+    draw();
+    hud.action("playlist:pick:target");
+    if (!wait([&] {
+            draw();
+            return hasHudText(hud, "已收藏 0 首 · 写入失败，请核对后重试") || writes.size() > 1;
+        }) || writes != QStringList{"add:1"} || !hasHudText(hud, "已选 2 首")) {
+        qCritical() << "Rejected batch continued or lost selection" << writes << music.status;
+        return false;
+    }
+    writes.clear();
+    bool finished = false;
+    bool accepted = true;
+    const auto before = music.directory->songs;
+    const auto completed = [&](bool success) {
+        accepted = success;
+        finished = true;
+    };
+    music.playlistTrack("duplicates", track(2), true, completed);
+    if (!wait([&] { return finished; }) || accepted || writes != QStringList{"del:2"} ||
+        music.directory->songs != before || music.status != "denied") {
+        qCritical() << "Rejected deletion changed local playlist" << writes;
+        return false;
+    }
+    // MusicKit 添加成功返回空对象。插件自身的附加字段也不能覆盖已确认的成功标记。
+    for (const auto &reply : {QJsonObject{}, QJsonObject{{"applied", true}, {"code", 0}}}) {
+        writeResult = reply;
+        finished = false;
+        music.playlistTrack("target", track(2), false, completed);
+        if (!wait([&] { return finished; }) || !accepted) {
+            qCritical() << "Confirmed playlist add was rejected" << reply;
+            return false;
+        }
     }
     return ok;
 }
