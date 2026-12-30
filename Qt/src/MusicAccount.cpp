@@ -169,6 +169,7 @@ void MusicLibrary::refreshAccountFeatures() {
         const auto request = ++m_vipRequest;
         vipLevel = "checking";
         m_canBecomeSubscriber = false;
+        m_cloudLibraryEnabled = false;
         changed();
         QTimer::singleShot(10000, this, [this, request] {
             if (request == m_vipRequest && vipLevel == "checking") {
@@ -181,6 +182,7 @@ void MusicLibrary::refreshAccountFeatures() {
             const auto data = result.value.toObject();
             vipLevel = result.ok() ? data["vipLevel"].toString("unknown") : "unknown";
             m_canBecomeSubscriber = result.ok() && data["canBecomeSubscriber"].toBool();
+            m_cloudLibraryEnabled = result.ok() && data["cloudLibrary"].toBool();
             changed();
         }, alive);
 #else

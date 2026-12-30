@@ -87,6 +87,23 @@ See [Plugin System](docs/插件系统.md) and the [MusicBridge Plugin SDK](Music
 - [x] Built-in CLI Agent terminal platform and MCP bridge, see [CLI Platform](docs/CLI.md)
 
 ### Stationed Mode (Native Qt FullMode)
+- [x] 3D jewel case, disc, and library animations
+- [x] Native fullscreen and windowed mode switching
+- [x] On Windows, press `F11` in the main window to toggle fullscreen. In portrait fullscreen, **Exit Fullscreen** remains visible in the top-right corner; in landscape fullscreen, move the cursor to the top edge to reveal it.
+- [x] On Windows, press `Esc` in fullscreen to exit fullscreen; holding it down will not continue navigating back to the previous page. Input fields, dialogs, viewers, and the library overview handle `Esc` first.
+- [x] On multi-monitor Windows setups, clicking **Switch Display** preserves the window mode and remembers the target monitor. You can also drag the empty area at the top of fullscreen mode to restore and move the window.
+- [x] Group and browse loaded results by artist or album
+- [x] Direct multi-source plugin selection with isolated accounts, requests, and caches
+- [x] Play, pause, track skipping, seek bar, and volume controls
+- [x] Playback bar lyrics shortcut, current track lyrics view, click-to-seek on lyrics, per-track timing offset calibration, and offline lyrics cache
+- [x] Playback queue, removing upcoming tracks, repeat, and shuffle modes
+- [x] Search history, playback history, and local preference persistence
+- [x] Light mode, dark mode, follow system, and reduced motion
+- [x] Audio quality selection and preview indicators
+- [x] Windows taskbar track info, album artwork, and thumbnail playback controls
+- [x] macOS system media keys
+- [x] Builds and packaging for macOS Apple Silicon, Linux x86_64, and Windows x64
+- [x] Auto-play for associated song MVs (desktop)
 
 - [x] First-run onboarding, platform install/login flow, and privacy page
 - [x] Native 3D library, jewel cases, discs, and animated scene

@@ -13,6 +13,7 @@ set_source_files_properties(qml/OnboardingInfoCard.qml PROPERTIES QT_RESOURCE_AL
 set_source_files_properties(qml/OnboardingOptionCard.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingOptionCard.qml)
 set_source_files_properties(qml/OnboardingButton.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingButton.qml)
 set_source_files_properties(qml/OnboardingHeroVisual.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingHeroVisual.qml)
+set_source_files_properties(qml/PlaylistNamePage.qml PROPERTIES QT_RESOURCE_ALIAS PlaylistNamePage.qml)
 set_source_files_properties(qml/PlaylistImportPage.qml PROPERTIES QT_RESOURCE_ALIAS PlaylistImportPage.qml)
 set_source_files_properties(qml/Overlay.qml PROPERTIES QT_RESOURCE_ALIAS Overlay.qml)
 set_source_files_properties(qml/ResultListInput.qml PROPERTIES QT_RESOURCE_ALIAS ResultListInput.qml)
@@ -70,7 +71,9 @@ qt_add_qml_module(
     qml/OnboardingOptionCard.qml
     qml/OnboardingButton.qml
     qml/OnboardingHeroVisual.qml
-    qml/PlaylistImportPage.qml)
+    qml/PlaylistNamePage.qml
+    qml/PlaylistImportPage.qml
+    qml/Overlay.qml)
 
 # Linux 桌面使用系统共享 Qt，运行时按 qt.conf 加载 QML 插件。Qt 6.12 会从
 # 根 CMake 目标扫描整个仓库，连 third_party/qt 的上游测试 QML 也一并读入，

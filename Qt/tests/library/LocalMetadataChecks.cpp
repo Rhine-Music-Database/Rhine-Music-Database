@@ -56,7 +56,7 @@ void expect(bool ok, const QString &name, const QString &detail = {}) {
         return;
     }
     ++failed;
-    QString line = QStringLiteral("[#241 FAIL][%1] %2").arg(sectionName, name);
+    QString line = QStringLiteral("[local metadata FAIL][%1] %2").arg(sectionName, name);
     if (!detail.isEmpty()) {
         line += QStringLiteral(" | ") + detail;
     }
@@ -67,11 +67,11 @@ void expect(bool ok, const QString &name, const QString &detail = {}) {
 void begin(const char *name) {
     sectionName = QString::fromUtf8(name);
     const int before = failed;
-    qInfo().noquote() << "[#241 section]" << sectionName << "start; prior failures" << before;
+    qInfo().noquote() << "[local metadata section]" << sectionName << "start; prior failures" << before;
 }
 
 void finish() {
-    qInfo().noquote() << "[#241 section]" << sectionName << "done; passed so far" << passed << "failed" << failed;
+    qInfo().noquote() << "[local metadata section]" << sectionName << "done; passed so far" << passed << "failed" << failed;
 }
 
 bool waitFor(const std::function<bool()> &ready, int timeout = 30000) {
@@ -268,7 +268,7 @@ QString traceTexts(const QVector<DrawnText> &texts) {
 }
 
 QString trace(const QVector<DrawnText> &texts) {
-    return qEnvironmentVariableIsSet("RHINE_ISSUE241_TRACE") ? traceTexts(texts) : QString();
+    return qEnvironmentVariableIsSet("RHINE_LOCAL_METADATA_TRACE") ? traceTexts(texts) : QString();
 }
 
 QString expectedFileSize(int bytes) {
@@ -374,7 +374,7 @@ void checkEncodedFormats(const QString &fixtures) {
     const QJsonObject mp3 = byTitle(songs, QStringLiteral("潮声协奏"));
     const QJsonObject wav = byTitle(songs, QStringLiteral("浅湾晨雾"));
     if (flac.isEmpty() || mp3.isEmpty() || wav.isEmpty()) {
-        std::fprintf(stderr, "[#241 indexed titles] %s\n", QJsonDocument(songs).toJson(QJsonDocument::Compact).constData());
+        std::fprintf(stderr, "[local metadata indexed titles] %s\n", QJsonDocument(songs).toJson(QJsonDocument::Compact).constData());
     }
 
     // FLAC: real libFLAC stream, 24-bit / 96 kHz / stereo / two seconds.
@@ -521,7 +521,7 @@ void checkCacheUpgrade() {
         song["date"] = full["title"].toString() == QStringLiteral("星河长夜") ? QStringLiteral("2010") : QStringLiteral("2018");
         legacySongs.append(song);
     }
-    const QJsonObject futureValue{{"marker", "issue241-future-cache"}, {"values", QJsonArray{1, 2, 3}}};
+    const QJsonObject futureValue{{"marker", "metadata-future-cache"}, {"values", QJsonArray{1, 2, 3}}};
     const QJsonObject legacy{{"version", 1}, {"roots", originalRoots}, {"songs", legacySongs}, {"unknownFutureCache", futureValue}};
     const QString indexPath = storage + "/index.json";
     expect(writeBytes(indexPath, QJsonDocument(legacy).toJson()), "legacy version-1 cache written without new fields");
@@ -727,7 +727,7 @@ struct Rig {
                 return;
             }
         }
-        host = std::make_unique<Host>(qEnvironmentVariable("RHINE_ISSUE241_ROOT"), false);
+        host = std::make_unique<Host>(qEnvironmentVariable("RHINE_LOCAL_METADATA_ROOT"), false);
         host->setPreference(QStringLiteral("provider"), QStringLiteral("local"));
         host->fixture = [this](QString route, QJsonObject) {
             requests.append(route);
@@ -1078,14 +1078,14 @@ bool countsAllEqual(const QString &blob, int expected) {
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
-    const QString root = argc > 1 ? QString::fromLocal8Bit(argv[1]) : qEnvironmentVariable("RHINE_ISSUE241_ROOT");
+    const QString root = argc > 1 ? QString::fromLocal8Bit(argv[1]) : qEnvironmentVariable("RHINE_LOCAL_METADATA_ROOT");
     QTemporaryDir portable;
     if (root.isEmpty() || !portable.isValid() || !AppStorage::initializePortable(portable.path()).isEmpty()) {
-        std::fprintf(stderr, "[#241 SETUP FAILED] root/resources or isolated storage unavailable\n");
+        std::fprintf(stderr, "[local metadata SETUP FAILED] root/resources or isolated storage unavailable\n");
         return 2;
     }
-    qputenv("RHINE_ISSUE241_ROOT", root.toUtf8());
-    qInfo().noquote() << "[#241] isolated integration regression; resources=" << root << "storage=" << portable.path();
+    qputenv("RHINE_LOCAL_METADATA_ROOT", root.toUtf8());
+    qInfo().noquote() << "[local metadata] isolated integration regression; resources=" << root << "storage=" << portable.path();
     Glyphs glyphs(root);
     try {
         checkEncodedFormats("embedded real FLAC/MP3/WAV");
@@ -1095,17 +1095,17 @@ int main(int argc, char **argv) {
         checkCompactFileSummary(glyphs);
         checkAggregateAndFourStates(glyphs);
     } catch (const std::exception &error) {
-        std::fprintf(stderr, "[#241 FAIL][harness] uncaught exception: %s\n", error.what());
+        std::fprintf(stderr, "[local metadata FAIL][harness] uncaught exception: %s\n", error.what());
         ++failed;
     } catch (...) {
-        std::fprintf(stderr, "[#241 FAIL][harness] uncaught non-standard exception\n");
+        std::fprintf(stderr, "[local metadata FAIL][harness] uncaught non-standard exception\n");
         ++failed;
     }
-    std::fprintf(stderr, "[#241 SUMMARY] passed=%d failed=%d checks=%d\n", passed, failed, passed + failed);
+    std::fprintf(stderr, "[local metadata SUMMARY] passed=%d failed=%d checks=%d\n", passed, failed, passed + failed);
     if (failed == 0) {
-        qInfo().noquote() << "Issue 241 local metadata and album UI checks passed";
+        qInfo().noquote() << "Local metadata and album UI checks passed";
         return 0;
     }
-    qCritical().noquote() << "Issue 241 local metadata and album UI checks failed";
+    qCritical().noquote() << "Local metadata and album UI checks failed";
     return 1;
 }

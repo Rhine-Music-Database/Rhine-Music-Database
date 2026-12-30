@@ -86,10 +86,9 @@ class Host : public QObject {
     Q_INVOKABLE QString qrImage(QString data);
     Q_INVOKABLE void mediaMetadata(QString title, QString artist, QString album,
                                    const QString &coverUrl = {});
-    Q_INVOKABLE bool mediaLoad(QString url, bool alternative = false, double position = 0,
-                               bool paused = false);
-    bool mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
-                            AudioPlayer::CacheOptions cacheOptions, double initialFraction = -1.);
+    Q_INVOKABLE bool mediaLoad(QString url, double position = 0, bool paused = false);
+    bool mediaLoadWithCache(QString url, double position, bool paused, AudioPlayer::CacheOptions cacheOptions,
+                            double initialFraction = -1.);
 #if RHINE_REHEARSAL
     bool loadContinuousMix(const QString &path, const QString &preset, double position, bool paused,
                            double pendingFraction);
@@ -105,6 +104,11 @@ class Host : public QObject {
     /// 媒体控件需要的即时上报（不受 1 秒节流限制）；状态切换后调用。
     void pushMediaState();
     bool isMusicPlaybackRequested() const;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    void setAppleTransitionPreparation(AppleTransitionPreparation preparation);
+    bool prepareAppleTransition(const QUrl &next, AudioPlayer::CacheOptions nextCacheOptions = {});
+    void cancelAppleTransition();
+#endif
     Q_INVOKABLE void copy(QString text);
     Q_INVOKABLE void open(QString url);
     Q_INVOKABLE QString modifierKey() const {

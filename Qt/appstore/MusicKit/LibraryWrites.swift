@@ -32,10 +32,14 @@ enum LibraryWrites {
         return try await request.response().items.first
     }
 
-    private static func writablePlaylist(_ id: String, forRename: Bool = false) async throws -> Object {
+    private static func libraryPlaylist(_ id: String) async throws -> Object {
         guard id.hasPrefix("library-") else { throw MusicFailure.invalid }
         let path = try Resources.location("playlist", id, catalog: "")
-        let row = try await Catalog.fetch(path)
+        return try await Catalog.fetch(path)
+    }
+
+    private static func writablePlaylist(_ id: String, forRename: Bool = false) async throws -> Object {
+        let row = try await libraryPlaylist(id)
         guard let resource = row.rows.first,
               Resources.allowsPlaylistWrite(resource, id: id, forRename: forRename)
         else { throw MusicFailure.message("此歌单不可编辑。") }
@@ -43,9 +47,9 @@ enum LibraryWrites {
     }
 
 #if os(iOS)
-    private static func playlist(_ id: String, forRename: Bool = false, removing: Bool = false) async throws -> Playlist {
+    private static func playlist(_ id: String, forRename: Bool = false, editingEntries: Bool = false) async throws -> Playlist {
         let row = try await writablePlaylist(id, forRename: forRename)
-        if removing, let native = try await nativePlaylist(id) { return native }
+        if editingEntries, let native = try await nativePlaylist(id) { return native }
         guard let playlist = try JSONDecoder().decode(
                 MusicItemCollection<Playlist>.self,
                 from: JSONSerialization.data(withJSONObject: row)
@@ -83,7 +87,7 @@ enum LibraryWrites {
         switch route {
         case "/playlist/create":
 #if os(macOS)
-            return ["item": try await createPlaylist(name: values.text("name"))]
+            return ["applied": true, "item": try await createPlaylist(name: values.text("name"))]
 #else
             let result = try await library.createPlaylist(name: values.text("name"))
             recordCreation(result)
@@ -92,31 +96,42 @@ enum LibraryWrites {
                 "attributes": ["name": result.name, "canEdit": true] as Object,
             ]
             guard let created = Resources.item(item) else { throw MusicFailure.invalid }
-            return ["item": created]
+            return ["applied": true, "item": created]
 #endif
         case "/playlist/name/update":
 #if os(macOS)
             throw MusicFailure.message("请在音乐 App 中重命名歌单。")
 #else
-            let list = try await playlist(id, forRename: true)
-            try Task.checkCancellation()
-            try await library.edit(list, name: values.text("name"))
-            return [:]
+            let response = try await libraryPlaylist(id)
+            guard let resource = response.rows.first else { throw MusicFailure.invalid }
+            let name = try await Resources.renamePlaylist(resource, id: id, lookup: nativePlaylist) { list in
+                do {
+                    let edited = try await library.edit(list, name: values.text("name"))
+                    return edited.name
+                } catch MusicLibrary.Error.permissionDenied {
+                    throw MusicFailure.authorization
+                } catch MusicLibrary.Error.editPlaylistFailed {
+                    throw MusicFailure.message("Apple Music 未能修改歌单名称，请刷新资料库后重试。")
+                }
+            }
+            return ["applied": true, "name": name]
 #endif
-        case "/playlist/tracks":
+        case "/playlist/tracks", "/playlist/tracks/order":
+            let reorder = route == "/playlist/tracks/order"
             let pid = values.text("pid")
             let op = values.text("op")
 #if os(macOS)
+            if reorder { throw MusicFailure.invalid }
             if op == "del" {
                 throw MusicFailure.message("请在音乐 App 中从歌单移除歌曲。")
             }
             _ = try await writablePlaylist(pid)
 #else
-            let list = try await playlist(pid, removing: op == "del")
+            let list = try await playlist(pid, forRename: reorder, editingEntries: reorder || op == "del")
 #endif
             let trackID = values.text("tracks")
             try Task.checkCancellation()
-            if op == "add" {
+            if !reorder && op == "add" {
                 let rawPlaylistID = try Resources.rawPlaylistID(pid)
                 let isLibraryTrack = trackID.hasPrefix("library-")
                 let safeTrackID = try Resources.identifier(
@@ -160,7 +175,7 @@ enum LibraryWrites {
                         // 歌单追加已成功，补写资料库失败不回滚。
                     }
                 }
-            } else if values.text("op") == "del" {
+            } else if reorder || op == "del" {
 #if os(macOS)
                 throw MusicFailure.message("请在音乐 App 中从歌单移除歌曲。")
 #else
@@ -180,9 +195,17 @@ enum LibraryWrites {
                     guard let item = entry.item else { return [] }
                     return Resources.trackIDs(item.id.rawValue, params: fields(item.playParameters))
                 }
-                let index = try Resources.removalIndex(entries: ids, song: trackID,
-                    libraryId: values.text("libraryId"), serverTracks: remote)
-                entries.remove(at: index)
+                if reorder {
+                    guard let expected = values["expected"] as? [String], let order = values["ids"] as? [String]
+                    else { throw MusicFailure.invalid }
+                    let indices = try Resources.reorderIndices(entries: ids, serverTracks: remote,
+                        expected: expected, ids: order)
+                    entries = indices.map { entries[$0] }
+                } else {
+                    let index = try Resources.removalIndex(entries: ids, song: trackID,
+                        libraryId: values.text("libraryId"), serverTracks: remote)
+                    entries.remove(at: index)
+                }
                 try Task.checkCancellation()
                 do {
                     let edited = try await library.edit(list, items: entries)
@@ -197,7 +220,7 @@ enum LibraryWrites {
             } else {
                 throw MusicFailure.invalid
             }
-            return [:]
+            return reorder ? ["applied": true] : [:]
         default:
             let kinds = [
                 "/like": "song", "/playlist/subscribe": "playlist",

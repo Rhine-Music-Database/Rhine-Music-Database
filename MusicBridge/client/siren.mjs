@@ -531,8 +531,8 @@ export class SirenAPI {
         return intro ? `${trimmed(album.name)} / ${intro}` : trimmed(album.name);
     }
 
-    async playback(value, quality, alternative, valid = () => true) {
-        const detail = await this.freshSong(value?.id, valid);
+    async playback(value) {
+        const detail = await this.freshSong(value?.id);
         const url = text(detail.sourceUrl);
         if (!url) {
             throw new Error('塞壬唱片未提供可播放音源');

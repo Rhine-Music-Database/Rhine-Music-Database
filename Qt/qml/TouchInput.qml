@@ -181,7 +181,7 @@ Item {
     DragHandler {
         target: null
         acceptedDevices: PointerDevice.TouchScreen
-        enabled: !tuningInput.track && !root.stage.compactLayout && !root.backend.state.viewer &&
+        enabled: !tuningInput.track && !playlistDrag.pressed && !root.stage.compactLayout && !root.backend.state.viewer &&
             (!root.stage.ios || root.backend.state.archiveTrackList ||
              !!root.backend.state.modal || root.backend.state.mode === "detail") &&
             !(wideScrollSurface.height > 0 && !root.backend.state.archiveTrackList &&
@@ -194,6 +194,132 @@ Item {
                 const delta = translation.y - previousY;
                 previousY = translation.y;
                 root.backend.wheelInput(centroid.scenePosition.x / root.stage.stageScale, centroid.scenePosition.y / root.stage.stageScale, delta, 0);
+            }
+        }
+    }
+
+    // 手柄独占拖动，按下行正文仍由原列表处理。滚动重绘后按最新可见行计算落点。
+    MouseArea {
+        id: playlistDrag
+        anchors.fill: parent
+        z: 2
+        readonly property bool queueActive: root.stage.compactLayout && root.backend.state.queueMode === true &&
+            !root.backend.state.compactMenu && !root.backend.state.modal && !compactScrollInput.swipeToken
+        visible: root.backend.state.playlistSelecting === true || queueActive
+        preventStealing: true
+        property string source: ""
+        property real originY: 0
+        property bool moving: false
+        readonly property var grips: visible
+            ? root.backend.hits.filter(hit => hit.action.startsWith(queueActive ? "queue:grip:" : "playlist:grip:")) : []
+        readonly property real scaleUnit: root.stage.stageScale
+        property real grabOffset: 0
+        property string preview: ""
+
+        function rowAt(py) {
+            const value = py / scaleUnit;
+            return grips.find(hit => value >= hit.y && value < hit.y + hit.height) || null;
+        }
+
+        // 手指按在手柄的上沿或下沿时，仍保持原有抓取点。使用浮起行的中心判断换位。
+        function targetAt(py) {
+            if (!grips.length || !source || source.split(":")[2] !== grips[0].action.split(":")[2])
+                return null;
+            const center = py / scaleUnit - grabOffset;
+            let hit = grips[0];
+            for (let i = 1; i < grips.length; i++) {
+                if (center < (hit.y + hit.height + grips[i].y) / 2)
+                    break;
+                hit = grips[i];
+            }
+            return hit;
+        }
+
+        function updatePreview(py) {
+            const hit = targetAt(py);
+            if (!hit) {
+                cancelDrag();
+                return;
+            }
+            const first = grips[0];
+            const last = grips[grips.length - 1];
+            const center = Math.max(first.y, Math.min(last.y + last.height, py / scaleUnit - grabOffset));
+            const command = source.replace(":grip:", ":drag:") + ":" + hit.action.split(":")[3] +
+                            ":" + center.toFixed(2);
+            if (command !== preview) {
+                preview = command;
+                root.backend.action(command);
+            }
+        }
+
+        onPressed: function(mouse) {
+            const hit = rowAt(mouse.y);
+            const px = mouse.x / scaleUnit;
+            if (!hit || px < hit.x || px >= hit.x + hit.width) {
+                mouse.accepted = false;
+                return;
+            }
+            root.stage.focusInputLayer();
+            root.backend.stopCompactFlick();
+            source = hit.action;
+            originY = mouse.y;
+            grabOffset = mouse.y / scaleUnit - hit.y - hit.height / 2;
+        }
+        onPositionChanged: function(mouse) {
+            if (pressed && source && (moving || Math.abs(mouse.y - originY) >= 5)) {
+                moving = true;
+                updatePreview(mouse.y);
+            }
+        }
+        function cancelDrag() {
+            const wasMoving = moving;
+            const scope = source.split(":")[0];
+            moving = false;
+            source = "";
+            preview = "";
+            if (wasMoving)
+                root.backend.action(scope + ":cancel-drag");
+        }
+        onCanceled: cancelDrag()
+        onWidthChanged: cancelDrag()
+        onHeightChanged: cancelDrag()
+        onVisibleChanged: cancelDrag()
+        onReleased: function(mouse) {
+            const hit = targetAt(mouse.y);
+            if (!moving || !hit || mouse.y / scaleUnit < grips[0].y ||
+                mouse.y / scaleUnit > grips[grips.length - 1].y + grips[grips.length - 1].height) {
+                cancelDrag();
+                return;
+            }
+            updatePreview(mouse.y);
+            const command = source.replace(":grip:", ":move:") + ":" + hit.action.split(":")[3];
+            moving = false;
+            source = "";
+            preview = "";
+            root.backend.action(command);
+        }
+        Timer {
+            running: playlistDrag.moving && playlistDrag.pressed && playlistDrag.grips.length > 1
+            interval: 40
+            repeat: true
+            onTriggered: {
+                playlistDrag.updatePreview(playlistDrag.mouseY);
+                if (!playlistDrag.moving)
+                    return;
+                const rows = playlistDrag.grips;
+                const first = rows[0];
+                const last = rows[rows.length - 1];
+                const py = playlistDrag.mouseY / playlistDrag.scaleUnit;
+                const edge = 24 / playlistDrag.scaleUnit;
+                let step = 0;
+                if (py < first.y + edge) {
+                    step = 12;
+                } else if (py > last.y + last.height - edge) {
+                    step = -12;
+                }
+                if (step) {
+                    root.backend.wheelInput(first.x, first.y + first.height / 2, step, 0);
+                }
             }
         }
     }
@@ -316,10 +442,12 @@ Item {
         readonly property bool archive: root.backend.state.mode === "archive" && !root.backend.state.modal &&
             !root.backend.state.lyricsMode && !root.backend.state.commentsMode
         readonly property bool discover: root.backend.state.modal === "discover"
+        readonly property bool browse: root.backend.state.compactAggregateSearch === true &&
+                                       !(root.backend.state.query || "").trim()
         readonly property var region: settings ? root.backend.state.settingsScrollRect
                                                : root.backend.state.compactScrollRect
         readonly property string gestureScope: [root.backend.state.modal, root.backend.state.mode,
-            root.backend.state.lyricsMode, root.backend.state.commentsMode, root.backend.state.archiveOverviewActive,
+            root.backend.state.lyricsMode, root.backend.state.queueMode, root.backend.state.commentsMode, root.backend.state.archiveOverviewActive,
             root.width, root.height].join(":")
         visible: root.stage.compactLayout && !root.backend.state.closing && !root.backend.state.viewer &&
             (archive || !!region) && height > 0
@@ -343,8 +471,9 @@ Item {
         DragSpeed { id: speed }
         property rect pressedBounds
         Rectangle {
-            visible: compactScrollInput.settings && compactScrollInput.pressed &&
-                compactScrollInput.pressedAction !== "" && root.backend.state.glassCase === true
+            visible: compactScrollInput.pressed && compactScrollInput.pressedAction !== "" &&
+                ((compactScrollInput.settings && root.backend.state.glassCase === true) ||
+                 (compactScrollInput.browse && compactScrollInput.pressedAction.startsWith("browse:")))
             x: compactScrollInput.pressedBounds.x
             y: compactScrollInput.pressedBounds.y
             width: compactScrollInput.pressedBounds.width
@@ -355,11 +484,21 @@ Item {
         property string axisLock: ""
         property string scrollGroup: ""
         property string pressedAction: ""
+        readonly property bool glassPressed: root.stage.ios && root.backend.state.glassCase === true &&
+            pressed && pressedAction !== "" && !root.backend.state.compactMenu
+        onGlassPressedChanged: {
+            const scale = root.stage.stageScale;
+            root.backend.setCompactGlassPress(glassPressed
+                ? Qt.rect((x + pressedBounds.x) / scale, (y + pressedBounds.y) / scale,
+                          pressedBounds.width / scale, pressedBounds.height / scale)
+                : Qt.rect(0, 0, 0, 0), glassPressed ? pressedAction : "");
+        }
         property string hoverAction: ""
         property bool outsideTolerance: false
 
         property string swipeToken: ""
         property string pressedToken: ""
+        property string pressedQueueItem: ""
         property real reveal: 0
         property real initialReveal: 0
         property real swipeWidth: 0
@@ -424,7 +563,7 @@ Item {
                 const hit = hits[index];
                 if (stageX >= hit.x && stageX <= hit.x + hit.width &&
                     stageY >= hit.y && stageY <= hit.y + hit.height) {
-                    if (settings) {
+                    if (settings || browse || root.stage.ios) {
                         const scale = root.stage.stageScale;
                         pressedBounds = Qt.rect(hit.x * scale - x, hit.y * scale - y,
                                                 hit.width * scale, hit.height * scale);
@@ -463,6 +602,14 @@ Item {
                 return;
             }
             if (axisLock === "" && action !== "") {
+                if (action.startsWith("browse:") && hitAt(mouseX, mouseY).action !== action)
+                    return;
+                // 点击期间切歌、删除或随机重排，旧索引不能操作新曲目。
+                if (pressedQueueItem) {
+                    const current = hitAt(mouseX, mouseY);
+                    if (current.action !== action || current.queueItem !== pressedQueueItem)
+                        return;
+                }
                 root.backend.action(action);
             } else if (axisLock === "" && action === "" && !outsideTolerance &&
                        Math.hypot(mouseX - originX, mouseY - originY) <= 6 &&
@@ -492,7 +639,8 @@ Item {
                 (y + mouse.y) / root.stage.stageScale) : "";
             const hit = hitAt(mouse.x, mouse.y);
             pressedAction = stoppedFlick ? "" : (hit.action || "");
-            pressedToken = archiveGesture ? (hit.swipeToken || "") : "";
+            pressedToken = hit.swipeToken || "";
+            pressedQueueItem = hit.queueItem || "";
             pressedWidth = hit.swipeWidth || 0;
             initialReveal = pressedToken === swipeToken ? reveal : 0;
             if (archiveGesture) {
@@ -586,7 +734,8 @@ Item {
 
     // 歌词和评论的页头下拉保留原来的独立手势。
     MouseArea {
-        visible: root.stage.compactLayout && (root.backend.state.lyricsMode || root.backend.state.commentsMode) && !root.backend.state.modal
+        visible: root.stage.compactLayout && !root.backend.state.viewer && !root.backend.state.compactMenu &&
+            (root.backend.state.lyricsMode || root.backend.state.commentsMode) && !root.backend.state.modal
         y: 60 * root.stage.stageScale * (root.backend.state.compactUnit || 1)
         width: root.width
         height: 96 * root.stage.stageScale * (root.backend.state.compactUnit || 1)
@@ -594,6 +743,12 @@ Item {
         property real originY: 0
         property bool moved: false
         property string tapAction: ""
+        property rect tapBounds: Qt.rect(0, 0, 0, 0)
+        // 页头优先接收下拉手势，也要传递与普通按钮一致的按压和取消状态。
+        readonly property bool glassPressed: root.stage.ios && root.backend.state.glassCase === true &&
+            pressed && !moved && tapAction !== ""
+        onGlassPressedChanged: root.backend.setCompactGlassPress(
+            glassPressed ? tapBounds : Qt.rect(0, 0, 0, 0), glassPressed ? tapAction : "")
         onPressed: function (mouse) {
             root.backend.stopCompactFlick();
             originY = mouse.y;
@@ -605,6 +760,7 @@ Item {
             for (let index = root.backend.hits.length - 1; index >= 0; --index) {
                 const hit = root.backend.hits[index];
                 if (px >= hit.x && px <= hit.x + hit.width && py >= hit.y && py <= hit.y + hit.height) {
+                    tapBounds = Qt.rect(hit.x, hit.y, hit.width, hit.height);
                     tapAction = hit.action;
                     break;
                 }
@@ -619,15 +775,18 @@ Item {
             root.backend.action(prefix + Math.max(0, mouse.y - originY) / root.stage.stageScale);
         }
         onReleased: {
+            const action = tapAction;
+            tapAction = "";
             if (moved) {
                 root.backend.action(root.backend.state.commentsMode ? "mobile:comments-release" : "mobile:lyrics-release");
-            } else if (tapAction) {
-                root.backend.action(tapAction);
+            } else if (action) {
+                root.backend.action(action);
             } else if (root.backend.state.lyricsMode) {
                 root.backend.action("mobile:lyrics-reveal");
             }
         }
         onCanceled: {
+            tapAction = "";
             root.backend.action(root.backend.state.commentsMode ? "mobile:comments-drag:0" : "mobile:lyrics-drag:0");
             root.backend.action(root.backend.state.commentsMode ? "mobile:comments-release" : "mobile:lyrics-release");
         }

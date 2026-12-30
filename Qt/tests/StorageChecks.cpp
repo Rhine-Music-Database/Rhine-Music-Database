@@ -183,6 +183,16 @@ bool appleCacheChecks(const QString &root) {
                     report["playlists"].toObject()["hitRate"] == 1 &&
                     !QJsonDocument(report).toJson().contains("private"),
                 "recording counters and privacy");
+    ok &= check(read("lyrics", {song, "netease"}).hit.isEmpty() &&
+                    read("lyrics", {song, "auto"}).hit == lyrics,
+                "explicit lyric source is isolated from automatic results");
+    const QJsonObject refreshed{{"code", 200}, {"value", QJsonObject{{"source", "netease"}, {"plainText", "test"}}}};
+    const auto retry = read("lyrics", {song, "netease", true}, true);
+    cache.finish(&db, retry, refreshed);
+    ok &= check(read("lyrics", {song, "netease", false}).hit == refreshed &&
+                    read("lyrics", {song, "auto", false}).hit == lyrics &&
+                    read("lyrics", {song, "netease", true}, true).hit.isEmpty(),
+                "retry bypasses and replaces only the selected source, without splitting its cache key");
     auto changedList = list;
     changedList["lastModifiedDate"] = "v2";
     ok &= check(read("detail", {changedList}).hit.isEmpty(), "changed playlist bypasses earlier revision");

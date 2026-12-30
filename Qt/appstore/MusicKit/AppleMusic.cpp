@@ -30,7 +30,7 @@ QJsonObject descriptor() {
             "search":true,"suggest":true,"resolveLink":true,"detail":true,"playback":true,
             "account":true,"login":true,"vip":true,"discover":true,"userPlaylists":true,
             "likedSongs":true,"likedAlbums":true,"lyrics":true,"preview":false,
-            "alternativeSource":false,"mv":false,"officialPlayback":false,
+            "mv":false,"officialPlayback":false,
             "mutations":{"likeSong":true,"subscribeAlbum":true,"subscribePlaylist":true,
                          "subscribeArtist":true,"updatePlaylistTracks":true},
             "playlistManagement":{"createPlaylist":true,"renamePlaylist":true,
@@ -53,7 +53,27 @@ QJsonObject descriptor() {
     })json")
                                 .object();
     Q_ASSERT(!descriptor.isEmpty());
-#if defined(Q_OS_MACOS) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+#ifndef USE_MUSICKIT_LOCAL
+    for (const auto &key : {"capabilities", "operations"}) {
+        auto fields = descriptor[key].toObject();
+        fields["categories"] = true;
+        descriptor[key] = fields;
+    }
+#endif
+#if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    auto operations = descriptor["operations"].toObject();
+    for (const auto *operation : {"wiki", "comments", "commentReplies"}) {
+        operations[operation] = true;
+    }
+    descriptor["operations"] = operations;
+#endif
+#if defined(Q_OS_IOS) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    auto capabilities = descriptor["capabilities"].toObject();
+    auto management = capabilities["playlistManagement"].toObject();
+    management["reorderPlaylistTracks"] = true;
+    capabilities["playlistManagement"] = management;
+    descriptor["capabilities"] = capabilities;
+#elif defined(Q_OS_MACOS) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
     auto capabilities = descriptor["capabilities"].toObject();
     auto management = capabilities["playlistManagement"].toObject();
     management["renamePlaylist"] = false;

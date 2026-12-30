@@ -83,20 +83,6 @@ async function main() {
                 minifySyntax: androidRuntime,
             });
         }
-        const unblockModules = path.join(directory, 'unblock-modules.cjs');
-        if (fs.existsSync(unblockModules)) {
-            const source = fs.readFileSync(unblockModules, 'utf8');
-            const names = [...source.matchAll(/^\s*'([^']+)':/gm)].map((match) => match[1]);
-            for (const target of [path.join(directory, 'modules'), path.join(pluginsRoot, 'modules')]) {
-                fs.mkdirSync(target, { recursive: true });
-                for (const name of names) {
-                    fs.writeFileSync(
-                        path.join(target, name + '.js'),
-                        '// Placeholder: implementation is bundled in plugin.cjs.\n',
-                    );
-                }
-            }
-        }
         manifest.entry = {
             file: 'plugin.cjs',
             sha256: crypto.createHash('sha256').update(fs.readFileSync(outfile)).digest('hex'),

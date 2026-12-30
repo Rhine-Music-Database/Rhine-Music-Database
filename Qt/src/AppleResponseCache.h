@@ -63,7 +63,8 @@ class AppleResponseCache {
                     return {};
                 }
                 args = {item["provider"], item["kind"],   item["id"],    item["catalogId"],
-                        item["title"],    item["artist"], item["album"], item["duration"]};
+                        item["title"],    item["artist"], item["album"], item["duration"],
+                        item["artists"], args.at(1).toString("auto")};
             }
         } else if (op == "userPlaylists" || (op == "detail" && item["kind"] == "playlist")) {
             group = Playlists;

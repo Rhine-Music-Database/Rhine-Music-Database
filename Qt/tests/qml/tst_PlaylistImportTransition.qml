@@ -137,10 +137,10 @@ Item {
             compare(importSlide.x, 0);
 
             rhine.state = { playlistImportVisible: false, reduced: false, dark: false, glassCase: false };
-            wait(60);
-            verify(importLoader.visible);
-            verify(importLoader.opacity > 0 && importLoader.opacity < 1);
-            verify(importSlide.x > 0);
+            tryVerify(function() {
+                return importLoader.visible && importLoader.opacity > 0 && importLoader.opacity < 1
+                    && importSlide.x > 0;
+            }, 1000, "退出动画应在页面隐藏前同时淡出和滑动");
             tryCompare(importLoader, "visible", false, 1000);
             compare(importSlide.x, 0);
 

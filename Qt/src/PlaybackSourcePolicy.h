@@ -5,7 +5,7 @@
 
 // 播放、自动过渡及音乐工作室的原始请求和重定向均使用同一音源策略。
 namespace PlaybackSourcePolicy {
-inline bool allowsMediaEndpoint(const QUrl &url, bool alternative, const QJsonObject &media) {
+inline bool allowsMediaEndpoint(const QUrl &url, const QJsonObject &media) {
     const auto host = url.host();
     const auto matchesHost = [&host](const QJsonArray &values) {
         for (const auto &value : values) {
@@ -17,11 +17,10 @@ inline bool allowsMediaEndpoint(const QUrl &url, bool alternative, const QJsonOb
         return false;
     };
     const bool trusted = matchesHost(media["hosts"].toArray());
-    const bool alternateHost = alternative && matchesHost(media["alternativeHosts"].toArray());
     const bool httpAllowed =
         media["allowHttp"].toBool() || media["schemePolicy"].toString() == "http-or-https";
     const bool schemeAllowed = url.scheme() == "https" || (url.scheme() == "http" && httpAllowed);
-    return (trusted || alternateHost) && schemeAllowed;
+    return trusted && schemeAllowed;
 }
 
 inline bool isTrialPlayback(const QJsonObject &audio) {

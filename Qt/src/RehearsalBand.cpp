@@ -166,8 +166,7 @@ QString RehearsalBand::currentKey() const {
     if (track["provider"] == "local") {
         return key + '/' + track["url"].toString();
     }
-    return key + '/' + QString::number(m_host->epoch) + '/' + m_player->quality +
-           (m_player->alternative ? "/alternate" : "/direct");
+    return key + '/' + QString::number(m_host->epoch) + '/' + m_player->quality;
 }
 
 void RehearsalBand::refresh(bool tick) {

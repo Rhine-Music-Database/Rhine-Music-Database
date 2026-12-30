@@ -107,6 +107,13 @@ set(RHINE_SQL_CACHE OFF)
 if(RHINE_ENABLE_SQL_CACHE AND TARGET Qt6::Sql AND TARGET Qt6::QSQLiteDriverPlugin)
     set(RHINE_SQL_CACHE ON)
 endif()
+# 缓存升级可能早于插件发现，或发生在插件卸载后。与桥接层共用历史来源规则。
+set(RHINE_PLAYBACK_MIGRATION "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/plugins/sdk/legacy-playback.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RHINE_PLAYBACK_MIGRATION}")
+file(READ "${RHINE_PLAYBACK_MIGRATION}" RHINE_PLAYBACK_MIGRATION_JSON)
+string(JSON RHINE_LEGACY_CACHE_PROVIDER GET "${RHINE_PLAYBACK_MIGRATION_JSON}" provider)
+set_property(SOURCE Qt/src/storage/AudioCacheStore.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             "RHINE_LEGACY_CACHE_PROVIDER=\"${RHINE_LEGACY_CACHE_PROVIDER}\"")
 qt_policy(SET QTP0001 NEW)
 qt_policy(SET QTP0004 NEW)
 # 标签读取
@@ -180,6 +187,8 @@ set(RHINE_PLAYBACK_SOURCES
     Qt/src/PlaybackConnection.h
     Qt/src/Host.cpp
     Qt/src/Host.h
+    Qt/src/SearchArtwork.cpp
+    Qt/src/SearchArtwork.h
     Qt/src/MusicApi.cpp
     Qt/src/MusicApi.h
     Qt/src/ProviderRegistry.cpp
@@ -256,6 +265,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/LyricPronunciation.h
     Qt/src/ResponsiveComments.cpp
     Qt/src/ResponsiveHudPages.cpp
+    Qt/src/ResponsiveHudQueue.cpp
     Qt/src/ResponsiveSettings.cpp
     Qt/src/ResponsiveHudContent.cpp
     Qt/src/ResponsiveHudContent.h
@@ -267,6 +277,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/UiSoundFeedback.cpp
     Qt/src/UiSoundFeedback.h
     Qt/src/NativeHudMusic.cpp
+    Qt/src/NativeHudPlaylist.cpp
     Qt/src/NativeHudInput.cpp
     Qt/src/NativeHudDetail.cpp
     Qt/src/NativeHudComments.cpp
@@ -288,6 +299,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/GlassPlayerBar.cpp
     Qt/src/NativeHudLibrary.cpp
     Qt/src/NativeHudSearch.cpp
+    Qt/src/NativeHudSearchBrowse.cpp
     Qt/src/NativeHudDiscover.cpp
     Qt/src/SettingsSchema.cpp
     Qt/src/SettingsSchema.h
@@ -329,6 +341,8 @@ set(RHINE_CORE_SOURCES
     Qt/src/MusicDirectory.cpp
     Qt/src/MusicAccount.cpp
     Qt/src/MusicMutation.cpp
+    Qt/src/MusicSearchBrowse.cpp
+    Qt/src/MusicSearchBrowse.h
     Qt/src/MusicDiscover.cpp
     Qt/src/MusicDiscover.h
     Qt/src/DeferredWindowTransition.cpp
@@ -491,7 +505,10 @@ target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_UPDATER=$<BOOL:${RH
 if(RHINE_ENABLE_UPDATER)
     target_sources(RhineCore PRIVATE Qt/src/AppUpdater.cpp Qt/src/AppUpdater.h)
 endif()
-qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES Assets/hud/quality-disc.png)
+qt_add_resources(RhineCore "rhine_avatar" PREFIX "/icons" BASE "Assets/icons" FILES Assets/icons/icon-256.png)
+qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES
+    Assets/hud/quality-disc.png Assets/hud/search-genres.png Assets/hud/search-genres-extra.png
+    Assets/hud/search-scenes.png Assets/hud/search-podcasts.png)
 if(APPLE AND NOT IOS)
     target_sources(RhineCore PRIVATE Qt/src/MacMenuBar.cpp Qt/src/MacMenuBar.h
                                      Qt/src/MacMenuBarSettings.h Qt/src/NativeHudMenuBarLyrics.cpp)
@@ -1217,6 +1234,10 @@ rhine_add_test(qt_search_caret_regression ui.search.position_caret ui
                "搜索框光标定位"
                COMMAND RhineSearchCaretChecks "${CMAKE_CURRENT_SOURCE_DIR}/Qt/qml/Overlay.qml")
 set_tests_properties(qt_search_caret_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+rhine_add_test(qt_player_seek_gesture_regression ui.player.preview_seek ui
+               "拖动播放进度预览、取消与松手提交"
+               COMMAND RhineSearchCaretChecks "${CMAKE_CURRENT_SOURCE_DIR}/Qt/qml/Overlay.qml" --seek)
+set_tests_properties(qt_player_seek_gesture_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(RhineAudioPlaybackRegression Qt/tests/AudioPlaybackChecks.cpp)
 target_link_libraries(RhineAudioPlaybackRegression PRIVATE Qt6::Core Qt6::Multimedia)
 if(MSVC)
@@ -1468,7 +1489,10 @@ if(NOT IOS)
     rhine_add_test(qt_login_input_regression ui.login.edit_credentials ui
                    "登录框文本输入"
                    COMMAND RhineMusicDatabase --self-test --login-input)
-    set_tests_properties(qt_login_input_regression PROPERTIES ENVIRONMENT
+    rhine_add_test(qt_playlist_name_rotation_regression ui.playlist.rotate_name ui
+                   "歌单名称跨屏幕方向编辑与提交"
+                   COMMAND RhineMusicDatabase --self-test --playlist-input)
+    set_tests_properties(qt_login_input_regression qt_playlist_name_rotation_regression PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 endif()
 set(RHINE_OFFLINE_QPA offscreen)
@@ -1520,7 +1544,7 @@ if(MSVC)
     target_compile_options(RhineLocalFavoritesRegression PRIVATE /utf-8)
 endif()
 find_package(Qt6 REQUIRED COMPONENTS Test)
-rhine_discover_qt_tests(RhineLocalFavoritesRegression qt_issue244_regression library favorites integration ISSUE 244)
+rhine_discover_qt_tests(RhineLocalFavoritesRegression qt_local_favorites_regression library favorites integration ISSUE 244)
 
 qt_add_executable(RhineLocalMetadataRegression Qt/tests/library/LocalMetadataChecks.cpp Qt/tests/library/LocalMetadataAudioFixtures.h)
 target_link_libraries(RhineLocalMetadataRegression PRIVATE RhineCore)
@@ -1528,10 +1552,10 @@ target_include_directories(RhineLocalMetadataRegression PRIVATE Qt/src)
 if(MSVC)
     target_compile_options(RhineLocalMetadataRegression PRIVATE /utf-8)
 endif()
-rhine_add_test(qt_issue241_regression library.metadata.parse_and_upgrade integration
+rhine_add_test(qt_local_metadata_regression library.metadata.parse_and_upgrade integration
                "本地音频标签、缓存升级与详情展示" ISSUE 241
                COMMAND RhineLocalMetadataRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_issue241_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(qt_local_metadata_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineSongIdVisibilityRegression Qt/tests/ui/SongIdVisibilityChecks.cpp)
 target_link_libraries(RhineSongIdVisibilityRegression PRIVATE RhineCore)
@@ -1539,10 +1563,10 @@ target_include_directories(RhineSongIdVisibilityRegression PRIVATE Qt/src)
 if(MSVC)
     target_compile_options(RhineSongIdVisibilityRegression PRIVATE /utf-8)
 endif()
-rhine_add_test(qt_issue240_regression ui.song_id.apply_visibility ui
+rhine_add_test(qt_song_id_visibility_regression ui.song_id.apply_visibility ui
                "歌曲 ID 开关持久化与档案、详情显示" ISSUE 240
                COMMAND RhineSongIdVisibilityRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_issue240_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(qt_song_id_visibility_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhinePlaylistVisibilityRegression Qt/tests/library/PlaylistVisibilityChecks.cpp)
 target_link_libraries(RhinePlaylistVisibilityRegression PRIVATE RhineCore)
@@ -1550,10 +1574,10 @@ target_include_directories(RhinePlaylistVisibilityRegression PRIVATE Qt/src)
 if(MSVC)
     target_compile_options(RhinePlaylistVisibilityRegression PRIVATE /utf-8)
 endif()
-rhine_add_test(qt_issue231_regression library.playlist.hide_and_restore ui
+rhine_add_test(qt_playlist_visibility_regression library.playlist.hide_and_restore ui
                "歌单隐藏与恢复、插件设置" ISSUE 231
                COMMAND RhinePlaylistVisibilityRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_issue231_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(qt_playlist_visibility_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineNativeHudRegression Qt/tests/NativeHudChecks.cpp
                   Qt/tests/plugins/AccountReloadChecks.cpp)

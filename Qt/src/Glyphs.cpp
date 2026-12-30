@@ -953,14 +953,20 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             }
             c.setBrush(color(a[7]));
             art(c, a[1].toString(), n(2), n(3), n(4), letters, n(6));
-        } else if (op == "fill-path") {
-            // 实心几何图标不受字体字形边距影响。
+        } else if (op == "fill-path" || op == "clear-path") {
             const auto shape = path(a[1].toString());
             if (outside(shape.boundingRect().adjusted(-1., -1., 1., 1.))) {
                 ++culled;
                 continue;
             }
-            c.fillPath(shape, color(a[2]));
+            if (op == "clear-path") {
+                c.save();
+                c.setCompositionMode(QPainter::CompositionMode_Clear);
+                c.fillPath(shape, Qt::black);
+                c.restore();
+            } else {
+                c.fillPath(shape, color(a[2]));
+            }
         } else if (op == "path") {
             const auto shape = path(a[1].toString());
             const double penWidth = n(2);
@@ -1376,7 +1382,8 @@ std::unique_ptr<Glyphs::RasterText> Glyphs::rasterizeCommand(QPainter &ctx, cons
         if (ctx.hasClipping()) {
             painter.setClipPath(ctx.clipPath());
         }
-        commands(painter, QJsonArray{command}, {}, false);
+        // 显式嵌套单条命令，避免旧版 Clang 将同类型花括号初始化解析为数组拷贝。
+        commands(painter, QJsonArray{QJsonValue(command)}, {}, false);
     } else {
         text(painter, command[1].toString(), command[2].toDouble(), command[3].toDouble(),
              command[4].toDouble(), command[5].toString(), command[6].toDouble(), color(command[7]));

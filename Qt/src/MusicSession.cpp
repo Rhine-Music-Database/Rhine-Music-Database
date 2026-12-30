@@ -47,6 +47,7 @@ QJsonObject directoryState(const MusicDirectory &folder) {
     return {{"item", folder.item},
             {"songs", folder.songs},
             {"sortField", folder.sortField},
+            {"manualOrder", folder.manualOrder},
             {"sortDescending", folder.sortDescending},
             {"ids", folder.ids},
             {"albums", folder.albums},
@@ -67,6 +68,29 @@ QJsonObject directoryState(const MusicDirectory &folder) {
 int nonnegative(const QJsonValue &value) {
     return std::max(0, value.toInt());
 }
+}
+
+// 本机顺序属于账号和集合，不能随曲目详情的有效期或缓存预算一起淘汰。
+void MusicLibrary::rememberArchiveOrder() {
+    if (!archiveViewing() || directory->manualOrder.isEmpty() || !m_archiveOrder.contains(m_archiveKey) ||
+        m_archiveAccount != accountKey() + ':' + uid || m_archiveAccountGeneration != m_accountGeneration) {
+        return;
+    }
+    m_archiveManualOrders[m_archiveAccount].insert(m_archiveKey, QJsonObject{
+        {"manualOrder", directory->manualOrder}, {"sortField", directory->sortField},
+        {"sortDescending", directory->sortDescending}});
+}
+
+void MusicLibrary::restoreArchiveOrder(const QString &key, MusicDirectory &folder) const {
+    const auto saved = m_archiveManualOrders.value(m_archiveAccount).value(key).toObject();
+    const auto order = saved["manualOrder"].toArray();
+    if (order.isEmpty()) {
+        return;
+    }
+    // 旧快照只在手动排序生效时写入 manualOrder，没有单独的显示字段。
+    const auto field = saved["sortField"].toString();
+    const auto sort = MusicData::trackSortFields().contains(field) ? field : QStringLiteral("manual");
+    folder.updateSongs(folder.songs, sort, saved["sortDescending"].toBool(), order);
 }
 
 QJsonObject MusicLibrary::sessionState() const {
@@ -138,12 +162,22 @@ QJsonObject MusicLibrary::sessionState() const {
     for (auto index : groupIndices) {
         indices.append(index);
     }
+    // 会话文件由所有音源共用。保留旧版当前账号字段，其他账号只存排序，不恢复其浏览状态。
+    const auto activeAccount = accountKey() + ':' + uid;
+    QJsonObject otherOrders;
+    for (auto it = m_archiveManualOrders.cbegin(); it != m_archiveManualOrders.cend(); ++it) {
+        if (it.key() != activeAccount && !it.value().isEmpty()) {
+            otherOrders.insert(it.key(), it.value());
+        }
+    }
     return {{"provider", provider},
             {"variant", providerVariant},
             {"uid", uid},
             {"sources", sources},
             {"directories", folders},
             {"archiveCollections", archiveCollections},
+            {"archiveManualOrders", m_archiveManualOrders.value(activeAccount)},
+            {"otherArchiveManualOrders", otherOrders},
             {"current", inArchive ? QJsonObject{} : current},
             {"selectedPhysical", selectedPhysical},
             {"selectedLane", selectedLane},
@@ -183,6 +217,18 @@ QJsonObject MusicLibrary::sessionState() const {
 
 bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     const auto savedVariant = saved["variant"].toString(saved["edition"].toString());
+    // 启动时可能已经切换音源或尚未恢复登录。先取回各自的排序，避免下一次保存覆盖它们。
+    const auto savedProvider = saved["provider"].toString();
+    if (!savedProvider.isEmpty()) {
+        const auto scope = savedVariant.isEmpty() ? savedProvider : savedProvider + "-" + savedVariant;
+        auto accounts = saved["otherArchiveManualOrders"].toObject();
+        accounts.insert(scope + ':' + saved["uid"].toString(), saved["archiveManualOrders"].toObject());
+        for (auto it = accounts.constBegin(); it != accounts.constEnd(); ++it) {
+            if (!m_archiveManualOrders.contains(it.key()) && !it.value().toObject().isEmpty()) {
+                m_archiveManualOrders.insert(it.key(), it.value().toObject());
+            }
+        }
+    }
     if (saved["provider"] != provider || savedVariant != providerVariant ||
         saved["uid"].toString() != uid) {
         return false;
@@ -212,6 +258,16 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     if (m_restoredArchiveCollections.size() > ArchiveCollectionCacheLimit) {
         m_restoredArchiveCollections = {};
     }
+    auto orders = saved["archiveManualOrders"].toObject();
+    for (auto it = m_restoredArchiveCollections.constBegin(); it != m_restoredArchiveCollections.constEnd(); ++it) {
+        const auto snapshot = it.value().toObject();
+        const auto order = snapshot["manualOrder"].toArray();
+        if (!orders.contains(it.key()) && !order.isEmpty() && order.size() <= ArchiveCollectionCachedIds) {
+            orders.insert(it.key(), QJsonObject{{"manualOrder", order}, {"sortField", snapshot["sortField"]},
+                                               {"sortDescending", snapshot["sortDescending"]}});
+        }
+    }
+    m_archiveManualOrders.insert(accountKey() + ':' + uid, orders);
     for (int i = 0; i < 5; ++i) {
         const auto source = sources[i].toObject();
         const auto raw = source["items"].toArray();
@@ -252,7 +308,9 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         folder->item = value["item"].toObject();
         folder->songs = value["songs"].toArray();
         const auto sortField = value["sortField"].toString("none");
-        if (MusicData::trackSortFields().contains(sortField)) {
+        folder->manualOrder = value["manualOrder"].toArray();
+        if (MusicData::trackSortFields().contains(sortField) ||
+            (sortField == "manual" && !folder->manualOrder.isEmpty())) {
             folder->sortField = sortField;
         }
         folder->sortDescending = sortField == "reverse" || value["sortDescending"].toBool();

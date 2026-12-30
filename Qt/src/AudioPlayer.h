@@ -36,9 +36,8 @@ class AudioPlayer {
     explicit AudioPlayer(std::function<void()> changed = {}, bool allowSmartPlayback = true);
     ~AudioPlayer();
     void setAudioCache(std::shared_ptr<AudioCacheStore> store, LocalAudioCacheProxy *proxy);
-    bool load(QString input, bool offline, bool alternative = false, QString provider = {},
-              double position = 0, bool paused = false, CacheOptions cacheOptions = {},
-              double initialFraction = -1.);
+    bool load(QString input, bool offline, QString provider = {}, double position = 0, bool paused = false,
+              CacheOptions cacheOptions = {}, double initialFraction = -1.);
     MediaLoadFailure lastLoadFailure() const {
         return lastFailure;
     }
@@ -58,7 +57,7 @@ class AudioPlayer {
 #if RHINE_DSP
     void refreshDsp();
 #endif
-    bool prepareAppleTransition(const QUrl &next, bool offline, bool alternative, const QString &provider,
+    bool prepareAppleTransition(const QUrl &next, bool offline, const QString &provider,
                                 CacheOptions nextCacheOptions = {});
     void cancelAppleTransition();
     std::function<void()> appleTransitionCommitted;
@@ -66,6 +65,12 @@ class AudioPlayer {
 
   private:
     friend class AudioPlayerRegression;
+#ifdef Q_OS_WIN
+    friend class WindowsTransitionPlayer;
+    bool allowWindowsTransitions = true;
+    QString windowsProvider;
+    void stopWindowsDecoder();
+#endif
     class OutputFormatProbe;
     QMediaDevices devices;
     QAudioOutput output;
