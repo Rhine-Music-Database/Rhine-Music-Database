@@ -204,16 +204,6 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
         });
     });
     connect(host, &Host::pluginsReloaded, this, &MusicLibrary::reloadPluginState);
-#ifdef RHINE_MUSICKIT
-    // Android 的 Apple Music 授权由系统 Activity 异步完成；授权回调会发 mediaChanged。
-    connect(host, &Host::mediaChanged, this, [this, host] {
-        if (provider != "apple" || loginPhase != "waiting" || !host->authenticated()) {
-            return;
-        }
-        const auto token = ++m_loginGeneration;
-        confirmLogin(token);
-    });
-#endif
     maintainSearchIndex();
 }
 

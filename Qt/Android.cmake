@@ -185,15 +185,6 @@ endif()
 target_sources(RhineMusicDatabase PRIVATE "${CMAKE_SOURCE_DIR}/Qt/src/AndroidWindow.cpp"
     "${CMAKE_SOURCE_DIR}/Qt/src/AndroidWindow.h")
 
-# Android 的 Apple Music 走独立开关：Apple 官方 MusicKit for Android SDK 以 .aar 分发，
-# 受许可约束不能入库，因此默认关闭；打开后共享 AppleMusic C ABI，由
-# Qt/src/AppleMusicAndroid.cpp + Kotlin AppleMusicBridge 承接。
-if(RHINE_ENABLE_ANDROID_APPLE_MUSIC)
-    target_compile_definitions(RhineCore PUBLIC RHINE_MUSICKIT=1 RHINE_ANDROID_APPLE_MUSIC=1)
-    target_sources(RhineCore PRIVATE "${CMAKE_SOURCE_DIR}/Qt/src/AppleMusicAndroid.cpp")
-    target_include_directories(RhineCore PRIVATE "${CMAKE_SOURCE_DIR}/Qt/appstore/MusicKit")
-endif()
-
 # 随包资源：编译进 .so 的 /rhine-assets，首次启动时解包到应用私有目录，
 # 供 Node（需要真实路径）与 QFontDatabase 使用。
 if(NOT EXISTS "${RHINE_ANDROID_RESOURCES}/slots.json")

@@ -25,11 +25,6 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
-    <!-- Apple MusicKit for Android（阶段 B）：targetSdk 30+ 的包可见性限制会让 SDK
-         误判 Apple Music 未安装并跳转商店；这里显式声明包名查询。 -->
-    <queries>
-        <package android:name="com.apple.android.music" />
-    </queries>
     <application
         android:allowBackup="false"
         android:label="RHINE MUSIC DATABASE"
@@ -122,11 +117,6 @@
             android:name="rhine.music.database.RhineMediaService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
-        <!-- Apple MusicKitAuth 授权结果通过该 Activity 回传；类由 SDK .aar 提供，
-             只在 RHINE_ENABLE_ANDROID_APPLE_MUSIC=ON 的构建中真正使用。 -->
-        <activity
-            android:name="com.apple.android.sdk.authentication.SDKUriHandlerActivity"
-            android:exported="true" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

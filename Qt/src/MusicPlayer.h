@@ -170,7 +170,7 @@ class MusicPlayer : public QObject {
     QElapsedTimer m_playAttemptClock;
     void reportFailure(FailureReason reason, const QJsonObject &details) const;
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN) || defined(RHINE_MUSICKIT)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     bool m_appleTransitionsEnabled = false;
     bool m_appleTransitionAttempted = false;
     int m_appleNextIndex = -1;

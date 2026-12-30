@@ -19,13 +19,3 @@ rhine_feature(SQL_CACHE "Enable the QSQLITE disk cache when available")
 rhine_feature(D3D12_BACKEND "Build the Windows D3D12 backend and FidelityFX DX12")
 rhine_feature(FIDELITYFX "Build the FidelityFX SDK for FSR3 and frame interpolation")
 rhine_feature(REHEARSAL "Build Music Studio and the desktop pet connection")
-# Android 的 Apple Music 依赖 Apple 官方 MusicKit for Android SDK（.aar，需单独获取，
-# 不能提交到仓库）。默认关闭，只有显式传入 ON 时才编入桥接与 provider。
-option(RHINE_ENABLE_ANDROID_APPLE_MUSIC "Build Apple Music integration for Android" OFF)
-string(TOUPPER "${RHINE_ENABLE_ANDROID_APPLE_MUSIC}" RHINE_ENABLE_ANDROID_APPLE_MUSIC_UPPER)
-if(NOT RHINE_ENABLE_ANDROID_APPLE_MUSIC_UPPER MATCHES "^(ON|YES|TRUE|Y|1|OFF|NO|FALSE|N|0)$")
-    message(FATAL_ERROR "RHINE_ENABLE_ANDROID_APPLE_MUSIC must be ON or OFF")
-endif()
-if(RHINE_ENABLE_ANDROID_APPLE_MUSIC AND NOT ANDROID)
-    message(FATAL_ERROR "RHINE_ENABLE_ANDROID_APPLE_MUSIC is only supported on Android")
-endif()

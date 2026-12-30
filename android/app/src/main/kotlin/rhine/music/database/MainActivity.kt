@@ -1,7 +1,6 @@
 package rhine.music.database
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import org.qtproject.qt.android.QtActivityBase
@@ -43,18 +42,6 @@ class MainActivity : QtActivityBase() {
         RhineWindowBridge.release(this)
         ModeLaunchSession.detach(this)
         super.onDestroy()
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (AppleMusicBridge.handleAuthResult(this, requestCode, data)) {
-            return
-        }
-        super.onActivityResult(requestCode, resultCode, data)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        AppleMusicBridge.handleAuthIntent(this, intent)
     }
 
     @SuppressLint("NewApi")
