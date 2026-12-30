@@ -36,6 +36,7 @@ function check(system, expected, env = {}, error) {
         '-DCMAKE_SYSTEM_NAME=' + system,
         '-DEXPECTED=' + expected,
         ...distributionArgs(env),
+        ...(env.RHINE_ECHO_SIREN_TEST === 'ON' ? ['-DRHINE_ECHO_SIREN_TEST=ON'] : []),
         '-P',
         'scripts/test-distribution.cmake',
     ];
@@ -79,16 +80,17 @@ test('MusicKit JS defaults to the macOS community build and honors explicit opt-
     check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', enabled);
     check('iOS', 'DSP;UPDATER;SENTRY;SQL_CACHE', enabled);
     for (const system of ['Darwin', 'iOS']) {
-        check(system, 'DSP;SQL_CACHE', { ...enabled, RHINE_DISTRIBUTION: 'appstore' });
+        check(system, 'SQL_CACHE', { ...enabled, RHINE_DISTRIBUTION: 'appstore' });
     }
     assert(distributionArgs({}).includes('-URHINE_ENABLE_MUSICKIT_JS'));
 });
 
 test('appstore ignores cached community overrides and rejects unsupported platforms', () => {
     const env = { RHINE_DISTRIBUTION: 'appstore', RHINE_ENABLE_UPDATER: 'ON', RHINE_ENABLE_SENTRY: 'ON' };
-    check('iOS', 'DSP;SQL_CACHE', env);
+    check('iOS', 'SQL_CACHE', { ...env, RHINE_ENABLE_DSP: 'ON' });
+    check('iOS', 'DSP;SQL_CACHE', { ...env, RHINE_ECHO_SIREN_TEST: 'ON' });
     check('iOS', '', { ...env, RHINE_ENABLE_DSP: 'OFF', RHINE_ENABLE_SQL_CACHE: 'OFF' });
-    check('Darwin', 'DSP;SQL_CACHE', env);
+    check('Darwin', 'SQL_CACHE', { ...env, RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Windows', 'Linux']) {
         check(system, '', env, /appstore requires iOS/);
     }

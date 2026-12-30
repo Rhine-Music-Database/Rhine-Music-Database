@@ -301,6 +301,7 @@ function buildQt() {
         `-DCMAKE_BUILD_TYPE=${config}`,
         '-DRHINE_PACKAGE_APP=OFF',
         ...distributionArgs(),
+        ...(macStore ? [`-DRHINE_NON_EXEMPT_ENCRYPTION=${process.env.ITS_APP_USES_NON_EXEMPT_ENCRYPTION || ''}`] : []),
         `-DRHINE_VERSION=${version.version}`,
         `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
     ];
@@ -1175,7 +1176,7 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
     if ((profile === 'appstore') !== macStore) {
         throw new Error('Distribution does not match the deployment directory');
     }
-    const output = macStore ? path.join('output/appstore', path.basename(defaultAppPath)) : defaultAppPath;
+    const output = macStore ? path.join('output/appstore', 'Track 0.app') : defaultAppPath;
     const app = path.resolve(existingBundle || output);
     if (!existingBundle && fs.existsSync(app)) {
         fs.renameSync(app, app + '.previous-' + Date.now());

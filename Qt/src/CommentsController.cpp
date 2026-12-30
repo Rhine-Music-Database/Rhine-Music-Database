@@ -286,7 +286,7 @@ void CommentsController::load(const QJsonObject &track, bool retry, const QStrin
     m_track = track;
     trackName = track["title"].toString();
 #ifdef RHINE_MUSICKIT
-    sourceName = QStringLiteral("网易云音乐");
+    sourceName = QStringLiteral("网络来源");
 #else
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     if (commentProvider == WebMusic::Id) {

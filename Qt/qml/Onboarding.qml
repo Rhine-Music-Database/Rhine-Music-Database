@@ -76,7 +76,7 @@ FocusScope {
     }
 
     readonly property var titles: ({
-        welcome: "欢迎使用 Rhine Music Database",
+        welcome: guide.community ? "欢迎使用 Rhine Music Database" : "欢迎使用 " + guide.brand,
         platform: guide.community ? "选择音乐平台" : "连接 Apple Music",
         appearance: "选择你的外观",
         preset: "如何操作唱片？",
@@ -632,8 +632,8 @@ FocusScope {
                 text: root.guide.community
                     ? "选择内置曲库可直接使用，或选择官方音乐平台下载对应插件。安装完成后将自动打开登录页，切换平台会停止当前播放。"
                     : root.guide.subscription
-                        ? "允许访问媒体资料库后，我们会检查订阅状态。完整播放 Apple Music 曲库需要有效订阅。"
-                        : "允许访问 Apple Music 与媒体资料库。授权由系统管理，可随时在系统设置中更改。"
+                        ? "完整播放曲库需要有效订阅。歌词、百科和评论会向第三方发送歌曲信息。"
+                        : "授权后可访问 Apple Music 和媒体资料库。播放或查看歌曲时，歌词、百科和评论会向第三方发送歌曲信息。"
             }
 
             // Apple Music 授权卡片（常规态）

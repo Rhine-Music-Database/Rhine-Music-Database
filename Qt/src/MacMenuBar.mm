@@ -1,4 +1,5 @@
 #include "MacMenuBar.h"
+#include "AppBrand.h"
 #include "Engine.h"
 #include "MacMenuBarSettings.h"
 #include "PlaybackQueue.h"
@@ -48,7 +49,7 @@ NSImage *playbackImage(NSString *name, NSString *description) {
 NSImage *rhineMenuBarIcon() {
     QFile file(QStringLiteral(":/icons/menubar-infinity.svg"));
     if (!file.open(QIODevice::ReadOnly)) {
-        return symbolImage(@"infinity", @"RHINE MUSIC DATABASE");
+        return symbolImage(@"infinity", @RHINE_PRODUCT_NAME);
     }
     const auto bytes = file.readAll();
     NSData *data = [NSData dataWithBytes:bytes.constData() length:bytes.size()];
@@ -324,7 +325,7 @@ NSImage *rhineMenuBarIcon() {
     _favorite = [self buttonWithSymbol:@"heart" action:@selector(toggleFavorite:) toolTip:@"喜欢当前歌曲"];
     [self addSubview:_favorite];
 
-    _icon = [self buttonWithSymbol:@"" action:@selector(activate:) toolTip:@"打开 RHINE MUSIC DATABASE"];
+    _icon = [self buttonWithSymbol:@"" action:@selector(activate:) toolTip:@"打开 " RHINE_PRODUCT_NAME];
     _icon.image = rhineMenuBarIcon();
     [self addSubview:_icon];
     return self;
@@ -624,7 +625,7 @@ void MacMenuBarController::applyPreferences() {
         button.target = m_impl->view;
         button.action = @selector(statusItemClicked:);
         [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
-        button.accessibilityLabel = @"RHINE MUSIC DATABASE";
+        button.accessibilityLabel = @RHINE_PRODUCT_NAME;
     } else if (m_impl->statusItem.length != width) {
         m_impl->statusItem.length = width;
     }
@@ -668,7 +669,7 @@ void MacMenuBarController::refresh() {
         text = track["title"].toString().trimmed();
     }
     if (text.isEmpty()) {
-        text = QStringLiteral("RHINE MUSIC DATABASE");
+        text = QStringLiteral(RHINE_PRODUCT_NAME);
     }
     const auto position = player.state["position"].toDouble();
     const auto duration = player.state["duration"].toDouble();

@@ -561,7 +561,11 @@ void LyricsController::loadOnline(const Pending &pending) {
                 return;
             }
             status = "loading";
+#ifdef RHINE_APP_STORE
+            message = QStringLiteral("正在从网络来源读取歌词…");
+#else
             message = QStringLiteral("正在从网易云音乐读取歌词…");
+#endif
             emit changed();
             pending->lyricSource = QStringLiteral("netease");
             supplement(pending);

@@ -360,7 +360,11 @@ void NativeHud::paintModal(double width, bool glass) {
             sources = LyricsController::appleSources();
             activeSource = music.player.lyrics.appleSource;
         } else if (isSirenTrack) {
+#ifdef RHINE_APP_STORE
+            sources = {{"siren", "塞壬唱片"}, {"netease", "网络来源"}};
+#else
             sources = {{"siren", "塞壬唱片"}, {"netease", "网易云音乐"}};
+#endif
             activeSource = music.player.lyrics.sirenSource;
         } else {
             sources = {{"auto", "自动（本地优先）"}, {"local", "本地歌词"}};

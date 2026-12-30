@@ -1323,7 +1323,11 @@ void NativeHud::playerAction(const QStringList &parts) {
         if (player.current.value("provider") == "siren" && targetSource == "netease" &&
             !player.lyrics.hasNeteaseLyrics()) {
             // 未安装网易云插件时停留在来源弹窗并给出安装提示，同时保持塞壬官方歌词源。
+#ifdef RHINE_APP_STORE
+            lyricsSourceNotice = QStringLiteral("网络来源不可用");
+#else
             lyricsSourceNotice = QStringLiteral("需要安装网易云音乐插件");
+#endif
         } else {
             lyricsSourceNotice.clear();
             player.lyrics.selectLocalSource(player.current, targetSource);

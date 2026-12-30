@@ -17,8 +17,8 @@ project(
     # C is required by the vendored glslang/SPIRV-Tools that compiles the FidelityFX shader permutations at
     # build time.
     LANGUAGES CXX C)
-include(cmake/Distribution.cmake)
 option(RHINE_ECHO_SIREN_TEST "Enable the native Siren source in local Echo test builds" OFF)
+include(cmake/Distribution.cmake)
 if(RHINE_ECHO_SIREN_TEST AND (NOT IOS OR NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHINE_RELEASE_BUILD))
     message(FATAL_ERROR "Siren test mode requires a non-release Echo build")
 endif()
@@ -26,6 +26,7 @@ if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
     add_compile_definitions(RHINE_ENABLE_D3D12_BACKEND=$<BOOL:${RHINE_ENABLE_D3D12_BACKEND}>)
 endif()
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_DISPLAY_NAME "Track 0")
     if(IOS)
         set(RHINE_IOS_BUNDLE_ID "top.mikequ.rhinemusic" CACHE STRING "App Store bundle identifier")
         set(RHINE_APPLICATION_ID "${RHINE_IOS_BUNDLE_ID}")
@@ -34,6 +35,7 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
         set(RHINE_APPLICATION_ID "${RHINE_MAC_BUNDLE_ID}")
     endif()
 else()
+    set(RHINE_DISPLAY_NAME "RHINE MUSIC DATABASE")
     set(RHINE_APPLICATION_ID "rhine.music.database")
 endif()
 set(RHINE_IN_PROCESS_PLAYBACK OFF)
@@ -982,7 +984,7 @@ elseif(APPLE)
     set_target_properties(
         RhineMusicDatabase
         PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER ${RHINE_APPLICATION_ID}
-                   MACOSX_BUNDLE_BUNDLE_NAME "RHINE MUSIC DATABASE"
+                   MACOSX_BUNDLE_BUNDLE_NAME "${RHINE_DISPLAY_NAME}"
                    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Qt/Info.plist.in")
 elseif(WIN32)
     target_sources(
