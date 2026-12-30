@@ -377,7 +377,6 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.translate(m_settingsDirection * 32. * qualitySlideRemaining, 0.);
     }
     if (songPage) {
-        const auto counter = trackCounter(source["archiveIndex"].toInt(-1), source["archiveTotal"].toInt());
         const double centerY = TopSafeInset + 24.;
         const double touch = std::max(48., m_settingsTouchSize);
         const auto navigation = [&](double x, const QString &icon, const QString &action,
@@ -407,10 +406,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                    : inlineQueue    ? "队列和歌曲操作"
                    : inlineComments ? "评论和歌曲操作"
                                     : "歌曲更多操作");
-        c.centered("唱片档案", 196.5, centerY - (counter.isEmpty() ? 0. : 8.), 15., "demibold");
-        if (!counter.isEmpty()) {
-            c.centered(counter, 196.5, centerY + 11., 12., "demibold", c.muted);
-        }
+        c.centered("唱片档案", 196.5, centerY, 17., "bold");
     } else if (lyric) {
         c.fillSurface({176, 64, 41, 4}, c.line);
         c.hit(c.glass() ? QRectF(160, 44, 73, 44) : QRectF(160, 60, 73, 20), "player:lyrics-close",

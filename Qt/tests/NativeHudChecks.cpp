@@ -11220,11 +11220,11 @@ static bool checkPortraitPlayerLayout(Glyphs &glyphs) {
                                {"playerAudioVariant", "无损"},
                                {"commentsAvailable", true}};
             draw(source, "song");
-            if (!hasHudText(commands, "03 / 08") || !hasAction(hits, "mobile:quality") ||
+            if (hasHudText(commands, "03 / 08") || !hasAction(hits, "mobile:quality") ||
                 !hasAction(hits, "music:comments") || !hasAction(hits, "mobile:song-options") ||
                 !hasAction(hits, "back") || hasAction(hits, "mobile:queue-modes") ||
                 hasAction(hits, "player:mode")) {
-                qCritical() << "Portrait player actions or two digit counter" << width << hits;
+                qCritical() << "Portrait player actions or single-line header" << width << hits;
                 return false;
             }
             const auto lyrics = hudHitRect(getHit(hits, "player:lyrics"));
@@ -11317,17 +11317,17 @@ static bool checkPortraitPlayerLayout(Glyphs &glyphs) {
                     return false;
                 }
             }
-            for (const auto &[total, expected] : QList<QPair<int, QString>>{
-                     {1, "01 / 01"}, {10, "09 / 10"}, {100, "99 / 100"}, {100, "100 / 100"}}) {
-                source["archiveIndex"] = expected.section(' ', 0, 0).toInt() - 1;
-                source["archiveTotal"] = total;
-                draw(source, "song");
-                if (!hasHudText(commands, expected)) {
-                    return false;
-                }
+            source["archiveIndex"] = 0;
+            source["archiveTotal"] = 97;
+            draw(source, "song");
+            const auto boldTitles = std::count_if(commands.cbegin(), commands.cend(), [](const auto &entry) {
+                const auto cmd = entry.toArray();
+                return cmd.at(0) == "text" && cmd.at(1) == "唱片档案" && cmd.at(5) == "bold";
+            });
+            if (boldTitles != 1 || hasHudText(commands, "01 / 97")) {
+                return false;
             }
             source["archiveTotal"] = 0;
-            source["archiveIndex"] = 0;
             source["commentsAvailable"] = false;
             draw(source, "song");
             if (hasHudText(commands, "01 / 00") || hasAction(hits, "music:comments")) {
@@ -11460,7 +11460,7 @@ static bool checkPortraitPlayerLayout(Glyphs &glyphs) {
             draw(lyricPage, "song:lyrics");
             const auto lyricHits = hits;
             draw(embedded, "player:inline");
-            if (!hasHudText(commands, "唱片档案") || !hasHudText(commands, "13 / 2000") ||
+            if (!hasHudText(commands, "唱片档案") || hasHudText(commands, "13 / 2000") ||
                 !hasAction(hits, "test:favorite") || !hasAction(lyricHits, "player:lyrics-close") ||
                 hudHitRect(getHit(hits, "back")) != hudHitRect(getHit(lyricHits, "player:lyrics-close")) ||
                 hudHitRect(getHit(hits, "mobile:song-options")) !=
