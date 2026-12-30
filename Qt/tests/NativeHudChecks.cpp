@@ -9029,7 +9029,11 @@ bool checkSavedIndex(const QString &root, Glyphs &glyphs, const QJsonObject &con
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(QColor(42, 57, 78, 240));
                 painter.drawRoundedRect(surface.bounds, surface.cornerRadius, surface.cornerRadius);
+#ifdef Q_OS_DARWIN
                 glyphs.commands(painter, surface.commands, lookup, true);
+#else
+                glyphs.commands(painter, surface.commands, lookup);
+#endif
                 painter.restore();
             }
             painter.end();
