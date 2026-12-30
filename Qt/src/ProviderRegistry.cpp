@@ -370,10 +370,6 @@ QStringList ProviderRegistry::playbackHosts() const {
     return allMediaHosts(m_descriptors, "hosts");
 }
 
-QStringList ProviderRegistry::alternativeHosts() const {
-    return allMediaHosts(m_descriptors, "alternativeHosts");
-}
-
 void ProviderRegistry::indexRoutes() {
     m_legacy.clear();
     m_prefixes.clear();

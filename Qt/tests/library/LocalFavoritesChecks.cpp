@@ -1,3 +1,4 @@
+#include "../support/QtTestDiscovery.h"
 #include "AppStorage.h"
 #include "Glyphs.h"
 #include "Host.h"
@@ -308,7 +309,7 @@ void checkLocalLikeCore(const QString &root, Glyphs *glyphs, const QJsonObject &
         bad["provider"] = "siren";
         music.like(bad);
         bad = rig.alpha;
-        bad["id"] = "missing-local-song-244";
+        bad["id"] = "missing-local-song";
         music.like(bad);
         expect(rig.likedOnDisk() == QStringList{b, a} && rig.likedOnDisk().size() == persistedBeforeInvalid.toInt(),
                ok, "An invalid local like request changed collections/local.json");
@@ -558,13 +559,13 @@ void checkLocalDetailAndSirenRegression(const QString &root, Glyphs *glyphs, con
     expect(music.status == "已从喜欢的歌曲移除" && rig.likedOnDisk().isEmpty(), ok,
            "Second SongDetail music:like action did not cancel the local favorite");
 
-    auto remote = MusicData::item("song", "remote-244", "Remote fixture", "Remote artist", "siren");
+    auto remote = MusicData::item("song", "remote-favorite", "Remote fixture", "Remote artist", "siren");
     remote["provider"] = "siren";
     music.provider = "siren";
     music.api.provider = "siren";
     music.uid = "fixture-account";
     music.likedIDs = QJsonArray{};
-    music.replaceLikedIDs(QJsonArray{"remote-244"});
+    music.replaceLikedIDs(QJsonArray{"remote-favorite"});
     expect(music.canMutate("/like") && music.songLiked(remote).has_value() && music.songLiked(remote).value(), ok,
            "Siren likedIDs/songLiked regression appeared after local favorites changes");
     music.provider = "local";
@@ -574,21 +575,24 @@ void checkLocalDetailAndSirenRegression(const QString &root, Glyphs *glyphs, con
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QGuiApplication app(argc, argv);
-    if (app.arguments().size() < 2) {
-        qCritical() << "Missing resources root";
-        return 2;
+namespace {
+using Check = decltype(&checkLocalLikeCore);
+
+bool runFavoriteCheck(Check check) {
+    const auto root = qEnvironmentVariable("RHINE_RESOURCES");
+    if (root.isEmpty()) {
+        return false;
     }
-    const auto root = app.arguments().at(1);
     QTemporaryDir storage;
-    if (!storage.isValid()) {
+    if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
         qCritical() << "Could not create isolated AppStorage directory";
-        return 2;
+        return false;
     }
-    AppStorage::initializePortable(storage.path());
     const auto content = readObject(root + "/slots.json");
     QTemporaryDir songs;
+    if (!songs.isValid()) {
+        return false;
+    }
     const auto songDir = songs.path();
     const QStringList files{songDir + "/fixture/01-Alpha.wav", songDir + "/fixture/02-Beta.wav",
                             songDir + "/fixture/03-Gamma.wav", songDir + "/fixture/04-Delta.wav"};
@@ -600,17 +604,42 @@ int main(int argc, char **argv) {
     bool ok = fixtureOk && !content.isEmpty();
     if (!ok) {
         qCritical() << "Could not prepare isolated WAV and scene fixture";
-        return 2;
+        return false;
     }
     Glyphs glyphs(root);
-    checkLocalLikeCore(root, &glyphs, content, songDir, files, ok);
-    checkLocalLikeWriteFailure(root, &glyphs, content, songDir, files, ok);
-    checkLocalFavoritesCollectionUi(root, &glyphs, content, songDir, files, ok);
-    checkLocalDetailAndSirenRegression(root, &glyphs, content, songDir, files, ok);
-    if (ok) {
-        qInfo() << "Issue 244 local favorites checks passed";
-        return 0;
-    }
-    qCritical() << "Issue 244 local favorites checks failed";
-    return 1;
+    check(root, &glyphs, content, songDir, files, ok);
+    return ok;
 }
+} // namespace
+
+class LocalFavoritesTests : public QObject {
+    Q_OBJECT
+
+private:
+    RHINE_TEST(persist_changes, "本地收藏与取消持久化") {
+        QVERIFY(runFavoriteCheck(checkLocalLikeCore));
+    }
+
+    RHINE_TEST(keeps_state_when_write_fails, "收藏写入失败时保持原有状态") {
+        QVERIFY(runFavoriteCheck(checkLocalLikeWriteFailure));
+    }
+
+    RHINE_TEST(refresh_open_collection, "收藏变化同步到已打开的列表") {
+        QVERIFY(runFavoriteCheck(checkLocalFavoritesCollectionUi));
+    }
+
+    RHINE_TEST(distinguish_local_and_siren, "详情页区分本地与塞壬收藏状态") {
+        QVERIFY(runFavoriteCheck(checkLocalDetailAndSirenRegression));
+    }
+};
+
+int main(int argc, char **argv) {
+    if (argc == 2 && QByteArrayView(argv[1]) == "--list-cases") {
+        return listQtTests(LocalFavoritesTests::staticMetaObject);
+    }
+    QGuiApplication app(argc, argv);
+    LocalFavoritesTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+
+#include "LocalFavoritesChecks.moc"

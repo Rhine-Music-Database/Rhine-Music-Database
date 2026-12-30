@@ -17,7 +17,9 @@ final class MockMusicKitService: MusicServiceProtocol {
     private var started: Double?
     private var duration = 0.0
     private var ended = 0
-    private var upcoming = ""
+    private var advances = 0
+    private var currentRow = -1
+    private var upcoming: (id: String, row: Int, advances: Bool)?
     private var failure = ""
     private(set) var authorized = false
     var changed: (() -> Void)?
@@ -40,13 +42,17 @@ final class MockMusicKitService: MusicServiceProtocol {
     private func mutate(_ route: String, _ values: Object) throws -> Object {
         let id = values.text("id")
         switch route {
+        case "/like" where values["like"] as? Bool == false:
+            guard !id.isEmpty else { throw MusicFailure.invalid }
+            favorites.remove("song:" + id)
+            return ["state": "not-subscribed"]
         case "/playlist/create":
             let raw = "mock-" + UUID().uuidString
             let row: Object = ["id": raw, "type": "library-playlists",
                                "attributes": ["name": values.text("name"), "canEdit": true] as Object]
             created.insert(raw)
             rows.append(row)
-            return ["item": Resources.item(row)!]
+            return ["applied": true, "item": Resources.item(row)!]
         case "/playlist/name/update", "/playlist/tracks":
             let target = route == "/playlist/tracks" ? values.text("pid") : id
             guard let index = rows.firstIndex(where: { Resources.item($0)?.text("id") == target }),
@@ -69,6 +75,9 @@ final class MockMusicKitService: MusicServiceProtocol {
                 rows[index]["relationships"] = ["tracks": ["data": tracks]]
             }
             rows[index]["attributes"] = attributes
+            if route == "/playlist/name/update" {
+                return ["applied": true, "name": attributes.text("name")]
+            }
             return [:]
         default:
             let kinds = ["/like": "song", "/playlist/subscribe": "playlist", "/artist/sub": "artist", "/album/sub": "album"]
@@ -102,7 +111,7 @@ final class MockMusicKitService: MusicServiceProtocol {
             return try page([favorite] + items("library-playlists") + items("playlists"))
         case "account": return ["uid": "apple", "nickname": "Echo Mock"]
         case "vip": return ["vipLevel": scenario == .unsubscribed ? "none" : "vip",
-                            "canBecomeSubscriber": scenario == .unsubscribed, "cloudLibrary": false] as Object
+                            "canBecomeSubscriber": scenario == .unsubscribed, "cloudLibrary": scenario != .unsubscribed] as Object
         case "search", "discover", "likedSongs", "likedAlbums", "artistAlbums", "trackPage":
             if scenario == .timeout { throw URLError(.timedOut) }
             if op == "likedSongs" {
@@ -136,6 +145,11 @@ final class MockMusicKitService: MusicServiceProtocol {
             let tracks = row.object("relationships").object("tracks").rows.compactMap { song($0.text("id")) }
             return [item, tracks, tracks.map { $0.text("id") }] as [Any]
         case "songs": return (args.first as? [String] ?? []).compactMap(song)
+        case "categories":
+            if scenario == .timeout { throw URLError(.timedOut) }
+            if scenario == .empty { return [[String: String]]() }
+            return [["id": "14", "name": "流行乐"], ["id": "21", "name": "摇滚"],
+                    ["id": "7", "name": "电子音乐"], ["id": "11", "name": "爵士乐"]]
         case "suggest": return ["Echo Lab", "回声"]
         case "translateLyrics": return Object()
         case "likedState":
@@ -181,18 +195,23 @@ final class MockMusicKitService: MusicServiceProtocol {
     }
 
     func setQueue(_ tracks: [QueueTrack], mode: String) {
-        upcoming = ""
-        guard let index = tracks.firstIndex(where: { $0.id == current }) else { return }
-        if mode == "one" { upcoming = current }
-        else if index + 1 < tracks.count { upcoming = tracks[index + 1].id }
-        else if mode != "off" { upcoming = tracks[0].id }
+        let ordered = QueueTrack.upcoming(tracks, from: current, wrap: mode == "all" || mode == "shuffle")
+        upcoming = nil
+        currentRow = ordered.first?.row ?? -1
+        guard !ordered.isEmpty else { return }
+        if mode == "one" || (mode != "off" && tracks.count == 1) {
+            upcoming = (current, currentRow, false)
+        } else if ordered.count > 1 {
+            upcoming = (ordered[1].id, ordered[1].row ?? -1, true)
+        }
     }
     private var time: Double { position + (started.map { clock() - $0 } ?? 0) }
 
     func control(_ action: String, _ value: Double) {
         switch action {
         case "stop":
-            current = ""; upcoming = ""; failure = ""; started = nil; duration = 0; position = 0
+            currentRow = -1
+            current = ""; upcoming = nil; failure = ""; started = nil; duration = 0; position = 0
 #if os(iOS)
             audio?.stop()
             audio = nil
@@ -221,15 +240,22 @@ final class MockMusicKitService: MusicServiceProtocol {
 
     func state() -> Object {
         if started != nil && time >= duration {
-            if !upcoming.isEmpty {
-                do { try load(upcoming, at: 0, paused: false) }
+            if let next = upcoming {
+                do {
+                    try load(next.id, at: 0, paused: false)
+                    currentRow = next.row
+                    if next.advances { advances += 1 }
+                    else { upcoming = next }
+                }
                 catch { control("stop", 0); failure = error.localizedDescription }
             } else {
                 control("pause", 0)
                 ended += 1
             }
         }
-        return ["musicKitTrack": current, "playing": started != nil, "requested": started != nil,
+        return ["musicKitTrack": current, "musicKitAdvance": advances,
+            "musicKitQueueIndex": currentRow,
+            "playing": started != nil, "requested": started != nil,
             "buffering": false, "seekable": duration > 0, "position": min(time, duration),
             "duration": duration, "ended": ended, "error": failure, "audioVariant": "Mock"]
     }

@@ -29,7 +29,7 @@ QJsonObject compactTrack(const QJsonObject &track) {
     return compact;
 }
 
-QJsonObject compactAudio(const QJsonObject &audio, bool cached, bool alternative) {
+QJsonObject compactAudio(const QJsonObject &audio, bool cached) {
     QJsonObject result;
     for (const auto &key : {"qualityId", "tier", "providerTier", "level", "format", "type", "extName"}) {
         if (audio.contains(key) && !audio[key].isNull()) {
@@ -43,7 +43,6 @@ QJsonObject compactAudio(const QJsonObject &audio, bool cached, bool alternative
         result[QStringLiteral("br")] = audio[QStringLiteral("br")];
     }
     result[QStringLiteral("cached")] = cached;
-    result[QStringLiteral("alternative")] = alternative;
     return result;
 }
 
@@ -106,9 +105,8 @@ QJsonObject PlaybackReporter::parseCollectionSource(const QString &collectionKey
 }
 
 void PlaybackReporter::beginTrack(const QJsonObject &track, const QJsonObject &audio,
-                                  const QString &collectionKey, bool collectionTemporary,
-                                  const QString &mode, bool trial, bool cached, bool alternative,
-                                  bool reload) {
+                                  const QString &collectionKey, bool collectionTemporary, const QString &mode,
+                                  bool trial, bool cached, bool reload) {
     if (!m_host || !m_api) {
         return;
     }
@@ -116,7 +114,7 @@ void PlaybackReporter::beginTrack(const QJsonObject &track, const QJsonObject &a
     if (reload && m_active && !m_finishReported && m_trial == trial && !trackIdentity.isEmpty() &&
         PlaybackQueue::identity(m_track) == trackIdentity) {
         m_track = compactTrack(track);
-        m_audio = compactAudio(audio, cached, alternative);
+        m_audio = compactAudio(audio, cached);
         m_mode = normalizePlayMode(mode);
         return;
     }
@@ -127,7 +125,7 @@ void PlaybackReporter::beginTrack(const QJsonObject &track, const QJsonObject &a
 
     syncAccountScope();
     m_track = compactTrack(track);
-    m_audio = compactAudio(audio, cached, alternative);
+    m_audio = compactAudio(audio, cached);
     m_source = parseCollectionSource(collectionKey, collectionTemporary);
     m_mode = normalizePlayMode(mode);
     m_active = !m_track.isEmpty();

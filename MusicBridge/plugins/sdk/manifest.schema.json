@@ -1087,9 +1087,6 @@
                 "officialPlayback": {
                     "type": "boolean"
                 },
-                "alternativeSource": {
-                    "type": "boolean"
-                },
                 "mutations": {
                     "type": "object",
                     "additionalProperties": {
@@ -1168,15 +1165,6 @@
                         "maxLength": 120
                     },
                     "minItems": 1,
-                    "uniqueItems": true
-                },
-                "alternativeHosts": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 120
-                    },
                     "uniqueItems": true
                 },
                 "coverHosts": {

@@ -2,19 +2,6 @@
 #include "LocalPlaybackAccess.h"
 #include "SentryTelemetry.h"
 
-namespace {
-QString providerFailureCode(const QJsonObject &failure) {
-    for (const auto &key : {"errorKey", "failureReason", "upstreamErrorKey"}) {
-        const auto rawCode = failure.value(QLatin1String(key)).toString();
-        const auto code = RhineSentry::sanitizedPlaybackFailureCode(rawCode);
-        if (code != "unknown") {
-            return code;
-        }
-    }
-    return QStringLiteral("provider_request_failed");
-}
-}
-
 // 只有最终失败才生成上报上下文，重连判定与用户提示留在播放器。
 void MusicPlayer::reportFailure(FailureReason reason, const QJsonObject &details) const {
     RhineSentry::PlaybackFailure failure;
@@ -38,7 +25,7 @@ void MusicPlayer::reportFailure(FailureReason reason, const QJsonObject &details
         break;
     case FailureReason::Provider:
         failure.stage = Stage::ProviderRequest;
-        failure.code = providerFailureCode(details);
+        failure.code = RhineSentry::providerFailureCode(details);
         failure.recoverable = details.value(QStringLiteral("retryable")).toBool();
         failure.details = details;
         break;

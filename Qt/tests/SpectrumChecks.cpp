@@ -1,6 +1,9 @@
 #include "AudioSpectrum.h"
 #include <QCoreApplication>
 #include <QDebug>
+#include <QElapsedTimer>
+#include <array>
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -23,6 +26,28 @@ QAudioBuffer tone(double frequency, bool opposite = false, int frames = AudioSpe
 
 int main(int argc, char **argv) {
     QCoreApplication application(argc, argv);
+    if (application.arguments().contains("--benchmark")) {
+        // 固定输入并预热，取九批每帧耗时的中位数，排除造数和进程启动时间。
+        const auto input = tone(1000);
+        AudioSpectrum analyzer;
+        analyzer.consume(input);
+        std::array<qint64, 9> samples{};
+        constexpr int iterations = 64;
+        for (auto &sample : samples) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < iterations; ++i) {
+                if (!analyzer.consume(input)) {
+                    return 1;
+                }
+            }
+            sample = timer.nsecsElapsed() / iterations;
+        }
+        std::sort(samples.begin(), samples.end());
+        std::printf("RHINE_BENCHMARK_NS=%lld\n", static_cast<long long>(samples[samples.size() / 2]));
+        return 0;
+    }
+
     bool passed = true;
     const auto check = [&](bool ok, const char *message) {
         if (!ok) {

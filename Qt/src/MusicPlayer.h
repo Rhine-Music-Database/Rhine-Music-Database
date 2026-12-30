@@ -11,6 +11,7 @@ class MusicPlayer : public QObject {
     Q_OBJECT
   public:
     MusicPlayer(Host *host, MusicApi *api, QObject *parent = nullptr);
+    bool enqueueNext(const QJsonArray &tracks);
     bool enqueue(const QJsonObject &track, bool next = false);
     struct CollectionSource {
         QString key;
@@ -45,6 +46,7 @@ class MusicPlayer : public QObject {
         return loading && !isPreparingPlayback();
     }
     void seek(double fraction);
+    quint64 playbackGeneration() const { return m_generation; }
     void volume(double value);
     bool next(int direction = 1, bool ended = false, bool paused = false);
     /// 本地退避 250ms 起翻倍至 4s，与服务端等待取较大值，再向上抖动。
@@ -54,6 +56,7 @@ class MusicPlayer : public QObject {
     static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
                                            const QJsonObject &track, int attempts);
     void remove(int index);
+    bool moveUpcoming(int from, int to);
     void clearUpcoming();
     void stop();
     void setQuality(const QString &value);
@@ -78,7 +81,6 @@ class MusicPlayer : public QObject {
     void setContinuousMix(const QString &preset);
     void provideContinuousMix(quint64 ticket, const QString &path);
 #endif
-    void setAlternative(bool enabled);
     void setPauseAfterCurrentTrack(bool enabled);
     void clearHistory();
     QJsonObject clearPlayHistory();
@@ -111,7 +113,6 @@ class MusicPlayer : public QObject {
     QString mode = "all";
     QString status;
     QString quality;
-    bool alternative = false;
     bool previewRequested = false;
     bool pauseAfterCurrentTrack = false;
     qint64 sleepStopSerial = 0;
@@ -156,7 +157,7 @@ class MusicPlayer : public QObject {
 #ifdef Q_OS_IOS
     std::unique_ptr<QObject> m_playbackBackgroundTask;
 #endif
-    bool remoteCommand(const QString &method, QJsonObject arguments = {});
+    bool remoteCommand(const QString &method, QJsonObject arguments = {}, QJsonObject *result = nullptr);
     void setLoading(bool value);
     bool tryRecoverPlayback(double position, bool requested, int retryAfterMs = 0);
     MusicApi::Valid valid(quint64 generation);

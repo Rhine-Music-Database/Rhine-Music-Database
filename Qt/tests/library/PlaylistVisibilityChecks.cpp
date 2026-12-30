@@ -323,10 +323,10 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
             {"scopes", QJsonObject{{"local\nstale", staleRecords}}},
         };
         QSaveFile file(hiddenPath);
-        file.open(QIODevice::WriteOnly);
-        file.write(QJsonDocument(staleDocument).toJson());
-        if (!file.commit()) {
+        const auto bytes = QJsonDocument(staleDocument).toJson();
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
             expect(false, ok, "Could not write stale hidden-playlist records");
+            return;
         }
         Rig stale(root, glyphs, content, "local", "stale");
         stale.music.lists[2] = QJsonArray{p2};
@@ -341,15 +341,13 @@ void checkPlaylistHiding(const QString &root, Glyphs *glyphs, const QJsonObject 
                "Restoring stale hidden records did not persist the cleaned scope");
     }
 
-    const QString malformedPath = hiddenPath + ".malformed";
     {
-        QSaveFile file(malformedPath);
-        file.open(QIODevice::WriteOnly);
-        file.write("{not json");
-        (void)file.commit();
-        QFile::remove(hiddenPath);
-        QFile::copy(malformedPath, hiddenPath);
-        QFile::remove(malformedPath);
+        QSaveFile file(hiddenPath);
+        const QByteArray malformed("{not json");
+        if (!file.open(QIODevice::WriteOnly) || file.write(malformed) != malformed.size() || !file.commit()) {
+            expect(false, ok, "Could not write malformed hidden-playlist fixture");
+            return;
+        }
     }
     {
         Rig invalid(root, glyphs, content, "local", "invalid");
@@ -382,7 +380,8 @@ bool checkPluginSettings(const QString &root, bool &ok) {
         {"schemaVersion", 2},
         {"id", "fixture"},
         {"display", QJsonObject{{"name", "Fixture"}}},
-        {"capabilities", QJsonObject{{"playlistManagement", QJsonObject{{"create", true}}}}},
+        {"operations", QJsonObject{{"mutate", true}}},
+        {"capabilities", QJsonObject{{"playlistManagement", QJsonObject{{"createPlaylist", true}}}}},
         {"credentials", QJsonObject{{"variants", QJsonArray{QJsonObject{{"id", "a"}}, QJsonObject{{"id", "b"}}}}}},
         {"settings", settings},
     };
@@ -515,8 +514,9 @@ bool checkPluginSettings(const QString &root, bool &ok) {
                     aligned = command[2].toDouble() == hide.left();
                 }
             }
-            expect(aligned && hasAction(hud.hits, "music:create-playlist"), ok,
-                   mode + " action header moved when creation is available");
+            expect(hasAction(hud.hits, "music:create-playlist"), ok,
+                   mode + " missing create button for a playlist creation provider");
+            expect(aligned, ok, mode + " action header is not aligned with the hide button");
         }
     }
     hud.query = "p2";
@@ -585,11 +585,10 @@ int main(int argc, char **argv) {
         return 2;
     }
     QTemporaryDir storage;
-    if (!storage.isValid()) {
+    if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
         qCritical() << "Could not create temporary AppData storage";
         return 2;
     }
-    AppStorage::initializePortable(storage.path());
     ProviderRegistry::instance().load(root);
     bool ok = true;
     const auto content = fixtureContent(root);
@@ -599,9 +598,9 @@ int main(int argc, char **argv) {
     }
     checkPluginSettings(root, ok);
     if (!ok) {
-        qCritical() << "Issue 231 checks failed";
+        qCritical() << "Playlist visibility and plugin settings checks failed";
         return 1;
     }
-    qInfo() << "Issue 231 checks passed";
+    qInfo() << "Playlist visibility and plugin settings checks passed";
     return 0;
 }

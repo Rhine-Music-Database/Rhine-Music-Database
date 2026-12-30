@@ -123,14 +123,14 @@ class Engine : public QObject {
     double hudTransitionOutgoingOpacity() const {
         return m_hudTransitionOutgoingOpacity;
     }
-    double hudTransitionOutgoingOffsetY() const {
-        return m_hudTransitionOutgoingOffsetY;
+    QPointF hudTransitionOutgoingOffset() const {
+        return m_hudTransitionOutgoingOffset;
     }
     double hudTransitionIncomingOpacity() const {
         return m_hudTransitionIncomingOpacity;
     }
-    double hudTransitionIncomingOffsetY() const {
-        return m_hudTransitionIncomingOffsetY;
+    QPointF hudTransitionIncomingOffset() const {
+        return m_hudTransitionIncomingOffset;
     }
 #endif
     Glyphs *glyphs() {
@@ -170,9 +170,11 @@ class Engine : public QObject {
     Q_INVOKABLE void searchAccepted(QString text, int modifiers);
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
+    Q_INVOKABLE void previewSeek(double fraction);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
     Q_INVOKABLE void setRehearsalTransition(double sheet, double workspace);
     Q_INVOKABLE void setPerformancePanelBounds(QRectF bounds);
+    Q_INVOKABLE void setPlaylistNameBar(const QVariantList &buttons);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
     bool nativeFullscreenRequested() const;
@@ -189,9 +191,12 @@ class Engine : public QObject {
     Q_INVOKABLE void dragSettings(double stageDistance);
     Q_INVOKABLE void flickSettings(double stageVelocity);
     Q_INVOKABLE bool stopCompactFlick();
+    Q_INVOKABLE void setCompactGlassPress(QRectF bounds, QString action);
+    Q_INVOKABLE void setArchiveSwipe(QString token, double distance);
     Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
     Q_INVOKABLE bool scrollToTop();
     Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
+    Q_INVOKABLE bool railPointer(QString type, double x, double y);
     Q_INVOKABLE void pointer(QString type, double x, double y);
     Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
@@ -695,9 +700,9 @@ class Engine : public QObject {
     bool m_hudTransitionActive = false;
     bool m_hudTransitionParamsChanged = false;
     double m_hudTransitionOutgoingOpacity = 0.;
-    double m_hudTransitionOutgoingOffsetY = 0.;
+    QPointF m_hudTransitionOutgoingOffset;
     double m_hudTransitionIncomingOpacity = 1.;
-    double m_hudTransitionIncomingOffsetY = 0.;
+    QPointF m_hudTransitionIncomingOffset;
 #endif
     /// 页面切换 / 详情过渡期间 HUD 必须连续刷新：pacing 的 Skip、引擎休眠与
     /// step() 的 reuse 都会把这段动画整段吃掉（表现为「进详情时 HUD 不显示」）。

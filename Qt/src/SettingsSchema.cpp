@@ -10,7 +10,6 @@
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
 #include "PlatformFeatures.h"
-#include "ProviderRegistry.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -133,11 +132,6 @@ QVector<SettingChoice> appendReplaceChoices() {
     return {{"replace", QStringLiteral("替换为所在列表")}, {"append", QStringLiteral("仅添加当前单曲")}};
 }
 
-QVector<SettingChoice> alternativeChoices() {
-    return {{Off, QStringLiteral("关闭（使用平台默认音质）")},
-            {On, QStringLiteral("开启（音质由来源决定）")}};
-}
-
 QVector<SettingChoice> fsrChoices() {
     return {{"native", QStringLiteral("原生 AA")},
             {"quality", QStringLiteral("高质量")},
@@ -179,7 +173,7 @@ bool closeVisible(const SettingsContext &) {
 }
 
 bool debugModeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#ifdef RHINE_CRASHPAD
     return true;
 #else
     return false;
@@ -202,11 +196,6 @@ bool debugModeEnabled(const SettingsContext &context) {
 
 bool qualityVisible(const SettingsContext &context) {
     return context.music && !context.music->isLocal();
-}
-
-bool alternativeVisible(const SettingsContext &context) {
-    return context.music && !context.music->isLocal() &&
-           ProviderRegistry::instance().capability(context.music->provider, "alternativeSource", false);
 }
 
 bool officialVisible(const SettingsContext &context) {
@@ -547,7 +536,8 @@ QString nearestStep(const QVector<int> &steps, int value) {
     }
     auto nearest = steps.first();
     for (const auto step : steps) {
-        if (std::abs(step - value) < std::abs(nearest - value)) {
+        // 提升为 qint64 再做差值，避免极端整数（如 INT_MIN）相减时发生有符号整数溢出。
+        if (std::abs(qint64(step) - qint64(value)) < std::abs(qint64(nearest) - qint64(value))) {
             nearest = step;
         }
     }
@@ -799,7 +789,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 100,
              .titleEn = "AUDIO QUALITY",
              .titleZh = "音质",
-             .description = "设置 → App → 音乐 → 音频质量",
+             .description = PlatformFeatures::MusicQualityPath,
              .showDescription = true,
              .actionLabel = "查看音质",
              .visible = qualityVisible});
@@ -857,19 +847,6 @@ const QVector<SettingDescriptor> &descriptors() {
                  .defaultValue = On,
                  .choices = onOffChoices()});
         }
-        add({.id = "alternative",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Player,
-                         .action = "alternative",
-                         .actionPrefix = "setting:alternative:"},
-             .storage = StorageType::PlayerAlternative,
-             .order = 150,
-             .titleEn = "ALTERNATE SOURCE",
-             .titleZh = "替代音源",
-             .defaultValue = Off,
-             .choices = alternativeChoices(),
-             .visible = alternativeVisible});
 #if RHINE_DSP
         if (playback.dsp) {
             int dspOrder = 160;
@@ -1558,11 +1535,11 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
         {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 312, alwaysVisible},
-#if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+#if RHINE_SENTRY && defined(RHINE_CRASHPAD)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 328, alwaysVisible},
-#elif defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#elif defined(RHINE_CRASHPAD)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 220, alwaysVisible},
 #else
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 120, alwaysVisible},
@@ -1681,7 +1658,6 @@ QString normalize(const SettingDescriptor &descriptor, const SettingsContext &co
         }
         return hasChoice(fallback) ? fallback : firstChoice;
     }
-    case StorageType::PlayerAlternative:
     case StorageType::ExternalBool:
     case StorageType::HudCachedBool:
     case StorageType::Capability:
@@ -1781,8 +1757,6 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
         if (context.music) {
             if (descriptor.storage == StorageType::PlayerQuality) {
                 value.raw = context.music->player.quality;
-            } else if (descriptor.storage == StorageType::PlayerAlternative) {
-                value.raw = context.music->player.alternative ? On : Off;
             }
         }
         break;

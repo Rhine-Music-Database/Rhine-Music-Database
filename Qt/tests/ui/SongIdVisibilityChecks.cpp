@@ -115,7 +115,7 @@ struct SongRig {
 QJsonObject song(const QString &id, const QString &title, const QString &artist, const QString &kind = "song") {
     auto value = MusicData::item(kind, id, title, artist);
     value["album"] = QStringLiteral("测试专辑");
-    value["albumID"] = QStringLiteral("album-240");
+    value["albumID"] = QStringLiteral("song-id-album");
     value["duration"] = 245000;
     return value;
 }
@@ -156,20 +156,20 @@ void checkSchema() {
 void checkPersistenceAndImmediate(const QString &root) {
     {
         SongRig rig(root);
-        rig.music.current = song("240-persist", QStringLiteral("持久化的星光"), QStringLiteral("测试歌手"));
+        rig.music.current = song("sid-persist", QStringLiteral("持久化的星光"), QStringLiteral("测试歌手"));
         drawArchive(rig.hud, 100.);
-        check(!anyContaining(texts(rig.hud).labels, "240-persist") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
+        check(!anyContaining(texts(rig.hud).labels, "sid-persist") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
               "old profile defaults to hidden archive on its first frame", joined(texts(rig.hud).labels));
         rig.hud.action("setting:song-id:on");
         check(rig.host.preference("song-id") == "on", "setting:song-id:on persists canonical on", rig.host.preference("song-id"));
         drawArchive(rig.hud, 100.1);
-        check(anyContaining(texts(rig.hud).labels, "SONG ID: 240-persist / 测试歌手"),
+        check(anyContaining(texts(rig.hud).labels, "SONG ID: sid-persist / 测试歌手"),
               "enabling immediately restores the complete archive caption", joined(texts(rig.hud).labels));
         rig.hud.action("setting:song-id:off");
         check(rig.host.preference("song-id") == "off", "setting:song-id:off persists canonical off", rig.host.preference("song-id"));
         drawArchive(rig.hud, 100.2);
         const auto offLabels = texts(rig.hud).labels;
-        check(!anyContaining(offLabels, "240-persist") && !anyContaining(offLabels, "SONG ID") && anyContaining(offLabels, "测试歌手"),
+        check(!anyContaining(offLabels, "sid-persist") && !anyContaining(offLabels, "SONG ID") && anyContaining(offLabels, "测试歌手"),
               "disabling immediately hides the ID while keeping the artist", joined(offLabels));
     }
     {
@@ -178,9 +178,9 @@ void checkPersistenceAndImmediate(const QString &root) {
         const auto explicitOff = d ? SettingsSchema::read(*d, SettingsContext{&rig.host}) : SettingsValue{};
         check(rig.host.preference("song-id") == "off" && d && explicitOff.valid && explicitOff.canonical == "off" && !explicitOff.boolean,
               "a new Host restores explicit off as a valid false boolean", rig.host.preference("song-id"));
-        rig.music.current = song("240-off-reopen", QStringLiteral("重启关闭"), QStringLiteral("测试歌手"));
+        rig.music.current = song("sid-off-reopen", QStringLiteral("重启关闭"), QStringLiteral("测试歌手"));
         drawArchive(rig.hud, 101.);
-        check(!anyContaining(texts(rig.hud).labels, "240-off-reopen") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
+        check(!anyContaining(texts(rig.hud).labels, "sid-off-reopen") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
               "reopened off profile stays hidden on the first frame");
         rig.hud.action("setting:song-id:on");
         check(rig.host.preference("song-id") == "on", "the real settings action enables the reopened profile", rig.host.preference("song-id"));
@@ -191,15 +191,15 @@ void checkPersistenceAndImmediate(const QString &root) {
         const auto savedOn = d ? SettingsSchema::read(*d, SettingsContext{&rig.host}) : SettingsValue{};
         check(rig.host.preference("song-id") == "on" && d && savedOn.valid && savedOn.canonical == "on" && savedOn.boolean,
               "a new Host restores explicit on as a valid true boolean", rig.host.preference("song-id"));
-        rig.music.current = song("240-on-reopen", QStringLiteral("重启开启"), QStringLiteral("测试歌手"));
+        rig.music.current = song("sid-on-reopen", QStringLiteral("重启开启"), QStringLiteral("测试歌手"));
         drawArchive(rig.hud, 102.);
-        check(anyContaining(texts(rig.hud).labels, "SONG ID: 240-on-reopen / 测试歌手"),
+        check(anyContaining(texts(rig.hud).labels, "SONG ID: sid-on-reopen / 测试歌手"),
               "reopened on profile shows its ID on the first frame without flashing the default");
         rig.host.setPreference("song-id", "banana");
         drawArchive(rig.hud, 102.1);
         const auto unknownValue = d ? SettingsSchema::read(*d, SettingsContext{&rig.host}) : SettingsValue{};
         check(d && unknownValue.valid && unknownValue.canonical == "off" && !unknownValue.boolean &&
-                  !anyContaining(texts(rig.hud).labels, "240-on-reopen") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
+                  !anyContaining(texts(rig.hud).labels, "sid-on-reopen") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
               "an unknown stored value is read as off and never treated as on", rig.host.preference("song-id"));
         rig.host.setPreference("song-id", "off");
         drawArchive(rig.hud, 102.2);
@@ -212,7 +212,7 @@ void checkArchive(const QString &root) {
     check(rig.host.preference("song-id") == "off", "archive fixture starts from explicit off");
     const QStringList kinds{"song", "album", "playlist", "artist"};
     for (const auto &kind : kinds) {
-        const QString id = QStringLiteral("zxq240-%1-817").arg(kind);
+        const QString id = QStringLiteral("hidden-%1-817").arg(kind);
         const QString artist = QStringLiteral("独特歌手") + kind;
         const QString title = QStringLiteral("普通标题") + kind;
         rig.music.current = song(id, title, artist, kind);
@@ -226,19 +226,19 @@ void checkArchive(const QString &root) {
         check(hidden.labels.contains(title) && hidden.labels.contains(artist), QStringLiteral("off still draws title and complete short artist for kind %1").arg(kind), joined(hidden.labels));
         check(!hidden.labels.contains("") && anyHit(rig.hud.hits, "open") && anyHit(rig.hud.hits, "open"), QStringLiteral("off keeps open action and emits no empty text for kind %1").arg(kind));
     }
-    rig.music.current = song("240-empty-artist", QStringLiteral("无人署名"), "");
+    rig.music.current = song("sid-empty-artist", QStringLiteral("无人署名"), "");
     drawArchive(rig.hud, 111.);
     const auto emptyLabels = texts(rig.hud).labels;
-    check(!anyContaining(emptyLabels, "240-empty-artist") && !emptyLabels.contains("") &&
+    check(!anyContaining(emptyLabels, "sid-empty-artist") && !emptyLabels.contains("") &&
               std::none_of(emptyLabels.cbegin(), emptyLabels.cend(), [](const QString &v) { const auto t = v.trimmed(); return (t.size() > 1 && t.endsWith('/')) || t.contains(" ID:"); }),
           "off with empty artist emits neither empty text nor slash/ID residue", joined(emptyLabels));
     drawArchive(rig.hud, 111.1);
-    check(!anyContaining(texts(rig.hud).labels, "240-empty-artist"), "empty artist stays hidden on subsequent frames");
+    check(!anyContaining(texts(rig.hud).labels, "sid-empty-artist"), "empty artist stays hidden on subsequent frames");
 
     rig.hud.action("setting:song-id:on");
     check(rig.host.preference("song-id") == "on", "archive on fixture persisted");
     for (const auto &kind : kinds) {
-        const QString id = QStringLiteral("zxq240-%1-817").arg(kind);
+        const QString id = QStringLiteral("hidden-%1-817").arg(kind);
         const QString artist = QStringLiteral("独特歌手") + kind;
         rig.music.current = song(id, QStringLiteral("普通标题") + kind, artist, kind);
         drawArchive(rig.hud, 112.);
@@ -247,13 +247,13 @@ void checkArchive(const QString &root) {
         check(shown.contains(caption) && shown.contains(kind.toUpper()) && anyHit(rig.hud.hits, "open"),
               QStringLiteral("on restores the original caption, right-side kind and open action for %1").arg(kind), joined(shown));
     }
-    rig.music.current = song("240-empty-on", QStringLiteral("无人署名开启"), "");
+    rig.music.current = song("sid-empty-on", QStringLiteral("无人署名开启"), "");
     drawArchive(rig.hud, 113.);
     const auto onEmpty = texts(rig.hud).labels;
-    check(anyContaining(onEmpty, "SONG ID: 240-empty-on") && !onEmpty.contains(""), "on with empty artist still displays the ID and emits no empty command", joined(onEmpty));
+    check(anyContaining(onEmpty, "SONG ID: sid-empty-on") && !onEmpty.contains(""), "on with empty artist still displays the ID and emits no empty command", joined(onEmpty));
 
     rig.hud.reduced = false;
-    rig.music.current = song("240-long", QStringLiteral("普通标题"), QString::fromUtf8("很长的歌手名字").repeated(24));
+    rig.music.current = song("sid-long", QStringLiteral("普通标题"), QString::fromUtf8("很长的歌手名字").repeated(24));
     bool sawUseful = false;
     QStringList samples;
     for (double t = 120.; t <= 128.01; t += .35) {
@@ -269,7 +269,7 @@ void checkArchive(const QString &root) {
     rig.hud.reduced = true;
     rig.hud.action("setting:song-id:off");
     drawArchive(rig.hud, 128.2);
-    check(sawUseful && !anyContaining(texts(rig.hud).labels, "240-long") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
+    check(sawUseful && !anyContaining(texts(rig.hud).labels, "sid-long") && !anyContaining(texts(rig.hud).labels, "SONG ID"),
           "long artist remains discoverable through rolling/adaptive output when on and hides ID when switched off", joined(samples));
 }
 
@@ -491,14 +491,14 @@ CompactDiagnostics runCompact(const QString &root, bool glass, const QString &ta
               anyHit(off.hits, "player:next") && anyHit(off.hits, "back"),
           tag + ": off keeps artist and ordinary playback controls", joined(off.texts.labels));
     {
-        const QStringList titleLines = rig.glyphs.wrap(title, 310, 30, "demibold");
+        const QStringList titleLines = rig.glyphs.wrap(title, 294, 30, "demibold");
         const bool titleShown = !titleLines.isEmpty() &&
                                 std::all_of(titleLines.cbegin(), titleLines.cend(), [&](const QString &line) {
                                     return off.texts.labels.contains(line);
                                 });
-        check(titleShown && off.texts.labels.contains(QStringLiteral("歌词")) &&
-                  off.texts.labels.contains(QStringLiteral("队列")),
-              tag + ": compact song page keeps title and lyrics/queue controls", joined(titleLines) + QStringLiteral(" in ") + joined(off.texts.labels));
+        check(titleShown && anyHit(off.hits, "player:lyrics") && anyHit(off.hits, "player:open"),
+              tag + ": compact song page keeps title and lyrics/queue controls",
+              joined(titleLines) + QStringLiteral(" in ") + joined(off.texts.labels));
         if (!glass) check(off.texts.labels.contains(QStringLiteral("测试专辑")) && off.texts.labels.contains(QStringLiteral("已暂停")),
                           "compact ordinary off keeps album and paused metadata", joined(off.texts.labels));
     }
@@ -514,7 +514,7 @@ CompactDiagnostics runCompact(const QString &root, bool glass, const QString &ta
               anyHit(on.hits, "player:next") && anyHit(on.hits, "back"),
           tag + ": on retains artist, transport and back controls", joined(on.texts.labels));
     if (!idCommand.isEmpty()) {
-        const auto titleCommand = findText(on.texts, rig.glyphs.wrap(title, 310, 30, "demibold").value(0));
+        const auto titleCommand = findText(on.texts, rig.glyphs.wrap(title, 294, 30, "demibold").value(0));
         const auto artistCommand = findText(on.texts, artist);
         const double idSize = idCommand.at(4).toDouble();
         const double idTop = idCommand.at(3).toDouble();
@@ -583,15 +583,15 @@ int main(int argc, char **argv) {
     const QString artist = QStringLiteral("紧凑歌手");
     const QString ordinaryShort = "compact ordinary";
     const QString glassShort = "compact glass";
-    const auto ordinary = runCompact(root, false, ordinaryShort, title, artist, "240-compact-7");
-    const auto darkRhine = runCompact(root, false, "compact dark Rhine control", title, artist, "240-compact-7", true);
-    const auto glass = runCompact(root, true, glassShort, title, artist, "240-glass-7");
+    const auto ordinary = runCompact(root, false, ordinaryShort, title, artist, "sid-compact-7");
+    const auto darkRhine = runCompact(root, false, "compact dark Rhine control", title, artist, "sid-compact-7", true);
+    const auto glass = runCompact(root, true, glassShort, title, artist, "sid-glass-7");
     check(ordinary.off.texts.all != glass.off.texts.all && darkRhine.off.texts.all != glass.off.texts.all && darkRhine.on.texts.all != glass.on.texts.all,
           "compact glass is distinct from both light Rhine and the dark Rhine control with the same themeMode/dark fields, proving frame glassCase=true selects the real Glass theme");
     const QString longTitle = QStringLiteral("漫长星光穿过安静长街照亮每个归途行人");
-    const auto ordinaryLong = runCompact(root, false, "compact ordinary long title", longTitle, artist, "q240-ScaleID-17");
-    const auto glassLong = runCompact(root, true, "compact glass long title", longTitle, artist, "q240-GlassID-17");
+    const auto ordinaryLong = runCompact(root, false, "compact ordinary long title", longTitle, artist, "song-ScaleID-17");
+    const auto glassLong = runCompact(root, true, "compact glass long title", longTitle, artist, "song-GlassID-17");
     check(ordinaryLong.off.texts.all != glassLong.off.texts.all, "long-title compact glass uses its real distinct layout rather than the ordinary fallback");
-    std::fprintf(stderr, "Issue 240 song ID checks: %d passed, %d failed\n", passed, failed);
+    std::fprintf(stderr, "Song ID visibility checks: %d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;
 }

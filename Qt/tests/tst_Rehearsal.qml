@@ -1,3 +1,4 @@
+// @rhine-test qt_rehearsal_controls rehearsal.controls.interact_with_tracks REHEARSAL | 排练室音轨控件交互
 import QtQuick
 import QtTest
 import "../qml" as Player

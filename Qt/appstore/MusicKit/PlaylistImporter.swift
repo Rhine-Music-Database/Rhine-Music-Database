@@ -537,7 +537,7 @@ enum PlaylistImporter {
         // 优先走 ISRC 精确反查：批量预查可用时直接命中缓存结果，未预查时回退单条 lookupByISRC。
         let normalizedISRC = source.isrc.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if !normalizedISRC.isEmpty {
-            let sourceVersions = TrackMatcher.extractVersionTags(from: source.title)
+            let recording = TrackMatcher.Recording(source)
             let isrcCandidates: [CatalogCandidate]
             if let preloadedISRC {
                 isrcCandidates = preloadedISRC[normalizedISRC] ?? []
@@ -552,10 +552,9 @@ enum PlaylistImporter {
                 }
             }
             if let exact = isrcCandidates.first(where: { candidate in
-                !candidate.catalogId.isEmpty
-                    && !candidate.catalogId.hasPrefix("library-")
-                    && candidate.isPlayable
-                    && TrackMatcher.extractVersionTags(from: candidate.title) == sourceVersions
+                candidate.canImport
+                    && candidate.isrc.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == normalizedISRC
+                    && recording.sameVersion(as: TrackMatcher.Recording(candidate))
             }) {
                 return .matched(exact, confidence: .high, score: 1.0)
             }

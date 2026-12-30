@@ -159,12 +159,14 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     connect(&app->hud, &NativeHud::impulseRequested, this, &Engine::impulseRequested);
     connect(&app->hud, &NativeHud::pluginPackageRequested, this, &Engine::pluginPackageRequested);
 #if QT_CONFIG(accessibility)
-    connect(&app->hud, &NativeHud::queueFeedbackShown, this, [this](const QString &message) {
+    const auto announce = [this](const QString &message) {
         if (m_window && QAccessible::isActive()) {
             QAccessibleAnnouncementEvent announcement(m_window.data(), message);
             QAccessible::updateAccessibility(&announcement);
         }
-    });
+    };
+    connect(&app->hud, &NativeHud::queueFeedbackShown, this, announce);
+    connect(&app->music, &MusicLibrary::favoriteAnnouncement, this, announce);
 #endif
     connect(&host, &Host::pluginInstallFinished, this, [this] {
         QTimer::singleShot(0, this, &Engine::startNextPluginImport);
@@ -1074,7 +1076,7 @@ bool Engine::compactSceneObscured() const {
     if (hud.modal == "quality" && !hud.qualityFromSettings() && hud.animating(m_animationTime)) {
         return false;
     }
-    return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
+    return !hud.modal.isEmpty() || hud.lyricsMode || hud.inlineQueue() || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
 /** 隐藏与已停稳页面继续推进 HUD，场景只在路由、选中曲目或可见视口变化时恢复。 */
@@ -1449,11 +1451,12 @@ void Engine::action(QString value) {
     }
     app->hud.action(value);
     // 连续拖动只更新页面位置，不反复同步查询后台播放服务。
-    const bool scrollGesture =
-        value.startsWith("mobile:lyrics-") || value == "mobile:archive-begin" ||
-        value == "mobile:archive-release" || value.startsWith("mobile:comments-drag:") ||
-        value == "mobile:comments-release" || value.startsWith("mobile:discover-scroll");
-    if (!app->hud.compactLayout() || !scrollGesture) {
+    const bool scrollGesture = value.startsWith("queue:drag:") || value.startsWith("mobile:lyrics-") ||
+                               value == "mobile:archive-begin" || value == "mobile:archive-release" ||
+                               value.startsWith("mobile:comments-drag:") ||
+                               value == "mobile:comments-release" ||
+                               value.startsWith("mobile:discover-scroll");
+    if (!value.startsWith("playlist:drag:") && (!app->hud.compactLayout() || !scrollGesture)) {
         pollMedia();
     }
 #ifdef Q_OS_WIN
@@ -2051,6 +2054,13 @@ void Engine::adjustPlayer(QString control, double x, double width) {
     }
     action("player:" + control + "-fraction:" + QString::number(std::clamp(x / width, 0., 1.), 'g', 16));
 }
+void Engine::previewSeek(double fraction) {
+    const auto preview = fraction >= 0. ? std::optional(std::min(fraction, 1.)) : std::nullopt;
+    if (app->hud.seekPreview != preview) {
+        app->hud.seekPreview = preview;
+        wake(WakeSource::HudInput);
+    }
+}
 void Engine::setRehearsalTransition(double sheet, double workspace) {
     app->hud.setRehearsalTransition(sheet, workspace);
     wake(false);
@@ -2060,6 +2070,14 @@ void Engine::setGlassSeekExpanded(bool expanded) {
         wake(false);
     }
 }
+void Engine::setPlaylistNameBar(const QVariantList &buttons) {
+    if (app->hud.playlistNameBar != buttons) {
+        app->hud.playlistNameBar = buttons;
+        // QML 在本帧玻璃已绘制后才收到写入结果。等 tick 完成休眠判定再唤醒下一帧。
+        QTimer::singleShot(0, this, [this] { wake(false); });
+    }
+}
+
 void Engine::setPerformancePanelBounds(QRectF bounds) {
 #ifdef Q_OS_DARWIN
     if (bounds != m_performancePanelBounds) {
@@ -2199,6 +2217,28 @@ void Engine::wakeCompactScroll() {
     }
 }
 
+void Engine::setCompactGlassPress(QRectF bounds, QString action) {
+#ifdef Q_OS_IOS
+    if (!app || (!bounds.isEmpty() && !compactLayout())) {
+        return;
+    }
+    if (m_appleHudGlass) {
+        m_appleHudGlass->setPress(bounds, app->hud.reduced);
+    }
+    if (app->hud.setSongPress(action)) {
+        wake(false);
+    }
+#else
+    Q_UNUSED(bounds);
+    Q_UNUSED(action);
+#endif
+}
+
+void Engine::setArchiveSwipe(QString token, double distance) {
+    app->hud.setArchiveSwipe(token, distance);
+    wakeCompactScroll();
+}
+
 void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
     app->hud.dragCompactScroll(stageDistance, discoverRail);
     wakeCompactScroll();
@@ -2216,6 +2256,23 @@ void Engine::flickCompactScroll(double stageVelocity, QString discoverRail) {
     if (app->hud.flickCompactScroll(stageVelocity, discoverRail)) {
         wakeCompactScroll();
     }
+}
+
+bool Engine::railPointer(QString type, double x, double y) {
+    if (type == "pointerdown") {
+        if (!app->hud.railAt(x, y)) {
+            return false;
+        }
+        flushPointer();
+        m_wheelPending = false;
+        m_wheelDistance = m_wheelRemainingDistance = 0.;
+        m_wheelDelta = m_wheelSteps = 0.;
+    } else if (!app->draggingRail()) {
+        return false;
+    }
+    app->pointer(type, x, y);
+    wakeCompactScroll();
+    return type != "pointerdown" || app->draggingRail();
 }
 
 void Engine::pointer(QString type, double x, double y) {
@@ -3082,7 +3139,7 @@ void Engine::wheel(double x, double y, double delta, bool pixels) {
         // 单独保留连续舞台位移，避免触控板不足一行的输入被整数行索引吞掉。
         m_wheelDistance += -delta / (m_height / 1080.);
     } else {
-        // 列表按格立即推进一行，只有设置页和歌词需要平滑的连续距离。
+        // 资料库选曲保留离散步数，滚动视口统一消费后续平滑帧。
         m_wheelSteps += delta < 0 ? 1 : -1;
         // 这里的 15 是「一格滚轮 = 15 个步进单位」的距离换算，和上面的舞台像素除数无关。
         const auto distance = -delta / 15. * WHEEL_DISTANCE_PER_NOTCH;
@@ -3322,8 +3379,11 @@ void Engine::step(double seconds) {
     }
     mark(other.archiveMs);
     const bool archiveChanged = m_archiveScene && scene.changed();
-    const bool reuse =
-        scenePaused || (!mustRefreshLayer && m_sceneSleeping && !scene.changed() && !hudTransition);
+    // 歌单详情被编辑页遮住时场景会暂停。只在透明外观切换时刷新一次，避免工具栏沿用旧材质。
+    const bool refreshPlaylistAppearance = compact && app->hud.modal == "playlist-form" &&
+                                           scene.glassCase() != app->music.frame.value("glassCase").toBool();
+    const bool reuse = !refreshPlaylistAppearance &&
+                       (scenePaused || (!mustRefreshLayer && m_sceneSleeping && !scene.changed() && !hudTransition));
     if (!reuse) {
         m_sceneViewportDirty = false;
         m_sceneDark = app->hud.dark;
@@ -3645,7 +3705,8 @@ void Engine::step(double seconds) {
     const bool rotationRequested = DiscRotation::requested(
         app->hud.discRotation, PlatformFeatures::discRotationAvailable(), app->hud.reduced);
     m_discRotating = m_visible && rotationRequested && app->hud.modal.isEmpty() &&
-                     (!compact || (compactSong && !app->hud.lyricsMode)) &&
+                     (!compact || (compactSong && !app->hud.lyricsMode && !app->hud.inlineQueue() &&
+                                   !app->hud.commentsMode)) &&
                      m_frame.value("mode") == "detail" && !m_frame.value("viewer").toBool() &&
                      current["kind"] == "song" && PlaybackQueue::identity(current) == identity && playing;
     m_discAngle = DiscRotation::step(m_discAngle, seconds - m_discTime, m_discRotating, rotationRequested,
@@ -3799,17 +3860,19 @@ void Engine::step(double seconds) {
             m_hudDirtyFull = enteringTransition || inDirty.full;
             m_hudDynamicCommands = transition.incomingCommands;
         }
+        const QPointF outgoingOffset(transition.outgoingOffsetX, transition.outgoingOffsetY);
+        const QPointF incomingOffset(transition.incomingOffsetX, transition.incomingOffsetY);
         const bool paramsChanged =
             enteringTransition ||
             std::abs(transition.outgoingOpacity - m_hudTransitionOutgoingOpacity) > 1e-4 ||
-            std::abs(transition.outgoingOffsetY - m_hudTransitionOutgoingOffsetY) > 1e-4 ||
+            outgoingOffset != m_hudTransitionOutgoingOffset ||
             std::abs(transition.incomingOpacity - m_hudTransitionIncomingOpacity) > 1e-4 ||
-            std::abs(transition.incomingOffsetY - m_hudTransitionIncomingOffsetY) > 1e-4;
+            incomingOffset != m_hudTransitionIncomingOffset;
         m_hudTransitionParamsChanged = paramsChanged;
         m_hudTransitionOutgoingOpacity = transition.outgoingOpacity;
-        m_hudTransitionOutgoingOffsetY = transition.outgoingOffsetY;
+        m_hudTransitionOutgoingOffset = outgoingOffset;
         m_hudTransitionIncomingOpacity = transition.incomingOpacity;
-        m_hudTransitionIncomingOffsetY = transition.incomingOffsetY;
+        m_hudTransitionIncomingOffset = incomingOffset;
         m_hudTransitionActive = true;
         m_hudLayered = false;
         hudChanged = m_hudStaticChanged || m_hudDynamicChanged || m_hudTransitionParamsChanged;

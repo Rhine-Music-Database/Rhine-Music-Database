@@ -30,63 +30,8 @@ set(RHINE_IOS_RESOURCES
     "${iosOutput}/ios-resources"
     CACHE PATH "Prepared iOS resources")
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
-    target_sources(RhineCore PRIVATE Qt/src/BridgeProcessDisabled.cpp)
     set(RHINE_COMMUNITY_PLIST "")
-    if(NOT RHINE_ECHO_SIREN_TEST)
-        target_compile_definitions(RhineCore PUBLIC RHINE_MUSICKIT=1)
-        enable_language(Swift)
-        target_sources(RhineCore PRIVATE Qt/appstore/MusicKit/AppleMusic.cpp)
-        target_include_directories(RhineCore PRIVATE Qt/appstore/MusicKit)
-        # Keep Qt's C++ include flags and definitions away from the Swift driver.
-        option(USE_MUSICKIT_MOCK "Offline fixture player" OFF)
-        option(USE_MUSICKIT_LOCAL "Device library smoke test" OFF)
-        if((USE_MUSICKIT_MOCK AND USE_MUSICKIT_LOCAL) OR
-           (RHINE_RELEASE_BUILD AND (USE_MUSICKIT_MOCK OR USE_MUSICKIT_LOCAL)))
-            message(FATAL_ERROR "MusicKit test modes are exclusive and forbidden in releases")
-        endif()
-        set(mk "${CMAKE_SOURCE_DIR}/Qt/appstore/MusicKit")
-        add_library(RhineMusicKit STATIC
-            "${mk}/Resources.swift" "${mk}/MusicService.swift" "${mk}/Bridge.swift"
-            "${mk}/PlaylistOutParser.swift" "${mk}/TrackMatcher.swift" "${mk}/PlaylistImporter.swift")
-        set_target_properties(RhineMusicKit PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0 AUTOMOC OFF AUTORCC OFF AUTOUIC OFF XCODE_ATTRIBUTE_SKIP_INSTALL YES)
-        target_link_libraries(RhineCore PRIVATE RhineMusicKit "-framework AVFAudio")
-        if(USE_MUSICKIT_MOCK)
-            target_sources(RhineMusicKit PRIVATE "${mk}/MockMusicKitService.swift" "${mk}/LyricFormats.swift")
-            set(tone "${CMAKE_CURRENT_BINARY_DIR}/EchoTone.wav")
-            execute_process(COMMAND python3 "${CMAKE_SOURCE_DIR}/scripts/echo-tone.py" "${tone}" COMMAND_ERROR_IS_FATAL ANY)
-            set_source_files_properties("${mk}/MockLibrary.json" "${tone}" TARGET_DIRECTORY RhineMusicDatabase PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-            target_sources(RhineMusicDatabase PRIVATE "${mk}/MockLibrary.json" "${tone}")
-            target_compile_definitions(RhineCore PUBLIC USE_MUSICKIT_MOCK=1)
-            target_compile_options(RhineMusicKit PRIVATE -DUSE_MUSICKIT_MOCK)
-        else()
-            target_sources(RhineMusicKit PRIVATE "${mk}/LiveMusicKitService.swift" "${mk}/LocalLibrary.swift"
-                "${mk}/PlaybackState.swift" "${mk}/Playback.swift")
-            target_link_libraries(RhineCore PRIVATE "-framework MusicKit" "-framework SwiftUI")
-            if(USE_MUSICKIT_LOCAL)
-                target_compile_definitions(RhineCore PUBLIC USE_MUSICKIT_LOCAL=1)
-                target_compile_options(RhineMusicKit PRIVATE -DUSE_MUSICKIT_LOCAL)
-            else()
-                target_sources(RhineMusicKit PRIVATE "${mk}/LyricFormats.swift" "${mk}/LyricSources.swift"
-                    "${mk}/LyricTranslation.swift" "${mk}/Catalog.swift" "${mk}/LibraryWrites.swift"
-                    "${mk}/AppleMusicImportBackend.swift")
-                target_link_libraries(RhineCore PRIVATE "-framework Translation" "-framework NaturalLanguage")
-            endif()
-        endif()
-        target_link_options(RhineMusicDatabase PRIVATE "-L$(SDKROOT)/usr/lib/swift" "-L$(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)")
-        set(RHINE_MUSICKIT_PLIST [=[
-            <key>NSAppleMusicUsageDescription</key>
-            <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。播放时用歌曲目录 ID 查询 AMLL 社区镜像及原仓库，未命中时用歌名和歌手查询 LRCLIB。翻译在设备上完成。</string>
-            <key>UIBackgroundModes</key><array><string>audio</string></array>]=])
-    endif()
-    set(RHINE_PRIVACY_URL "https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md" CACHE STRING "App Store privacy policy HTTPS URL")
-    if(RHINE_PRIVACY_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9_/%.~-]*$")
-        target_compile_definitions(RhineCore PRIVATE RHINE_PRIVACY_URL="${RHINE_PRIVACY_URL}")
-    elseif(RHINE_RELEASE_BUILD OR RHINE_PRIVACY_URL)
-        message(FATAL_ERROR "Set RHINE_PRIVACY_URL to an HTTPS privacy policy page")
-    endif()
-    set(privacy "${CMAKE_SOURCE_DIR}/Qt/appstore/PrivacyInfo.xcprivacy")
-    set_source_files_properties("${privacy}" TARGET_DIRECTORY RhineMusicDatabase PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    target_sources(RhineMusicDatabase PRIVATE "${privacy}")
+    target_sources(RhineCore PRIVATE Qt/src/BridgeProcessDisabled.cpp)
     # Static Qt has no embedded framework bundle. Preserve its SDK-only reasons separately.
     foreach(module Core Gui)
         get_filename_component(qtLib "${Qt6Core_DIR}/../.." ABSOLUTE)

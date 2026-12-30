@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @requires vulkan-display
 // 帧生成（FG）的真实冒烟测试。
 //
 // 为什么单独一个脚本、不并进 `npm test`：FG 需要"真的能建 Vulkan 交换链"的机器——

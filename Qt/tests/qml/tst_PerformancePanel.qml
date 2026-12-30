@@ -1,3 +1,4 @@
+// @rhine-test qt_performance_panel_regression ui.performance.show_details | 性能面板标题与详情展开
 import QtQuick
 import QtTest
 import "../../qml"

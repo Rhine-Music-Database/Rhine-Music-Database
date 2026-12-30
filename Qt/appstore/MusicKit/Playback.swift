@@ -16,7 +16,90 @@ final class Playback {
     private var lastStatus: MusicKit.MusicPlayer.PlaybackStatus?
 
     private var lookup: Task<Void, Never>?
+    private var variantLookup: Task<Void, Never>?
     private var trackID = ""
+    private var fallbackAudioVariant = ""
+    var onStateChanged: (() -> Void)?
+
+    private static func label(for variant: MusicKit.AudioVariant?) -> String {
+        switch variant {
+        case .highResolutionLossless: return "高解析度无损"
+        case .lossless: return "无损"
+        case .dolbyAtmos: return "杜比全景声"
+        case .dolbyAudio: return "杜比音频"
+        case .spatialAudio: return "空间音频"
+        case .lossyStereo: return "立体声"
+        default: return ""
+        }
+    }
+
+    private static func highestVariant(from variants: [MusicKit.AudioVariant]?) -> String {
+        guard let variants, !variants.isEmpty else { return "" }
+        let priority: [MusicKit.AudioVariant] = [
+            .highResolutionLossless,
+            .lossless,
+            .dolbyAtmos,
+            .dolbyAudio,
+            .spatialAudio,
+            .lossyStereo,
+        ]
+        for candidate in priority where variants.contains(candidate) {
+            return label(for: candidate)
+        }
+        return ""
+    }
+
+    private static func highestVariant(fromRaw raw: [String]?) -> String {
+        guard let raw, !raw.isEmpty else { return "" }
+        let priority: [(String, String)] = [
+            ("hi-res-lossless", "高解析度无损"),
+            ("lossless", "无损"),
+            ("dolby-atmos", "杜比全景声"),
+            ("dolby-audio", "杜比音频"),
+            ("spatial-audio", "空间音频"),
+            ("lossy-stereo", "立体声"),
+        ]
+        for (key, name) in priority where raw.contains(key) {
+            return name
+        }
+        return ""
+    }
+
+    private func refreshFallbackAudioVariant(for track: Object?, song: Song?) {
+        variantLookup?.cancel()
+        variantLookup = nil
+        let songVariant = Self.highestVariant(from: song?.audioVariants)
+        let rawVariant = Self.highestVariant(fromRaw: track?["audioVariants"] as? [String])
+        fallbackAudioVariant = songVariant.isEmpty ? rawVariant : songVariant
+#if os(macOS) && !USE_MUSICKIT_LOCAL
+        guard fallbackAudioVariant.isEmpty else { return }
+        let candidates = [
+            track?.text("catalogId") ?? "",
+            track?.text("id") ?? "",
+            song?.id.rawValue ?? "",
+            trackID,
+        ]
+        // 仅接受纯数字目录 ID，避免将纯资料库曲目的 i.xxx 误作目录 ID 请求导致 404。
+        guard let catalogID = candidates.first(where: {
+            !$0.isEmpty && $0.count <= 20 && $0.allSatisfy { $0.isASCII && $0.isNumber }
+        }) else {
+            return
+        }
+        let generation = progress.generation
+        let activeTrack = trackID
+        variantLookup = Task {
+            let variants = await Catalog.fetchAudioVariants(catalogID)
+            guard !Task.isCancelled, generation == progress.generation, trackID == activeTrack else {
+                return
+            }
+            let resolved = Self.highestVariant(fromRaw: variants)
+            if !resolved.isEmpty && fallbackAudioVariant != resolved {
+                fallbackAudioVariant = resolved
+                onStateChanged?()
+            }
+        }
+#endif
+    }
 
     private func resolve(_ track: Object) async throws -> Song {
         for id in try Resources.playbackIDs(track) {
@@ -72,11 +155,14 @@ final class Playback {
             }
             duration = activeSong.duration ?? (track["duration"] as? Double ?? 0) / 1000
             trackID = track.text("id")
-            // Apple requires the transition to be set before assigning the queue.
+#if os(iOS)
+            // iOS 必须在设置队列之前指定过渡方式。
             player.transition = crossfade ? .crossfade : .none
+#endif
             let mode = track.text("queueMode")
             let isSingle = (track["queueSize"] as? Int ?? 1) <= 1
             @MainActor func installActive(_ song: Song) {
+                refreshFallbackAudioVariant(for: track, song: song)
                 let entry = Entry(song)
                 let selected: MappedEntry = (
                     entry,
@@ -180,6 +266,7 @@ final class Playback {
         guard let next = progress.advance(to: matched.entryID) else { return }
         trackID = next.trackID
         duration = next.duration > 0 ? next.duration : (song?.duration ?? 0)
+        refreshFallbackAudioVariant(for: nil, song: song)
     }
 
     private typealias MappedEntry = (entry: Entry, track: PlaybackState.Upcoming)
@@ -244,11 +331,17 @@ final class Playback {
         let originalID = trackID
         let mode = update.mode
         let wrap = mode == "all" || mode == "shuffle"
-        let ordered = QueueTrack.upcoming(update.tracks, from: installed.first?.trackID ?? originalID, wrap: wrap)
+        let ordered = QueueTrack.upcoming(update.tracks, from: installed.first?.trackID ?? originalID,
+                                          wrap: wrap, currentIndex: index)
         let tail = QueueTrack.appendableTail(ordered, installed: installed.map { $0.trackID }, currentIndex: index)
         let replacement = tail == nil
         let target = replacement ? QueueTrack.upcoming(update.tracks, from: originalID, wrap: wrap) : ordered
+        guard !target.isEmpty else { return }
         let batch = tail ?? Array(target.dropFirst().prefix(QueueTrack.lookahead))
+        if !replacement {
+            // 补页或移除历史歌曲也可能改变行号，即便无需写入新条目。
+            progress.mapQueueRows(target)
+        }
         applyRepeat(mode, complete: !replacement && installed.count == target.count)
         if !replacement && batch.isEmpty { return }
         lookup = Task {
@@ -277,6 +370,7 @@ final class Playback {
                 let appended = entries.map { $0.track }
                 installed.append(contentsOf: appended)
                 progress.append(appended)
+                progress.mapQueueRows(target)
                 syncEntry()
                 applyRepeat(mode, complete: installed.count == target.count)
                 return
@@ -285,6 +379,7 @@ final class Playback {
                 queuedUpdate = update
                 return
             }
+            progress.mapQueueRows(target)
             applyRepeat(mode, complete: installed.count == target.count)
         }
     }
@@ -308,8 +403,11 @@ final class Playback {
     private func resetSession(stopPlayer: Bool) {
         lookup?.cancel()
         lookup = nil
+        variantLookup?.cancel()
+        variantLookup = nil
         queuedUpdate = nil
         trackID = ""
+        fallbackAudioVariant = ""
         lastStatus = nil
         installed = []
         lastEntryID = nil
@@ -393,7 +491,9 @@ final class Playback {
             }
         }
         var result: Object = [
-            "musicKitTrack": trackID, "requested": requested, "playing": status == .playing,
+            "musicKitTrack": trackID, "musicKitAdvance": progress.advances,
+            "musicKitQueueIndex": progress.currentQueueRow ?? -1,
+            "requested": requested, "playing": status == .playing,
             "buffering": preparing || status == .interrupted,
             "seekable": !preparing && duration > 0, "ended": progress.ended,
             "position": Int(position * 1000),
@@ -401,15 +501,9 @@ final class Playback {
             "error": progress.lostQueue ? "Apple Music 播放服务中断，请重新播放。" : failure,
             "recoverable": false,
         ]
-        switch player.state.audioVariant {
-        case .lossless: result["audioVariant"] = "无损"
-        case .highResolutionLossless: result["audioVariant"] = "高解析度无损"
-        case .dolbyAtmos: result["audioVariant"] = "杜比全景声"
-        case .dolbyAudio: result["audioVariant"] = "杜比音频"
-        case .lossyStereo: result["audioVariant"] = "立体声"
-        case .spatialAudio: result["audioVariant"] = "空间音频"
-        default: result["audioVariant"] = ""
-        }
+        let liveVariant = Self.label(for: player.state.audioVariant)
+        // macOS 的 MusicPlayer.State.audioVariant 恒为 nil，回退显示曲目目录支持的最高音质档位。
+        result["audioVariant"] = liveVariant.isEmpty ? fallbackAudioVariant : liveVariant
         return result
     }
 }

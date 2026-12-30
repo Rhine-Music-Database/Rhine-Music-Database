@@ -48,8 +48,7 @@ QString RehearsalQueue::key(const QJsonObject &track) const {
         return id + '/' + source.absoluteFilePath() + '/' + QString::number(source.size()) + '/' +
                QString::number(source.lastModified().toMSecsSinceEpoch());
     }
-    return id + '/' + QString::number(m_host->epoch) + '/' + m_player->quality +
-           (m_player->alternative ? "/alternate" : "/direct");
+    return id + '/' + QString::number(m_host->epoch) + '/' + m_player->quality;
 }
 
 void RehearsalQueue::finish(bool cancel) {

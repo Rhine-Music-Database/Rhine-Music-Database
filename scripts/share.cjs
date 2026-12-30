@@ -8,6 +8,10 @@ const win = process.platform === 'win32';
 const linux = process.platform === 'linux';
 // 统一使用 python3：多数发行版不再提供 python 命令。
 const python = process.env.PYTHON || (win ? 'python' : 'python3');
+const notarize = process.argv.includes('--notarize');
+if (notarize && process.platform !== 'darwin') {
+    throw Error('Developer ID signing requires macOS');
+}
 if (!fs.existsSync(app)) {
     throw Error('Run npm run build first');
 }
@@ -39,8 +43,14 @@ if (linux) {
     console.log(image);
     process.exit(0);
 }
-const name = `RhineMusicDatabase-${packageIdentity()}-macOS-arm64`;
+// 已部署的开发包可能早于当前 HEAD，公证时避免误标为当前提交。
+const version = notarize && !process.env.RHINE_VERSION ? 'development' : packageIdentity();
+const name = `RhineMusicDatabase-${version}-macOS-arm64`;
 const archive = path.resolve(`output/${name}.zip`);
+if (notarize) {
+    run(python, ['scripts/notarize-macos.py', app, archive]);
+    process.exit(0);
+}
 run('codesign', ['--verify', '--deep', '--strict', app]);
 run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive]);
 console.log(archive);

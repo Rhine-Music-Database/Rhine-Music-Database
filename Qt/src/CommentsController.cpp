@@ -282,7 +282,11 @@ void CommentsController::load(const QJsonObject &track, bool retry, const QStrin
     m_commentProvider = commentProvider;
     m_track = track;
     trackName = track["title"].toString();
+#ifdef RHINE_MUSICKIT
+    sourceName = QStringLiteral("网易云音乐");
+#else
     sourceName = ProviderRegistry::instance().name(commentProvider);
+#endif
     m_api.provider = commentProvider;
     if (!sameTrack) {
         sourceLabel.clear();
@@ -652,7 +656,10 @@ void CommentsController::applyFloor(const QString &commentId, const QJsonObject 
         replies.append(reply);
     }
     item["replies"] = replies;
-    item["repliesExpanded"] = true;
+    // 翻页途中可能已经收起楼层，只在首次加载时自动展开。
+    if (first) {
+        item["repliesExpanded"] = true;
+    }
     item["repliesLoading"] = false;
     item["repliesError"] = QString();
     item["repliesHasMore"] = body["hasMore"].toBool(data["hasMore"].toBool(false));

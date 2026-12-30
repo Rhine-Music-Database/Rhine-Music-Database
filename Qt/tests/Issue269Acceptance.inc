@@ -469,7 +469,7 @@ bool checkIssue269DesktopMini(const QString &root) {
     bool realPlaybackReady = false;
     if (realOutputAvailable) {
         engine.host.mediaControl(QStringLiteral("volume"), 0.0);
-        const bool audioLoaded = engine.host.mediaLoad(QUrl::fromLocalFile(audioPath).toString(), false, 0, false);
+        const bool audioLoaded = engine.host.mediaLoad(QUrl::fromLocalFile(audioPath).toString(), 0, false);
         expect(audioLoaded, QStringLiteral("真实输出可用时测试 WAV 可交给后端加载"));
         if (audioLoaded) {
             const bool requested = waitFor([&] {

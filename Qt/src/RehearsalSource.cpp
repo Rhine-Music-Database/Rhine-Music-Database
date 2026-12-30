@@ -96,55 +96,50 @@ void RehearsalSource::start(const QJsonObject &track, bool continuous, Reply cal
     m_reply = std::move(callback);
     m_epoch = m_host->epoch;
     m_track = PlaybackQueue::identity(track);
-    const bool alternative = m_player->alternative;
     const auto quality = PlaybackSourcePolicy::quality(provider, m_player->quality);
     const auto preferred = current && !m_player->actualQuality.isEmpty() ? m_player->actualQuality : quality;
     if (auto *connection = m_host->playbackConnection()) {
         const auto epoch = connection->snapshot()["accountEpoch"].toInt(-1);
-        connection->request("audioCache.acquireRehearsal",
-                            {{"provider", provider},
-                             {"trackId", id},
-                             {"quality", preferred},
-                             {"alternative", alternative},
-                             {"epoch", epoch}},
-                            [source = QPointer(this), remote = QPointer(connection), cancelled, track,
-                             quality, alternative, epoch](QJsonObject result, QString error) {
-                                auto file = std::make_shared<ServiceFile>();
-                                file->connection = remote;
-                                file->lease = result["lease"].toString();
-                                file->path = result["path"].toString();
-                                if (!source || cancelled->load()) {
-                                    return;
-                                }
-                                source->checkCurrent();
-                                if (!source || cancelled->load()) {
-                                    return;
-                                }
-                                if (!remote || remote->snapshot()["accountEpoch"].toInt(-1) != epoch) {
-                                    source->complete({}, QStringLiteral("播放服务或账号已变化，请重试"));
-                                    return;
-                                }
-                                const QFileInfo info(file->path);
-                                if (error.isEmpty() && !file->lease.isEmpty() && info.isAbsolute() &&
-                                    info.isFile() && info.isReadable() && !info.isSymLink() &&
-                                    info.size() > 0) {
-                                    source->complete(File(file, &file->path), {});
-                                    return;
-                                }
-                                source->download(track, quality, alternative);
-                            });
+        connection->request(
+            "audioCache.acquireRehearsal",
+            {{"provider", provider}, {"trackId", id}, {"quality", preferred}, {"epoch", epoch}},
+            [source = QPointer(this), remote = QPointer(connection), cancelled, track, quality,
+             epoch](QJsonObject result, QString error) {
+                auto file = std::make_shared<ServiceFile>();
+                file->connection = remote;
+                file->lease = result["lease"].toString();
+                file->path = result["path"].toString();
+                if (!source || cancelled->load()) {
+                    return;
+                }
+                source->checkCurrent();
+                if (!source || cancelled->load()) {
+                    return;
+                }
+                if (!remote || remote->snapshot()["accountEpoch"].toInt(-1) != epoch) {
+                    source->complete({}, QStringLiteral("播放服务或账号已变化，请重试"));
+                    return;
+                }
+                const QFileInfo info(file->path);
+                if (error.isEmpty() && !file->lease.isEmpty() && info.isAbsolute() && info.isFile() &&
+                    info.isReadable() && !info.isSymLink() && info.size() > 0) {
+                    source->complete(File(file, &file->path), {});
+                    return;
+                }
+                source->download(track, quality);
+            });
         return;
     }
     if (const auto store = m_host->audioCacheStore()) {
-        if (auto pin = store->pinForAnalysis(provider, id, preferred, alternative)) {
+        if (auto pin = store->pinForAnalysis(provider, id, preferred)) {
             complete(File(pin, &pin->filePath()), {});
             return;
         }
     }
-    download(track, quality, alternative);
+    download(track, quality);
 }
 
-void RehearsalSource::download(const QJsonObject &track, const QString &quality, bool alternative) {
+void RehearsalSource::download(const QJsonObject &track, const QString &quality) {
     const auto cancelled = m_cancelled;
     const auto provider = track["provider"].toString();
     const auto &registry = ProviderRegistry::instance();
@@ -152,17 +147,17 @@ void RehearsalSource::download(const QJsonObject &track, const QString &quality,
     const auto userAgent = registry.mediaUserAgent(provider);
     m_api.provider = provider;
     m_api.call(
-        "playback", {track, quality, alternative},
-        [this, cancelled, policy, userAgent, alternative](MusicReply result) {
+        "playback", {track, quality},
+        [this, cancelled, policy, userAgent](MusicReply result) {
             checkCurrent();
             if (cancelled->load()) {
                 return;
             }
             const auto audio = result.value.toObject();
             const QUrl url(audio["url"].toString());
-            const auto allows = [policy, alternative](const QUrl &candidate) {
+            const auto allows = [policy](const QUrl &candidate) {
                 return candidate.isValid() && candidate.userInfo().isEmpty() &&
-                       PlaybackSourcePolicy::allowsMediaEndpoint(candidate, alternative, policy);
+                       PlaybackSourcePolicy::allowsMediaEndpoint(candidate, policy);
             };
             if (!result.ok() || !allows(url) || PlaybackSourcePolicy::isTrialPlayback(audio) ||
                 PlaybackSourcePolicy::analysisBlocked(audio)) {

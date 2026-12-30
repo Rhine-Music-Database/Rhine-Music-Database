@@ -100,7 +100,7 @@ double NativeHud::libraryToolbarActionWidth() const {
         return 0;
     }
     double total = 0;
-    if (m_music->editable()) {
+    if (m_music->canCreatePlaylist()) {
         total += LibraryCreateWidth;
     }
 #if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
@@ -156,7 +156,7 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
 
     const double right = x + width - LibraryInset;
     double buttonRight = right;
-    if (m_music->editable()) {
+    if (m_music->canCreatePlaylist()) {
         const QRectF create(buttonRight - LibraryCreateWidth, y + LibraryBarTop, LibraryCreateWidth,
                             LibraryBarHeight);
         libraryOutlineButton(create, QStringLiteral("创建歌单"), "music:create-playlist", 15, true);
@@ -364,12 +364,7 @@ void NativeHud::libraryResultList(double x, double y, double width) {
     const auto railTop = viewport.top() + 8;
     const auto railHeight = viewport.height() - 16;
     const auto track = QRectF(railX, railTop, 3, railHeight);
-    const auto rail =
-        HudScroll::rail(track, savedRowCount * ResultRowHeight, viewport.height(), savedScroll, 30.);
-    fill(track.x(), track.y(), track.width(), track.height(), faintInk(ink(), 0.10));
-    if (rail.visible) {
-        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), 0.45));
-    }
+    drawRail(HudRail::Saved, track, savedRowCount * ResultRowHeight - viewport.height(), savedScroll);
 }
 
 DiscoverArtwork &NativeHud::prepareLibraryArtwork(const QVector<Row> &rows, int lane, int first, int last,
@@ -390,6 +385,66 @@ DiscoverArtwork &NativeHud::prepareLibraryArtwork(const QVector<Row> &rows, int 
                        ":" + QString::number(lane);
     artwork->show(scope, urls);
     return *artwork;
+}
+
+bool NativeHud::savedDetailActive() const {
+    return m_responsive.compact() && m_music->directoryInfo && m_music->directory &&
+           m_savedDetail.lock() == m_music->directory;
+}
+
+void NativeHud::prepareSavedIndex(QJsonObject &mobile) {
+    // 滚动和迷你播放器进度更新时只取可见行，资料库内容变化时才重建索引。
+    if (m_savedIndexRevision != m_music->archiveContentRevision()) {
+        m_savedIndexRevision = m_music->archiveContentRevision();
+        m_savedPlaylists.clear();
+        m_savedAlbumRows.clear();
+        for (const auto &column : m_music->archiveColumns(true)) {
+            auto &rows = column.kind == "album" ? m_savedAlbumRows : m_savedPlaylists;
+            rows.append(Row{column.position,
+                            {{"title", column.title},
+                             {"kind", column.kind},
+                             {"artist", column.subtitle},
+                             {"trackCount", column.total},
+                             {"liked", column.liked},
+                             {"hide", playlistVisibilityAction({column.position, column.sourceItem},
+                                                                column.sourceLane)},
+                             {"cover", column.cover},
+                             {"key", column.key}}});
+        }
+        for (const auto &record : m_music->hiddenPlaylists()) {
+            const auto object = record.toObject();
+            for (const auto &entry : object["entries"].toArray()) {
+                const auto item = entry.toObject()["item"].toObject();
+                if (item["kind"] == "playlist" && item["id"] == object["id"] &&
+                    !item["id"].toString().isEmpty()) {
+                    m_savedPlaylists.append(Row{-1, item});
+                    break;
+                }
+            }
+        }
+    }
+    const auto &items = m_savedAlbums ? m_savedAlbumRows : m_savedPlaylists;
+    mobile["savedAlbums"] = m_savedAlbums;
+    mobile["playlistCount"] = m_savedPlaylists.size();
+    mobile["albumCount"] = m_savedAlbumRows.size();
+    mobile["sourceLoading"] = m_music->sourceLoading();
+    mobile["resultTotalCount"] = items.size();
+    const auto [first, last] = m_responsive.resultWindow(int(items.size()), false, false, false);
+    auto &artwork = prepareLibraryArtwork(items, musicCollection, first, last);
+    QJsonArray entries;
+    for (int index = first; index < last; ++index) {
+        const auto &row = items[index];
+        auto item = row.value;
+        item["image"] = artwork.image(item["cover"].toString());
+        item["index"] = index;
+        if (row.index < 0) {
+            item["restore"] = playlistVisibilityAction(row, 2);
+        } else {
+            item["target"] = QString::fromLatin1(QUrl::toPercentEncoding(item["key"].toString()));
+        }
+        entries.append(item);
+    }
+    mobile["resultRows"] = entries;
 }
 
 void NativeHud::libraryFooter(double x, double y, double width) {
@@ -467,37 +522,66 @@ void NativeHud::loginPanel(double x, double y, double width) {
     }
     const auto methodDescriptor = registry.loginMethod(music.provider, music.loginMethod);
     const auto type = methodDescriptor["type"].toString();
+    const auto notice = registry.text(music.provider, "deviceNotice");
+    const double lineStep = 18. * textScale();
+    double statusY = y + 600.;
+    const double skipY = y + 709.;
+    const auto drawDeviceNotice = [&](double noticeY, double bottom) {
+        if (notice.isEmpty()) {
+            return;
+        }
+        if (m_contentSink) {
+            m_contentSink->text(notice);
+            return;
+        }
+        auto lines = m_glyphs->wrap(notice, width - 106, 13);
+        const int capacity = std::max(1, int((bottom - noticeY) / lineStep));
+        int first = 0;
+        if (lines.size() > capacity) {
+            // 超长提示在固定区域内翻页，给状态和底部操作保留空间。
+            constexpr double pageWidth = 128.;
+            lines = m_glyphs->wrap(notice, width - 106 - pageWidth - 12, 13);
+            const int pages = (int(lines.size()) + capacity - 1) / capacity;
+            listOffset %= pages;
+            first = listOffset * capacity;
+            const auto label = QStringLiteral("%1/%2 →").arg(listOffset + 1).arg(pages);
+            button(label, x + width - 53 - pageWidth, noticeY, pageWidth, 36, "login-notice:next", 13);
+        }
+        const int count = std::min(capacity, int(lines.size()) - first);
+        for (int index = 0; index < count; ++index) {
+            text(lines.at(first + index), x + 53, noticeY + index * lineStep, 13);
+        }
+        statusY = std::max(statusY, noticeY + std::min(capacity, int(lines.size())) * lineStep + 10.);
+    };
     if (type == "qr" || (type.isEmpty() && (music.loginMethod == "qr" || music.loginMethod == "wechat"))) {
         const double qrSize = stackedRows ? 220. : 240.;
         const double qrY = stackedRows ? y + 298. : y + 260.;
         const double noticeY = stackedRows ? y + 528. : y + 520.;
         image(music.qr, x + width / 2 - qrSize / 2., qrY, qrSize, qrSize);
-        const auto notice = ProviderRegistry::instance().text(music.provider, "deviceNotice");
-        if (!notice.isEmpty()) {
-            const auto lines = m_glyphs->wrap(notice, width - 106, 13);
-            for (int index = 0; index < lines.size(); ++index) {
-                text(lines.at(index), x + 53, noticeY + index * 18, 13);
-            }
-        }
+        // 状态行下方还要容纳 40 高的重试按钮和按钮间距。
+        drawDeviceNotice(noticeY, skipY - 85.);
+        const double retryY = statusY + std::max(26., 22. * textScale());
         if (music.canRegenerateLogin()) {
-            button("重新生成二维码", x + 53, y + 626, 260, 40, "music:qr", 15);
+            button("重新生成二维码", x + 53, retryY, 260, 40, "music:qr", 15);
         } else {
             const auto seconds = music.loginRetrySeconds();
             const auto label =
                 seconds > 0 ? "请等待 " + QString::number(seconds) + " 秒后重新生成" : "正在处理扫码登录…";
-            text(label, x + 53, y + 636, 15);
+            text(label, x + 53, retryY + 10, 15);
         }
     } else {
         if (m_contentSink) {
             m_contentSink->field("account", "手机号码（中国大陆）");
             m_contentSink->field("captcha", "短信验证码");
             m_contentSink->field("submit", "登录");
+        } else {
+            text("手机号码（中国大陆）", x + 53, stackedRows ? y + 292 : y + 278, 14);
+            text("短信验证码", x + 53, y + 391, 14);
+            text("按 ENTER 登录", x + 53, y + 532, 12);
         }
-        text("手机号码（中国大陆）", x + 53, stackedRows ? y + 292 : y + 278, 14);
-        text("短信验证码", x + 53, y + 391, 14);
-        text("按 ENTER 登录", x + 53, y + 532, 12);
+        drawDeviceNotice(y + 556., skipY - 41.);
     }
-    limited(music.loginStatus, x + 53, y + 600, 15, width - 106);
-    button("本轮跳过账号验证", x + 53, y + 709, 350, 45, "close-modal", 16);
+    limited(music.loginStatus, x + 53, statusY, 15, width - 106);
+    button("本轮跳过账号验证", x + 53, skipY, 350, 45, "close-modal", 16);
     text("凭据仅保存至本机钥匙串，不读取官方 App 的登录信息。", x + 53, y + 785, 11);
 }

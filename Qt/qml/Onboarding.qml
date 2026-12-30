@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Controls
 
 FocusScope {
     id: root
@@ -886,6 +885,12 @@ FocusScope {
                     name: "submit"
                     label: "登录"
                 }
+                Copy {
+                    visible: !!(body.loginData.deviceNotice || "")
+                    text: body.loginData.deviceNotice || ""
+                    color: tokens.textSecondary
+                    font.pixelSize: 13 * root.scaleText
+                }
             }
 
             Copy {
@@ -1128,7 +1133,7 @@ FocusScope {
             statusBadge: root.heroStatusBadge
         }
 
-        Flickable {
+        PanelFlickable {
             id: viewport
             objectName: "onboardingViewport"
             anchors.top: header.bottom
@@ -1139,11 +1144,8 @@ FocusScope {
             width: root.wide ? sheet.width * 0.48 : sheet.width
             contentWidth: width
             contentHeight: stage.height
-            flickableDirection: Flickable.VerticalFlick
-            boundsBehavior: Flickable.StopAtBounds
             clip: true
             interactive: true
-            Controls.ScrollBar.vertical: Controls.ScrollBar {}
 
             Item {
                 id: stage

@@ -61,13 +61,13 @@ RhineMusicDatabase (GUI)          RhinePlaybackService (helper)             Musi
 
 ### 2.2 IPC 协议
 
-- 协议版本由 [PlaybackConnection::ProtocolVersion](../../Qt/src/PlaybackConnection.h) 定义，当前为 6。
+- 协议版本由 [PlaybackConnection::ProtocolVersion](../../Qt/src/PlaybackConnection.h) 定义，启用排练室时为 10，其他构建为 7。
 - 帧格式为 compact JSON + `\n`；服务端和 GUI 端的读写缓冲上限均为 64 MiB，超限直接断开（`Qt/src/PlaybackService.cpp:148-177`、`Qt/src/PlaybackConnection.cpp:151-156`）。
 - 同步 `call` 默认 5 s 超时；异步 `request` 30 s，`host.request` 例外（`Qt/src/PlaybackConnection.h:18-20`、`Qt/src/PlaybackConnection.cpp:101-119`）。
 - 服务方法分四类：
   - 会话：`hello`、`attach`、`interface.ready`、`quit`、`show`、`host.request`
   - 宿主：`host.preference`、`setPreference`、`hasCredential`、`saveCredential`、`acceptCookies`、`logout`、`setProvider`、`setProviderVariant`、`mediaControl`、`mediaLoad`、`invalidateMetadata`、`clearCache`、`diagnostics`
-  - 播放：`player.play`、`enqueue`、`loadQueue`、`toggle`、`pause`、`seek`、`volume`、`next`、`remove`、`clear`、`stop`、`quality`、`mode`、`alternative`、`clearHistory`、`clearCaches`
+  - 播放：`player.play`、`enqueue`、`loadQueue`、`toggle`、`pause`、`seek`、`volume`、`next`、`remove`、`clear`、`stop`、`quality`、`mode`、`clearHistory`、`clearCaches`
   - 歌词：`lyrics.*`
 - 服务每次处理完命令后执行 `m_player.tick(...)`、`publish()`，再回 `{id, result, error}`（`Qt/src/PlaybackService.cpp:304-306`）。
 - `publish()` 只发送与上次快照不同的顶层字段（patch）；没有客户端时直接返回，不组装快照（`Qt/src/PlaybackService.cpp:180-222`）。
@@ -101,20 +101,20 @@ RhineMusicDatabase (GUI)          RhinePlaybackService (helper)             Musi
 - 有 `variants` 的来源按 variant 分槽保存凭据；退出只清理当前 variant，切换来源会恢复已保存的 variant 偏好。
 - 二维码/短信等登录流程由 descriptor `login.methods`、`flow.send/submit`、`pollIntervalMs/pollTimeoutMs` 描述，Qt 只负责渲染和调用对应 operation。旧扁平凭据通过 manifest `credentials.legacy` 迁移一次。
 
-### 3.2 音质与替代音源
+### 3.2 音质与试听
 
 - 偏好键 `quality` 保存插件自己的 quality id；可用档位、默认档位、标签、描述和徽章来自 descriptor `quality`。
 - 插件播放结果必须返回统一 `tier`（`auto/standard/hq/lossless/hires/master/original`），平台实际档位放在 `providerTier`，界面用它查描述和徽章。
 - `aliases` 用于兼容旧档位名；未知档位按来源默认值处理。
 - 试听由 `trial`/`preview` 表示；详情页和播放栏据此显示试听状态。
-- 是否支持替代音源、预检接口和官方客户端入口由 descriptor `capabilities`、`externalPlayback` 声明；core 不再按平台名改写音质或 `unblock` 参数。
+- 预检接口和官方客户端入口由 descriptor `capabilities`、`externalPlayback` 声明。
 
 ### 3.3 请求路径
 
 ```text
 MusicLibrary::play
   → MusicPlayer::play / prepare
-    → MusicApi::call('playback' | 'preview', {track, quality, alternative})
+    → MusicApi::call('playback' | 'preview', {track, quality})
       → Host::requestJson
         → MusicBridge worker.cjs（JSON-line IPC）
           → PluginRegistry
@@ -138,7 +138,6 @@ MusicLibrary::play
 `AudioPlayer::load` 按当前 provider 的 descriptor `media` 校验：
 
 - `media.hosts`：允许的播放 host（支持 `*.example.com`）。
-- `media.alternativeHosts`：仅在插件声明替代音源时允许的额外 host。
 - `media.allowHttp` / `media.schemePolicy`：是否允许 HTTP；默认只允许 HTTPS。
 - 本地/离线模式只接受本地文件；未知来源默认拒绝远程 URL。
 - 校验失败记录 `load-rejected` 诊断并返回 false，界面提示源地址不受支持；非法位置和原生播放器打开失败也会返回固定文案，遥测按原因区分且不携带原始 URL 或查询参数。
@@ -431,7 +430,6 @@ reset() → push() 首个缓冲 → open() → QAudioSink::start()
 | --- | --- | --- |
 | `provider` | 已安装或内置的 provider id | 当前来源 |
 | `quality` | 当前来源的 quality id | 请求/偏好音质 |
-| `alternate-source` | `on`/`off` | 插件声明替代音源时启用 |
 | `audio-output-policy` | `system`/`source` | 输出格式策略 |
 | `volume` | 0..1，默认 0.7 | 应用音量 |
 | `provider-variant-<id>` | 当前来源的 variant id | 插件版本/分支偏好 |

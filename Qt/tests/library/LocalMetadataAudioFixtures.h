@@ -3,8 +3,8 @@
 #include <QString>
 #include <QLatin1String>
 // Synthetic audio encoded once with FFmpeg; runtime tests only decode these embedded bytes.
-struct Issue241AudioFixture { const char *name; const char *base64; };
-static const Issue241AudioFixture kIssue241AudioFixtures[] = {
+struct LocalMetadataAudioFixture { const char *name; const char *base64; };
+static const LocalMetadataAudioFixture kLocalMetadataAudioFixtures[] = {
     {"rich24.flac",
      "ZkxhQwAAACIEAAQAAAAQAAASC7gDcAAALuCUOHIzrbV3vnBRH2044uUOBAACXwwAAABMYXZmNjMuMS4xMDELAAAAEgAAAFRJVExF"
      "PeaYn+ays+mVv+WknBkAAABBUlRJU1Q95p6X6Ze05rWL6K+V5LmQ5ZuiEgAAAEFMQlVNPea9ruaxkOS5i+mXtB4AAABBTEJVTUFS"
@@ -2037,9 +2037,9 @@ static const Issue241AudioFixture kIssue241AudioFixtures[] = {
      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
     },
 };
-inline QByteArray issue241Fixture(const QString &name)
+inline QByteArray localMetadataFixture(const QString &name)
 {
-    for (const auto &fixture : kIssue241AudioFixtures) {
+    for (const auto &fixture : kLocalMetadataAudioFixtures) {
         if (name == QLatin1String(fixture.name)) {
             return QByteArray::fromBase64(QByteArray(fixture.base64));
         }
