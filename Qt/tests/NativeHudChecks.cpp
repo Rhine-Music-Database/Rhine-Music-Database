@@ -17192,27 +17192,51 @@ static bool checkPartialManualOrder(const QString &root, const QJsonObject &cont
     manual.insert(2, manual.takeAt(601));
     original.setManualOrder(manual);
     const auto saved = original.sessionState();
+    MusicLibrary restored(&host, content);
     MusicLibrary editor(&host, content);
-    if (!restore(editor, saved)) {
+    if (!restore(restored, saved) || !restore(editor, saved)) {
         return false;
     }
+    QJsonArray firstRequest;
+    bool refreshed = false;
     host.fixture = [&](QString route, QJsonObject params) -> QJsonObject {
+        if (route.endsWith("/detail")) {
+            refreshed = true;
+            const QJsonArray page{collection, MusicData::slice(songs, 0, 48), ids};
+            return {{"body", QJsonObject{{"code", 200}, {"value", page}}}};
+        }
         if (!route.endsWith("/songs")) {
             return {{"body", QJsonObject{{"code", 404}}}};
         }
         const auto requested = params["args"].toArray().first().toArray();
+        if (firstRequest.isEmpty()) {
+            firstRequest = requested;
+        }
         const auto result = MusicData::ordered(requested, songs);
         return {{"body", QJsonObject{{"code", 200}, {"value", result}}}};
     };
     const auto clear = qScopeGuard([&] { host.fixture = {}; });
+    restored.playDirectory();
+    QElapsedTimer timer;
+    timer.start();
+    while (restored.player.queue.size() < 602 && timer.elapsed() < 2500) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    bool ok = (kind != "playlist" || refreshed) && firstRequest == QJsonArray{"602"} &&
+              restored.player.current["id"] == "602" &&
+              restored.player.queue.items() == manual;
+    if (!ok) {
+        qCritical() << "Partial play all lost manual order" << restored.player.current["id"]
+                    << restored.player.queue.size() << restored.player.queue.at(2)["id"] << firstRequest;
+    }
+    // 单独从同一个存档编辑，避免跟随播放时追加的页改变待测范围。
     auto visible = editor.directory->orderedSongs();
     visible.prepend(visible.takeAt(1));
     editor.setManualOrder(visible);
     manual.replace(1, track("2"));
     manual.replace(3, track("1"));
     editor.loadDirectoryPage();
-    QElapsedTimer timer;
-    timer.start();
+    timer.restart();
     while (editor.directoryLoading && timer.elapsed() < 2500) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     }
@@ -17220,9 +17244,9 @@ static bool checkPartialManualOrder(const QString &root, const QJsonObject &cont
         qCritical() << "Editing the visible rows dropped unloaded manual positions"
                     << visible.size() << editor.directory->songs.size()
                     << MusicData::slice(editor.directory->manualOrder, 0, 5);
-        return false;
+        ok = false;
     }
-    return true;
+    return ok;
 }
 
 static bool checkManualOrderDuplicates() {
@@ -17237,7 +17261,9 @@ static bool checkManualOrderDuplicates() {
     folder.updateSongs({a, b, second, b}, "manual", false, QJsonArray{"b", "a"});
     const bool added = folder.orderedSongs() == QJsonArray{b, a, second, b};
     folder.updateSongs(folder.songs, "manual", true);
-    if (!distinct || !removed || !added || folder.orderedSongs() != QJsonArray{b, second, a, b}) {
+    folder.ids = {"a", "b", "a", "b"};
+    if (!distinct || !removed || !added || folder.orderedSongs() != QJsonArray{b, second, a, b} ||
+        folder.manualPlaybackIds() != QJsonArray{"b", "a", "a", "b"}) {
         qCritical() << "Manual order duplicate rows: distinct, removed, added" << distinct << removed << added;
         return false;
     }

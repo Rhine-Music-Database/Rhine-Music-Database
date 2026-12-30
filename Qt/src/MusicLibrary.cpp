@@ -2250,6 +2250,10 @@ MusicLibrary::QueueSource MusicLibrary::directorySource() const {
     QueueSource source;
     if (directory) {
         source.items = directory->orderedSongs();
+        if (directory->sortField == "manual" && !directory->ids.isEmpty()) {
+            source.ids = directory->manualPlaybackIds();
+            return source;
+        }
         if (directory->sortField == "none") {
             if (directory->sortDescending) {
                 for (auto index = directory->ids.size(); index > 0; --index) {
@@ -2298,6 +2302,7 @@ void MusicLibrary::playDirectory(bool includeAllSongSources) {
 
 void MusicLibrary::playDirectoryItems(bool includeAllSongSources) {
     m_sourcePlayback.reset();
+    const auto request = ++m_collectionPlayGeneration;
     // 分页来源可能只有已加载歌曲的 ID，沿用资料库的待选请求，换列时自动取消。
     if (const int lane = archiveTrackLane(); lane > 0 && hasMore[lane] &&
         directory->cursor >= directory->ids.size()) {
@@ -2334,6 +2339,41 @@ void MusicLibrary::playDirectoryItems(bool includeAllSongSources) {
             return;
         }
         source.items = items;
+    }
+    if (directory && directory->sortField == "manual" && !source.ids.isEmpty() &&
+        (source.items.isEmpty() || source.items.first().toObject()["id"] != source.ids.first())) {
+        // 排在最前面的曲目可能不在详情快照内。只取起播曲，其余交给队列异步补齐。
+        const QJsonValue firstId = source.ids.first();
+        const auto account = validAccountSource(m_accountGeneration);
+        const auto selection = m_selectionGeneration;
+        const auto playback = player.playbackGeneration();
+        const auto folder = directory;
+        api.call(
+            "songs", {QJsonValue(QJsonArray{firstId})},
+            [this, folder, selection, playback, firstId, ids = source.ids](MusicReply reply) {
+                if (directory != folder || selection != m_selectionGeneration ||
+                    playback != player.playbackGeneration() || directory->sortField != "manual") {
+                    return;
+                }
+                auto latest = directorySource();
+                if (latest.ids != ids) {
+                    return;
+                }
+                const auto songs = reply.value.toArray();
+                const auto index = MusicData::indexOfId(songs, firstId.toString());
+                if (!reply.ok() || index < 0) {
+                    status = reply.ok() ? QStringLiteral("无法读取第一首歌，请刷新后重试") : reply.error;
+                    changed();
+                    return;
+                }
+                const auto first = songs.at(index).toObject();
+                if (latest.items.isEmpty() || latest.items.first().toObject()["id"] != firstId) {
+                    latest.items.prepend(first);
+                }
+                playDirectoryTrack(first, latest, true);
+            },
+            [this, account, request] { return account() && request == m_collectionPlayGeneration; });
+        return;
     }
     if (source.items.isEmpty()) {
         return;
