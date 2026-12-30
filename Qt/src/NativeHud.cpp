@@ -1292,17 +1292,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     if (frame["viewer"].toBool()) {
         drawLandscapePage(width);
     } else if (frame["mode"] == "boot") {
-        if (m_responsive.compact()) {
-            // 启动 HUD 沿用原动画，只将 1920 × 1080 画布完整缩放到实际窄舞台中央。
-            const double scale = actualStageWidth / 1920.;
-            save();
-            translate(0, (1080 - 1080 * scale) / 2);
-            this->scale(scale, scale);
-            boot(1920);
-            restore();
-        } else {
-            boot(width);
-        }
+        boot(actualStageWidth);
         drawStartupControls(actualStageWidth);
     } else {
         if (frame["mode"] == "archive" && !(lyricsMode && !m_music->player.current.isEmpty())) {
