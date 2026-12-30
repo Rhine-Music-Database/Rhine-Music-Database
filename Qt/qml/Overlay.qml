@@ -418,9 +418,10 @@ Item {
                     property string pressedLabel: ""
                     readonly property bool glassPressed: overlay.ios && overlay.compactLayout &&
                         rhine.state.glassCase === true && pressed && containsMouse &&
-                        pressedAction === modelData.action && !rhine.state.compactMenu
+                        pressedAction === modelData.action && pressedAction !== "mobile:menu-close"
                     onGlassPressedChanged: rhine.setCompactGlassPress(
-                        glassPressed ? hitItem.area : Qt.rect(0, 0, 0, 0), glassPressed ? pressedAction : "")
+                        glassPressed ? hitItem.area : Qt.rect(0, 0, 0, 0),
+                        glassPressed && !rhine.state.compactMenu ? pressedAction : "")
                     Component.onDestruction: {
                         if (glassPressed)
                             rhine.setCompactGlassPress(Qt.rect(0, 0, 0, 0), "");
@@ -745,8 +746,13 @@ Item {
             property var region: rhine.state[modelData]
             readonly property bool glassSeek: modelData === "seek" && rhine.state.glassPlayer === true
             readonly property bool showGlassSeekFocus: glassSeek && enabled && (containsMouse || pressed)
+            // iOS 提供当前这次播放的序号。即使下一行是同一首歌，也不能沿用上一次拖动。
+            readonly property var seekGeneration: modelData === "seek" ? rhine.state.seekGeneration : undefined
+            readonly property bool deferSeek: seekGeneration !== undefined
+            property bool previewing: false
             visible: !!region
-            enabled: visible && !rhine.state.closing
+            enabled: visible && !rhine.state.closing && (!deferSeek || Qt.application.state === Qt.ApplicationActive)
+            preventStealing: deferSeek
             hoverEnabled: glassSeek
             x: region ? region.x * overlay.stageScale : 0
             // 播放栏固定在窗口下沿，不随弹窗入场偏移。
@@ -759,11 +765,32 @@ Item {
                     rhine.setGlassSeekExpanded(showGlassSeekFocus);
                 }
             }
+            function updatePosition(x) {
+                if (previewing && width > 0)
+                    rhine.previewSeek(Math.max(0, Math.min(1, x / width)));
+                else if (!deferSeek)
+                    rhine.adjustPlayer(modelData, x, width);
+            }
+            function cancelPreview() {
+                if (previewing) {
+                    previewing = false;
+                    rhine.previewSeek(-1);
+                }
+            }
+            onSeekGenerationChanged: cancelPreview()
+            onEnabledChanged: if (!enabled) cancelPreview()
+            onCanceled: cancelPreview()
             onPressed: function (mouse) {
-                rhine.adjustPlayer(modelData, mouse.x, width);
+                previewing = deferSeek;
+                updatePosition(mouse.x);
             }
             onPositionChanged: function (mouse) {
-                if (pressed) {
+                if (pressed)
+                    updatePosition(mouse.x);
+            }
+            onReleased: function (mouse) {
+                if (previewing) {
+                    cancelPreview();
                     rhine.adjustPlayer(modelData, mouse.x, width);
                 }
             }

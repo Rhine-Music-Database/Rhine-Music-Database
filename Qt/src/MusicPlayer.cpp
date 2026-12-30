@@ -596,12 +596,16 @@ void MusicPlayer::publishAppleQueue() {
     const auto generation = m_generation;
     const auto single = pauseAfterCurrentTrack;
     const auto queueMode = single ? QStringLiteral("off") : mode;
-    auto encoded = QtConcurrent::run([items = queue.items(), single, id = current.value("id")] {
+    auto encoded = QtConcurrent::run([items = queue.items(), single, selected = queue.index()] {
         QJsonArray tracks;
-        for (const auto &value : items) {
-            const auto song = value.toObject();
-            if (song["provider"] == "apple" && song["kind"] == "song" && (!single || song["id"] == id)) {
-                tracks.append(QJsonObject{{"id", song["id"]}, {"libraryId", song["libraryId"]}});
+        for (int row = 0; row < items.size(); ++row) {
+            const auto song = items.at(row).toObject();
+            if (song["provider"] == "apple" && song["kind"] == "song" && (!single || row == selected)) {
+                QJsonObject entry{{"id", song["id"]}, {"libraryId", song["libraryId"]}};
+                if (row == selected) {
+                    entry["current"] = true;
+                }
+                tracks.append(entry);
             }
         }
         return QJsonDocument(tracks).toJson(QJsonDocument::Compact);
@@ -1259,15 +1263,15 @@ void MusicPlayer::applyMediaState(const QJsonObject &update) {
     const auto previous = state;
 #ifdef RHINE_MUSICKIT
     m_lyricSampleAge.start();
-    // MusicKit already started this entry. Adopt it without issuing play() or
-    // treating the outgoing song as a second end-of-track event.
     const auto nativeID = update["musicKitTrack"].toString();
-    if (!loading && !failed && !current.isEmpty() && !nativeID.isEmpty() && nativeID != current["id"].toString()) {
-        // A mode or queue edit may have invalidated the staged index between
-        // MusicKit changing entries and the next Qt poll.
-        if (queue.at(m_appleNextIndex)["id"].toString() != nativeID) {
-            m_appleNextIndex = queue.indexOfId(nativeID);
-        }
+    const bool changedEntry = previous.contains("musicKitAdvance") &&
+                              update["musicKitAdvance"].toInteger() > previous["musicKitAdvance"].toInteger();
+    if (!loading && !failed && !current.isEmpty() && !nativeID.isEmpty() &&
+        (nativeID != current["id"].toString() || changedEntry)) {
+        // MusicKit 已起播。相邻两行可指向同一首歌，优先按当前顺序接管，不再次调用 play()。
+        const auto expected = queue.nextIndex(mode);
+        m_appleNextIndex =
+            queue.at(expected)["id"].toString() == nativeID ? expected : queue.indexOfId(nativeID);
         if (m_appleNextIndex >= 0) {
             commitAppleTransition();
         } else if (pauseAfterCurrentTrack || !next(1, true)) {

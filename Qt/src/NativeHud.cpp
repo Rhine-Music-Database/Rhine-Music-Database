@@ -594,6 +594,9 @@ QJsonObject NativeHud::state() const {
         return result;
     }
     auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+#ifdef Q_OS_IOS
+    result["seekGeneration"] = qint64(m_music->player.playbackGeneration());
+#endif
     if (m_responsive.compact() && !desktopSettingsOpen() && !spotlightSearchOpen()) {
         if (m_responsive.showsSongPage()) {
             result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
@@ -1616,11 +1619,6 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             }
         }
         mobile["queueCanReorder"] = !player.queue.isLoading() && currentQueueIndex() == player.queue.index();
-#if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
-        if (PlaybackCapabilities::configured().automaticTransition) {
-            mobile["queueTransition"] = m_host->preference("apple-smart-transition") != "off";
-        }
-#endif
     }
     mobile["playerQueueCount"] = player.queue.size();
     if (frame["mode"] == "detail" || lyricsMode || inlineQueue()) {

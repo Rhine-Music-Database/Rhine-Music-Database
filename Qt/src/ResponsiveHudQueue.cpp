@@ -108,12 +108,14 @@ double ResponsiveHudLayout::queueModes(ResponsiveHudCanvas &c, const QJsonObject
     const auto palette = s["queueModeColors"].toObject();
     const auto selectedFill = palette["fill"].toArray();
     const auto selectedInk = palette["ink"].toArray();
-    const auto pill = [&](int column, const QString &symbol, const QString &icon, const QString &action,
-                          const QString &label, bool selected) {
+    const int current = modeIndex(m_queue.mode);
+    for (int column = 0; column < int(std::size(PlaybackModes)); ++column) {
+        const auto &mode = PlaybackModes[column];
+        const bool selected = column == current;
+        const auto action = QStringLiteral("player:mode:") + mode.key;
         const double x = QueueInset + pillWidth * .5 + column * (pillWidth + QueueGap);
-        const double press = !action.isEmpty() && action == s["pressedSongAction"].toString()
-                                 ? std::clamp(s["songPress"].toDouble(), 0., 1.)
-                                 : 0.;
+        const double press =
+            action == s["pressedSongAction"].toString() ? std::clamp(s["songPress"].toDouble(), 0., 1.) : 0.;
         const double zoom = 1. + (m_reduced ? 0. : press * .05);
         c.save();
         c.translate(x, modeY);
@@ -123,45 +125,17 @@ double ResponsiveHudLayout::queueModes(ResponsiveHudCanvas &c, const QJsonObject
         c.roundedFill({-pillWidth * .5, -pillHeight * .5, pillWidth, pillHeight}, pillHeight * .5, face);
         const auto contrast =
             c.ink[0].toDouble() >= .5 ? QJsonArray{0., 0., 0., .62} : QJsonArray{1., 1., 1., .95};
-        const auto tint = tinted     ? selectedInk
-                          : selected ? contrast
-                                     : queueTint(c.ink, action.isEmpty() ? (column == 2 ? .55 : .10) : 1.);
-        if (column == 3) {
-            c.ellipseOutline({-10., -5.5, 11., 11.}, tint, 2.2);
-            c.ellipseOutline({-.8, -4.5, 9., 9.}, tint, 4.6);
-        } else if (c.appleGlass()) {
-            c.symbol(symbol, 0., 0., column == 2 ? 15.5 : 15., "bold", tint);
-        } else if (column == 2) {
-            c.centered("∞", 0., 0., 24., "demibold", tint);
+        const auto activeInk = tinted ? selectedInk : contrast;
+        const auto tint = selected ? activeInk : c.ink;
+        if (c.appleGlass()) {
+            c.symbol(mode.symbol, 0., 0., 15., "bold", tint);
         } else {
-            c.icon(icon, -11., -11., 22., tint);
+            c.icon(QStringLiteral("mode-") + mode.key, -11., -11., 22., tint);
         }
         c.restore();
+        const auto label = QString::fromUtf8(mode.title) + (selected ? "，已选择" : "");
         c.hit({x - pillWidth * .5, modeY - touch * .5, pillWidth, touch}, action, label);
-    };
-    const auto &mode = m_queue.mode;
-    const bool shuffle = mode == "shuffle";
-    const bool one = mode == "one";
-    const bool repeat = mode == "all";
-    pill(0, "shuffle", "mode-shuffle", shuffle ? "player:mode:off" : "player:mode:shuffle",
-         shuffle ? "关闭随机播放" : "随机播放", shuffle);
-    pill(1, one ? "repeat.1" : "repeat", one ? "mode-one" : "mode-all",
-         one      ? "player:mode:off"
-         : repeat ? "player:mode:one"
-                  : "player:mode:all",
-         one      ? "关闭单曲循环"
-         : repeat ? "切换为单曲循环"
-                  : "列表循环",
-         repeat || one);
-    // 当前播放源没有接续推荐接口，不把无限播放误接到列表循环。
-    pill(2, "infinity", {}, {}, {}, false);
-    const auto transition = s["queueTransition"];
-    const bool on = transition.toBool();
-    pill(3, {}, {},
-         !transition.isBool() ? QString()
-         : on                 ? "setting:apple-smart-transition:off"
-                              : "setting:apple-smart-transition:on",
-         on ? "关闭智能过渡" : "开启智能过渡", on);
+    }
     // 标题首行字形距裁剪区顶端约 6.75 pt，按字形上沿计算按钮下方的留白。
     return modeY + pillHeight * .5 + QueueInset - 6.75;
 }
@@ -231,7 +205,7 @@ double ResponsiveHudLayout::upcomingQueue(ResponsiveHudCanvas &c, const QJsonObj
         c.save();
         if (lifted) {
             CollectionDetailCard::appendLift(c.commands, {16., y, 361., row}, drag, c.ink[0].toDouble() > .5,
-                                             c.glass());
+                                             c.glass(), CollectionDetailCard::LiftBackground::Page);
         } else if (fading) {
             c.alpha(std::clamp((c.contentBottom - y) / 68., .14, 1.));
         }

@@ -585,10 +585,12 @@ Item {
         property real originY: 0
         property bool moved: false
         property string tapAction: ""
+        property rect tapBounds: Qt.rect(0, 0, 0, 0)
         // 页头优先接收下拉手势，也要传递与普通按钮一致的按压和取消状态。
         readonly property bool glassPressed: root.stage.ios && root.backend.state.glassCase === true &&
             pressed && !moved && tapAction !== ""
-        onGlassPressedChanged: root.backend.setCompactGlassPress(Qt.rect(0, 0, 0, 0), glassPressed ? tapAction : "")
+        onGlassPressedChanged: root.backend.setCompactGlassPress(
+            glassPressed ? tapBounds : Qt.rect(0, 0, 0, 0), glassPressed ? tapAction : "")
         onPressed: function (mouse) {
             root.backend.stopCompactFlick();
             originY = mouse.y;
@@ -600,6 +602,7 @@ Item {
             for (let index = root.backend.hits.length - 1; index >= 0; --index) {
                 const hit = root.backend.hits[index];
                 if (px >= hit.x && px <= hit.x + hit.width && py >= hit.y && py <= hit.y + hit.height) {
+                    tapBounds = Qt.rect(hit.x, hit.y, hit.width, hit.height);
                     tapAction = hit.action;
                     break;
                 }

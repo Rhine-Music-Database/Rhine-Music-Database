@@ -46,7 +46,6 @@
 - (void)openPlayer;
 - (void)togglePlayback;
 - (void)nextTrack;
-- (void)openQueue;
 @end
 
 @implementation RhineHudTabDelegate
@@ -81,11 +80,6 @@
 - (void)nextTrack {
     if (navigate) {
         navigate(QStringLiteral("player:next"));
-    }
-}
-- (void)openQueue {
-    if (navigate) {
-        navigate(QStringLiteral("player:open"));
     }
 }
 @end
@@ -130,7 +124,6 @@ API_AVAILABLE(ios(26.0))
     UIButton *_play;
     NSString *_playSymbol;
     UIButton *_next;
-    UIButton *_queue;
     UIImageView *_artwork;
     UILabel *_title;
     UILabel *_subtitle;
@@ -182,12 +175,7 @@ API_AVAILABLE(ios(26.0))
     [_next addTarget:delegate action:@selector(nextTrack) forControlEvents:UIControlEventTouchUpInside];
     [_next setImage:[UIImage systemImageNamed:@"forward.end.fill"] forState:UIControlStateNormal];
     _next.accessibilityLabel = @"下一首";
-    _queue = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_queue addTarget:delegate action:@selector(openQueue) forControlEvents:UIControlEventTouchUpInside];
-    [_queue setImage:[UIImage systemImageNamed:@"list.bullet"] forState:UIControlStateNormal];
-    _queue.accessibilityLabel = @"播放队列";
-    _queue.tintColor = UIColor.labelColor;
-    for (UIButton *button in @[ _details, _play, _next, _queue ]) {
+    for (UIButton *button in @[ _details, _play, _next ]) {
         [button addTarget:self
                       action:@selector(pressControl:)
             forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
@@ -230,7 +218,7 @@ API_AVAILABLE(ios(26.0))
     details.translatesAutoresizingMaskIntoConstraints = NO;
     [_details addSubview:details];
 
-    auto *controls = [[UIStackView alloc] initWithArrangedSubviews:@[ _details, _play, _next, _queue ]];
+    auto *controls = [[UIStackView alloc] initWithArrangedSubviews:@[ _details, _play, _next ]];
     controls.alignment = UIStackViewAlignmentFill;
     controls.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:controls];
@@ -247,7 +235,6 @@ API_AVAILABLE(ios(26.0))
         [_artwork.heightAnchor constraintEqualToAnchor:_artwork.widthAnchor],
         [_play.widthAnchor constraintEqualToConstant:44.],
         [_next.widthAnchor constraintEqualToConstant:44.],
-        [_queue.widthAnchor constraintEqualToConstant:44.],
     ]];
     return self;
 }
@@ -616,20 +603,20 @@ void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduce
     auto *glass = (UIVisualEffectView *)panel.glass;
     // 页面交叉淡化时保留完整材质，透明度只在外层视图应用一次。
     const double opacity = surface.fadeAsGroup ? 1. : surface.opacity;
-    // 资料库工具栏来回切换时共用同一个交互动画。换向只改变进度，
-    // 避免在同一拍为每枚胶囊拆除和重建 UIKit 材质树。
     const bool visible = opacity > 0.;
-    if (reduced && panel.effectAnimator) {
-        [panel.effectAnimator stopAnimation:YES];
-        panel.effectAnimator = nil;
-        // 中途打开减弱动态效果时，明确落到静态端点。
-        glass.effect = visible ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular] : nil;
-    }
-    if (!panel.effectAnimator && (reduced || !visible || opacity >= 1.)) {
-        if (visible && !glass.effect) {
-            glass.effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+    if (reduced || !visible || opacity >= 1.) {
+        // 暂停在淡出起点时，屏幕上仍有玻璃，但 UIKit 的目标 effect 已是 nil。
+        // 锁屏会移除动画的呈现状态，因此到达端点时必须落到真实的静态材质。
+        const bool finishing = panel.effectAnimator != nil;
+        if (finishing) {
+            [panel.effectAnimator stopAnimation:YES];
+            panel.effectAnimator = nil;
+        }
+        if (finishing || visible != (glass.effect != nil)) {
+            glass.effect = visible ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular] : nil;
         }
     } else {
+        // 仅在转场途中复用动画，手势换向只需改变进度。
         if (!panel.effectAnimator) {
             panel.effectStartsVisible = glass.effect != nil;
             UIVisualEffect *destination = panel.effectStartsVisible

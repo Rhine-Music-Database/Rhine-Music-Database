@@ -186,7 +186,7 @@ class ResponsiveHudLayout {
     double m_settingsTouchSize = 44.;
     bool m_compact = false;
     bool m_appleGlass = false;
-    enum class Menu { None, Song, Mode, Quality, Queue };
+    enum class Menu { None, Song, Lyrics, Mode, Quality, Queue };
     static constexpr double MenuDuration = .16;
     static constexpr double PlaybackListTop = 120.;
     static constexpr double QueueRow = 68.;
@@ -204,6 +204,18 @@ class ResponsiveHudLayout {
     void setMenu(Menu menu);
     void drawMenu(ResponsiveHudCanvas &c, const QJsonObject &source, bool queuePage);
     void actionMenu(ResponsiveHudCanvas &c, bool queuePage, const QJsonObject &source);
+    struct PlaybackMode {
+        const char *key;
+        const char *title;
+        const char *symbol;
+    };
+    static constexpr PlaybackMode PlaybackModes[] = {
+        {"off", "顺序播放", "list.number"},
+        {"all", "列表循环", "repeat"},
+        {"one", "单曲循环", "repeat.1"},
+        {"shuffle", "随机播放", "shuffle"},
+    };
+    static int modeIndex(const QString &mode);
     static QString modeLabel(const QString &mode);
     static constexpr double SavedCompactTop = 174.;
     static constexpr double SavedHeaderTravel = 80.;
@@ -338,7 +350,6 @@ class ResponsiveHudLayout {
     SongLayout m_songLayout;
     void player(ResponsiveHudCanvas &c, bool immersive, const QString &active, double seekFocus,
                 bool nativeTabs, bool discoverAvailable = true);
-    void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
     static QString trackCounter(int index, int total);
     double archiveListTop(bool appleGlass = false) const;

@@ -382,15 +382,17 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         const double touch = std::max(48., m_settingsTouchSize);
         const auto navigation = [&](double x, const QString &icon, const QString &action,
                                     const QString &label) {
-            const double focus =
-                source["pressedSongAction"].toString() == action ? source["songPress"].toDouble() : 0.;
-            const double size = 40. * (1. + (m_reduced ? 0. : focus * .04));
-            auto tint = c.ink;
-            tint[3] = (c.glass() ? .095 : .055) + focus * .12;
-            c.roundedFill({x - size / 2., centerY - size / 2., size, size}, size / 2., tint);
             if (c.appleGlass()) {
+                c.beginGlassSurface({x - 20., centerY - 20., 40., 40.}, 20.);
                 c.symbol(icon == "back" ? "chevron.left" : "ellipsis", x, centerY, 17., "semibold", c.ink);
+                c.endGlassSurface();
             } else {
+                const double focus =
+                    source["pressedSongAction"].toString() == action ? source["songPress"].toDouble() : 0.;
+                const double size = 40. * (1. + (m_reduced ? 0. : focus * .04));
+                auto tint = c.ink;
+                tint[3] = (c.glass() ? .095 : .055) + focus * .12;
+                c.roundedFill({x - size / 2., centerY - size / 2., size, size}, size / 2., tint);
                 c.icon(icon, x - 12., centerY - 12., 24.);
             }
             c.hit({x - touch / 2., centerY - touch / 2., touch, touch}, action, label);
@@ -876,12 +878,12 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         }
         const QString subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist;
         if (m_player.title.isEmpty()) {
-            c.text("未在播放", 75., miniTop + 18., 13.5, 154., "demibold", {.94, .96, .99, .86});
+            c.text("未在播放", 75., miniTop + 18., 13.5, 198., "demibold", {.94, .96, .99, .86});
         } else if (subtitle.isEmpty()) {
-            c.text(m_player.title, 75., miniTop + 18., 13.5, 154., "demibold", {.97, .98, 1., 1.});
+            c.text(m_player.title, 75., miniTop + 18., 13.5, 198., "demibold", {.97, .98, 1., 1.});
         } else {
-            c.text(m_player.title, 75., miniTop + 10., 13.5, 154., "demibold", {.97, .98, 1., 1.});
-            c.text(subtitle, 75., miniTop + 29., 10.5, 154., "regular", {.84, .89, .96, .68});
+            c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
+            c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
         }
         const bool controlsEnabled = m_player.hasTrack || !m_player.title.isEmpty();
         const HudGlassTabBar tabBarState{
@@ -896,7 +898,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         const double playAlpha =
             (controlsEnabled ? .96 : .42) * pose.opacity * std::max(pose.pauseMix, 1. - pose.pauseMix);
         c.save();
-        c.translate(259., miniTop + 26.);
+        c.translate(303., miniTop + 26.);
         if (pose.scale != 1.) {
             c.commands.append(QJsonArray{"scale", pose.scale, pose.scale});
         }
@@ -904,14 +906,12 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
                  {.97, .98, 1., playAlpha});
         c.restore();
         const double nextAlpha = controlsEnabled ? .94 : .42;
-        c.symbol("forward.end.fill", 303., miniTop + 26., 17., "medium", {.97, .98, 1., nextAlpha});
-        c.symbol("list.bullet", 347., miniTop + 26., 17., "medium", {.97, .98, 1., .94});
+        c.symbol("forward.end.fill", 347., miniTop + 26., 17., "medium", {.97, .98, 1., nextAlpha});
         c.endGlassSurface();
 
-        c.hit({marginX, miniTop, 217., GlassMiniHeight}, "player:detail", "打开当前歌曲播放页面");
-        c.hit({237., miniTop + 4., 44., 44.}, "player:toggle", m_player.playing ? "暂停" : "播放");
-        c.hit({281., miniTop + 4., 44., 44.}, "player:next", "下一首");
-        c.hit({325., miniTop + 4., 44., 44.}, "player:open", "播放队列");
+        c.hit({marginX, miniTop, 281. - marginX, GlassMiniHeight}, "player:detail", "打开当前歌曲播放页面");
+        c.hit({281., miniTop + 4., 44., 44.}, "player:toggle", m_player.playing ? "暂停" : "播放");
+        c.hit({325., miniTop + 4., 44., 44.}, "player:next", "下一首");
 
         c.beginGlassSurface(tabRect, GlassTabHeight / 2.);
         constexpr double innerLeft = marginX + 4.;
@@ -1009,16 +1009,14 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         } else {
             c.border({20, top + 15, 34, 34}, c.line);
         }
-        c.text(m_player.title.isEmpty() ? "等待音轨" : m_player.title, 65, top + 13, 13, 158, "demibold");
-        c.text(m_player.loading || m_player.failed ? m_player.status : m_player.artist, 65, top + 35, 10, 158,
+        c.text(m_player.title.isEmpty() ? "等待音轨" : m_player.title, 65, top + 13, 13, 202, "demibold");
+        c.text(m_player.loading || m_player.failed ? m_player.status : m_player.artist, 65, top + 35, 10, 202,
                "regular", c.muted);
-        c.hit({18, top + 8, 208, 48}, "player:detail", "打开当前歌曲播放页面");
-        PlayerBar::appendPlayButton(c.commands, m_player, {251, top + 34}, 40, c.ink, c.paper);
-        c.hit({229, top + 12, 44, 44}, "player:toggle", m_player.playing ? "暂停" : "播放");
-        c.icon("next", 291, top + 24, 20);
-        c.hit({279, top + 12, 44, 44}, "player:next", "下一首");
-        c.icon("queue", 341, top + 24, 20);
-        c.hit({329, top + 12, 44, 44}, "player:open", "播放队列");
+        c.hit({18, top + 8, 249, 48}, "player:detail", "打开当前歌曲播放页面");
+        PlayerBar::appendPlayButton(c.commands, m_player, {295, top + 34}, 40, c.ink, c.paper);
+        c.hit({273, top + 12, 44, 44}, "player:toggle", m_player.playing ? "暂停" : "播放");
+        c.icon("next", 341, top + 24, 20);
+        c.hit({329, top + 12, 44, 44}, "player:next", "下一首");
         const double nav = top + 67, cellWidth = 393. / routesNav.size();
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         if (!c.glass()) {
@@ -1314,6 +1312,10 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     if (action.startsWith("music:collection:")) {
         m_savedOverview = false;
     }
+    if (action == "mobile:lyrics-options") {
+        setMenu(Menu::Lyrics);
+        return true;
+    }
     if (action == "mobile:song-options" || action == "mobile:queue-modes" ||
         action == "mobile:queue-options" || action == "mobile:quality") {
         const Menu next = action == "mobile:song-options"    ? Menu::Song
@@ -1346,7 +1348,7 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     if (m_menu != Menu::None &&
         (action == "viewer" || action.startsWith("music:") || action.startsWith("tab:") ||
          action.startsWith("quality:set:") || action.startsWith("player:mode:") || action == "player:clear" ||
-         action.startsWith("player:lyrics-source:"))) {
+         action == "player:lyrics-sources" || action.startsWith("player:lyrics-source:"))) {
         setMenu(Menu::None);
     }
     if (action == "player:lyrics-follow" && !m_followLyrics) {

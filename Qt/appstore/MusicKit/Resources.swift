@@ -5,14 +5,24 @@ typealias Object = [String: Any]
 struct QueueTrack: Codable, Equatable {
     let id: String
     let libraryId: String?
+    var current: Bool?
 
     // 每次换曲只补足接下来的三首，避免连续向还未落定的系统队尾追加。
     static let lookahead = 3
 
     // Order the desired queue starting at the anchor track. When wrap is enabled,
     // tracks preceding the anchor follow the tail so loop-all avoids a full rebuild.
-    static func upcoming(_ tracks: [Self], from anchor: String, wrap: Bool) -> [Self] {
-        guard let index = tracks.firstIndex(where: { $0.id == anchor }) else { return [] }
+    static func upcoming(_ tracks: [Self], from anchor: String, wrap: Bool, currentIndex: Int = 0) -> [Self] {
+        let index: Int
+        if let selected = tracks.firstIndex(where: { $0.current == true }) {
+            // 从实际选中行反推已安装队列的起点。重复的歌曲 ID 不能用作行号。
+            guard tracks.indices.contains(currentIndex), wrap || selected >= currentIndex else { return [] }
+            index = (selected - currentIndex + tracks.count) % tracks.count
+            guard tracks[index].id == anchor else { return [] }
+        } else {
+            guard let first = tracks.firstIndex(where: { $0.id == anchor }) else { return [] }
+            index = first
+        }
         let after = Array(tracks[index...])
         return wrap ? after + Array(tracks[..<index]) : after
     }

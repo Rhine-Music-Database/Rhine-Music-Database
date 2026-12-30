@@ -197,7 +197,112 @@ void checkNaturalPlaybackOrder(Host &host, const QString &path, const auto &chec
     player.setMode("off");
     check(player.queue.items() == savedOrder && player.current == last,
           "legacy sessions without the original order retain their saved queue");
+
+    // 用户可以将正在播放的歌曲再次排到下一首。两行的歌曲身份相同，队列位置不同。
+    player.play(first, original);
+    check(player.enqueue(first, true), "queue the current track again");
+    const QJsonArray twice{first, first, last};
+    player.setMode("shuffle");
+    check(player.queue.size() == 3 && player.queue.current() == first && player.queue.index() == 0,
+          "shuffle keeps the queued copy of the playing song");
+    player.setMode("off");
+    check(player.queue.items() == twice, "leaving shuffle restores both occurrences");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.current == first && player.queue.index() == 1,
+          "natural completion advances to the second occurrence of the same song");
+    player.setMode("shuffle");
+    const auto repeatedSession = player.sessionState();
+    player.restoreSessionState(repeatedSession);
+    player.setMode("off");
+    check(player.queue.items() == twice && player.queue.index() == 1,
+          "restoring a shuffled session keeps the second occurrence selected after unshuffle");
+    player.setPaused(false);
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.current == last && player.queue.index() == 2,
+          "playback continues past the restored copy without an extra repeat");
     player.stop();
+}
+
+void checkRepeatedQueueEntries(MusicApi &api, const auto &check) {
+    PlaybackQueue queue(&api);
+    const auto a = song("a");
+    const auto b = song("b");
+    const auto c = song("c");
+    const QJsonArray repeated{a, a, b, c};
+    for (bool hydrate : {false, true}) {
+        queue.restore(repeated, 1, hydrate);
+        check(queue.items() == repeated && queue.index() == 1 && queue.nextIndex("off") == 2,
+              hydrate ? "hydrated restore keeps repeated rows and saved index"
+                      : "snapshot restore keeps repeated rows and saved index");
+    }
+    queue.replace({a, b, c}, a);
+    queue.enqueue(a, true);
+    queue.select(1);
+    queue.setShuffle(true);
+    queue.setShuffle(false);
+    check(queue.items() == repeated && queue.index() == 1,
+          "shuffle round trip retains the playing occurrence, even when it was not the first");
+
+    queue.setShuffle(true, false);
+    queue.restore({b, a, a, c}, 2, true, {}, false, {"alpha:a", "alpha:a", "alpha:b", "alpha:c"});
+    queue.setShuffle(false);
+    check(queue.items() == repeated && queue.index() == 1,
+          "legacy shuffle orders with repeated string keys match occurrences in order");
+    queue.restore({a, b, a, c}, 2, false);
+    queue.setShuffle(true);
+    check(queue.enqueue(c, true), "insert after the second occurrence while shuffled");
+    queue.setShuffle(false);
+    check(queue.items() == QJsonArray{a, b, a, c} && queue.index() == 2,
+          "play-next while shuffled is relative to the selected occurrence");
+    queue.setShuffle(true);
+    const int earlier = queue.indexOfId("b");
+    check(earlier > 0 && queue.remove(earlier), "remove an upcoming track from a shuffled queue");
+    queue.setShuffle(false);
+    check(queue.items() == QJsonArray{a, a, c} && queue.index() == 1,
+          "removing a shuffled row keeps the selected duplicate in place");
+
+    // 同曲两行带不同的元数据。拖动时交换它们，关闭随机后按原来的行恢复。
+    auto other = a;
+    other["title"] = "second copy";
+    queue.setShuffle(true, false);
+    queue.restore({b, a, other, c}, 0, false, {}, false, {"alpha:b", "alpha:a", "alpha:a", "alpha:c"});
+    check(queue.moveUpcoming(2, 1) && queue.at(1) == other, "move queued copies independently");
+    queue.select(1);
+    queue.setShuffle(false);
+    check(queue.items() == QJsonArray{b, a, other, c} && queue.index() == 2,
+          "unshuffle restores the correct moved occurrence and metadata");
+
+    // 目录本身仍按歌曲去重，显式入队的重复项必须经得住后续批次重新发布。
+    queue.selectCollectionTrack("duplicates", {"a", "a", "b", "c"}, {a, b}, a, true);
+    check(queue.isLoading() && queue.size() == 2 && queue.enqueue(a, true),
+          "collection deduplication is separate from adding the current song again");
+    queue.select(1);
+    check(waitFor([&] { return !queue.isLoading(); }) && queue.size() == 4 && queue.index() == 1 &&
+              queue.at(0) == a && queue.at(1) == a && queue.at(2) == b && queue.at(3)["id"] == "c",
+          "metadata completion preserves an inserted copy and the selected occurrence");
+    queue.setShuffle(true);
+    queue.selectCollectionTrack("batch", {"a", "b", "c"}, {a, b}, a, true);
+    check(queue.isLoading() && queue.enqueueNext({a, b}), "insert the current song in a pending batch");
+    check(waitFor([&] { return !queue.isLoading(); }) && queue.size() == 4 && queue.index() == 0 &&
+              queue.at(1) == a && queue.at(2) == b && queue.at(3)["id"] == "c",
+          "deferred shuffle keeps the current song in the explicitly inserted batch");
+    queue.setShuffle(false);
+    queue.selectCollectionTrack("remove-copy", {"a", "b", "c"}, {a, b}, a, true);
+    check(queue.isLoading() && queue.enqueue(a) && queue.remove(2), "remove a pending copy from the tail");
+    check(waitFor([&] { return !queue.isLoading(); }) && queue.index() == 0 && queue.size() == 3 &&
+              queue.current() == a && queue.at(1) == b && queue.at(2)["id"] == "c",
+          "removing a pending copy leaves the original occurrence intact");
+    auto deferred = c;
+    deferred["deferred"] = true;
+    queue.restore({deferred, a, a, b}, 2, true);
+    check(waitFor([&] { return !queue.isLoading(); }) && queue.size() == 4 && queue.index() == 2 &&
+              queue.at(0)["id"] == "c" && queue.at(1) == a && queue.at(2) == a && queue.at(3) == b,
+          "resolving an earlier deferred row keeps the second copy selected");
+    auto deferredCopy = a;
+    deferredCopy["deferred"] = true;
+    queue.restore({deferredCopy, b, a, c}, 2, true);
+    check(!queue.isLoading() && queue.items() == QJsonArray{a, b, a, c} && queue.index() == 2,
+          "a deferred copy resolved from the saved song does not steal the selected row");
 }
 
 void checkPlaybackRecovery(const QString &path, const auto &check) {
@@ -998,6 +1103,7 @@ int main(int argc, char **argv) {
     refuse = false;
     hydrated.setShuffle(false);
 
+    checkRepeatedQueueEntries(api, check);
     checkPlaybackRecovery(directory.path(), check);
     checkLocalPlaybackDiagnostics(directory.path(), check);
     checkOnlineLoadDiagnostics(directory.path(), check);

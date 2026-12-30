@@ -46,6 +46,7 @@ class MusicPlayer : public QObject {
         return loading && !isPreparingPlayback();
     }
     void seek(double fraction);
+    quint64 playbackGeneration() const { return m_generation; }
     void volume(double value);
     bool next(int direction = 1, bool ended = false, bool paused = false);
     /// 本地退避 250ms 起翻倍至 4s，与服务端等待取较大值，再向上抖动。

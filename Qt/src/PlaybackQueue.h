@@ -5,7 +5,7 @@
 #include <QObject>
 #include <QSet>
 #include <QString>
-#include <QStringList>
+#include <optional>
 
 class MusicApi;
 
@@ -76,14 +76,16 @@ class PlaybackQueue : public QObject {
 
   private:
     void cancelLoad();
-    void loadTracks(const QJsonArray &ids, const QJsonArray &known, bool shuffleWhenLoaded = false);
+    void loadTracks(const QJsonArray &ids, const QJsonArray &known, bool shuffleWhenLoaded = false,
+                    std::optional<int> restoredOccurrence = std::nullopt);
     bool sameRequestScope() const;
-    void publish(const QJsonArray &values, const QString &selectedKey);
+    void publish(const QJsonArray &values, const QString &selectedKey, int occurrence = 0);
     void publishResolved();
     void fetchNext();
     QJsonArray orderedResolved() const;
     void moveTo(int row);
-    void removeFromUnshuffledOrder(const QString &key, const QString &currentKey);
+    bool insertTracks(const QJsonArray &tracks, bool next);
+    int loadingRow(int row) const;
 
     MusicApi *m_api;
     QJsonArray m_items;
@@ -96,7 +98,8 @@ class PlaybackQueue : public QObject {
     QString m_collectionKey;
     bool m_collectionTemporary = false;
     QJsonArray m_collectionOrder;
-    QStringList m_orderBeforeShuffle;
+    // 旧存档使用歌曲身份。重复行额外记录在可见队列中的出现序号。
+    QJsonArray m_orderBeforeShuffle;
     QString m_selectedKey;
     int m_index = -1;
     quint64 m_generation = 0;

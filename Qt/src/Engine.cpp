@@ -1987,6 +1987,13 @@ void Engine::adjustPlayer(QString control, double x, double width) {
     }
     action("player:" + control + "-fraction:" + QString::number(std::clamp(x / width, 0., 1.), 'g', 16));
 }
+void Engine::previewSeek(double fraction) {
+    const auto preview = fraction >= 0. ? std::optional(std::min(fraction, 1.)) : std::nullopt;
+    if (app->hud.seekPreview != preview) {
+        app->hud.seekPreview = preview;
+        wake(WakeSource::HudInput);
+    }
+}
 void Engine::setRehearsalTransition(double sheet, double workspace) {
     app->hud.setRehearsalTransition(sheet, workspace);
     wake(false);

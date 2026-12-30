@@ -560,7 +560,8 @@ void appendSelectionMark(QJsonArray &commands, const QRectF &bounds, bool glass,
 }
 
 // 调用方在行的 save/restore 内绘制背板、阴影和整行缩放，封面与文字共用同一个变换。
-void appendLift(QJsonArray &commands, QRectF bounds, const Reorder &drag, bool dark, bool glass) {
+void appendLift(QJsonArray &commands, QRectF bounds, const Reorder &drag, bool dark, bool glass,
+                LiftBackground background) {
     const auto lift = drag.elevation;
     const auto center = bounds.center();
     const double scale = 1. + std::min(.025, 10. / bounds.width()) * lift;
@@ -574,9 +575,15 @@ void appendLift(QJsonArray &commands, QRectF bounds, const Reorder &drag, bool d
         commands.append(QJsonArray{"fill-path", HudUi::roundedRectPath(shadow, radius + spread),
                                    QJsonArray{0., 0., 0., (dark || glass ? .15 : .065) * lift}});
     }
+    const auto outline = HudUi::roundedRectPath(bounds, radius);
+    if (background == LiftBackground::Page) {
+        // 只清除浮起行下方的 HUD，避免相邻行透字，让下层的动态背景在拖动时保持连续。
+        commands.append(QJsonArray{"clear-path", outline});
+        return;
+    }
     const auto color = glass ? QJsonArray{.15, .21, .30, 1.}
                              : dark ? QJsonArray{.20, .245, .21, 1.} : QJsonArray{1., .995, .958, 1.};
-    commands.append(QJsonArray{"fill-path", HudUi::roundedRectPath(bounds, radius), color});
+    commands.append(QJsonArray{"fill-path", outline, color});
 }
 
 /** 缺图时用同一张矢量唱片替代空白方块，按封面实际尺寸绘制沟槽与中心标。 */

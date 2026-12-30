@@ -469,6 +469,7 @@ class NativeHud : public QObject {
     std::optional<QRectF> playerOverflowTrigger;
     std::optional<QPointF> playerOverflowPointer;
     std::optional<QRectF> playerSeekRect;
+    std::optional<double> seekPreview;
     std::optional<QRectF> playerVolumeRect;
 
   signals:

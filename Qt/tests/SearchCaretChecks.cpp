@@ -7,6 +7,7 @@
 #include <QQuickView>
 #include <QVariantList>
 #include <QVariantMap>
+#include <algorithm>
 
 namespace {
 int passedCount = 0;
@@ -50,6 +51,8 @@ public:
             {"searchListHeight", 220.},
             {"localMusic", false},
             {"closing", false},
+            {"commentsMode", false},
+            {"loginBusy", false},
             {"compactUnit", unit},
             {"compactInputVisible", compact},
             {"inputX", 58.0 * unit},
@@ -89,7 +92,26 @@ public:
         return {QVariantMap{{"x", 100.}, {"y", 540.}, {"width", 600.}, {"height", 180.},
                             {"action", "detail:copy"}, {"label", "Copy"}}};
     }
+    Q_INVOKABLE void setPlaylistNameBar(const QVariantList &) {}
+    Q_INVOKABLE void setPerformancePanelBounds(QRectF) {}
     Q_INVOKABLE void hoverPlayerOverflow(bool, double, double) {}
+    void showPlayer(int generation) {
+        m_state["modal"] = "";
+        m_state["seek"] = QVariantMap{{"x", 60.}, {"y", 730.}, {"width", 300.}, {"height", 40.}};
+        if (generation >= 0) {
+            m_state["seekGeneration"] = generation;
+        } else {
+            m_state.remove("seekGeneration");
+        }
+        emit stateChanged();
+    }
+    Q_INVOKABLE void adjustPlayer(QString control, double x, double width) {
+        actions.append(control);
+        lastFraction = std::clamp(x / width, 0., 1.);
+    }
+    Q_INVOKABLE void previewSeek(double fraction) { preview = fraction; }
+    double lastFraction = -1.;
+    double preview = -1.;
     Q_INVOKABLE void pointer(QString, double, double) {}
     Q_INVOKABLE void action(QString route) { actions.append(route); }
     Q_INVOKABLE void wheelInput(double, double, double, double) { actions.append("wheel"); }
@@ -113,6 +135,8 @@ signals:
     void stateChanged();
     void performanceChanged();
     void clearCredentials();
+    void impulseRequested();
+    void pluginPackageRequested();
 private:
     QVariantMap m_state;
     bool m_idle = false;
@@ -166,13 +190,63 @@ private:
     qreal m_controlsTop = 0.0;
 };
 
-bool checkLayout(const QString &overlayPath, bool compact) {
+bool checkPlayerGestures(FakeBackend &backend, QQuickView &view, const auto &send) {
+    bool ok = true;
+    backend.showPlayer(11);
+    QCoreApplication::processEvents();
+    backend.actions.clear();
+    send(QEvent::MouseButtonPress, {90., 750.});
+    for (int i = 1; i <= 12; ++i) {
+        send(QEvent::MouseMove, {90. + i * 15., 750.});
+    }
+    qInfo() << "Seek calls before release:" << backend.actions.count("seek");
+    ok &= check(backend.actions.isEmpty() && qFuzzyCompare(backend.preview, .7),
+                "Scrubbing previews the pointer position without seeking");
+    send(QEvent::MouseButtonRelease, {300., 750.});
+    ok &= check(backend.actions == QStringList{"seek"} && qFuzzyCompare(backend.lastFraction, .8) &&
+                    backend.preview < 0.,
+                "Releasing commits the final position once and drops the preview");
+    backend.actions.clear();
+    send(QEvent::MouseButtonPress, {135., 750.});
+    send(QEvent::MouseButtonRelease, {135., 750.});
+    ok &= check(backend.actions == QStringList{"seek"} && qFuzzyCompare(backend.lastFraction, .25),
+                "A tap performs a single seek");
+    backend.actions.clear();
+    send(QEvent::MouseButtonPress, {150., 750.});
+    send(QEvent::MouseMove, {440., 750.});
+    ok &= check(backend.actions.isEmpty() && backend.preview == 1., "Preview clamps outside the track");
+    if (auto *grabber = view.mouseGrabberItem()) {
+        grabber->ungrabMouse();
+    }
+    send(QEvent::MouseButtonRelease, {440., 750.});
+    ok &= check(backend.actions.isEmpty() && backend.preview < 0., "Cancelled seeks never reach playback");
+    backend.actions.clear();
+    send(QEvent::MouseButtonPress, {150., 750.});
+    backend.showPlayer(12);
+    send(QEvent::MouseMove, {280., 750.});
+    send(QEvent::MouseButtonRelease, {280., 750.});
+    ok &= check(backend.actions.isEmpty() && backend.preview < 0.,
+                "Changing playback entries cancels a drag even on another copy of the same song");
+    backend.showPlayer(-1);
+    backend.actions.clear();
+    send(QEvent::MouseButtonPress, {90., 750.});
+    send(QEvent::MouseMove, {180., 750.});
+    send(QEvent::MouseButtonRelease, {180., 750.});
+    ok &= check(backend.actions == QStringList{"seek", "seek"} && backend.preview < 0.,
+                "Desktop seek stays live without the iOS playback generation");
+    return ok;
+}
+
+bool checkLayout(const QString &overlayPath, bool compact, bool seek) {
     const int width = compact ? qRound(393.0 * 1080.0 / 852.0) : 1920;
     const int height = 1080;
     FakeBackend backend(compact);
     QQuickView view;
     view.engine()->rootContext()->setContextProperty("rhine", &backend);
     view.engine()->rootContext()->setContextProperty("rhineFontFamily", QStringLiteral("sans-serif"));
+    view.engine()->rootContext()->setContextProperty(
+        "profiler", QVariantMap{{"visible", false}, {"detailsEnabled", false}, {"headline", ""},
+                                {"recordingAction", ""}, {"recording", false}, {"sharesReports", false}});
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(width, height);
     view.setSource(QUrl::fromLocalFile(overlayPath));
@@ -183,6 +257,16 @@ bool checkLayout(const QString &overlayPath, bool compact) {
     view.show();
     view.requestActivate();
     QCoreApplication::processEvents();
+    const auto send = [&](QEvent::Type type, QPointF point) {
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, point, view.mapToGlobal(point.toPoint()), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(&view, &event);
+        QCoreApplication::processEvents();
+    };
+    if (seek) {
+        return checkPlayerGestures(backend, view, send);
+    }
     auto *input = view.rootObject()->findChild<QQuickItem *>("musicSearchInput");
     if (!check(input != nullptr, "Real search input exists")) {
         return false;
@@ -229,13 +313,6 @@ bool checkLayout(const QString &overlayPath, bool compact) {
                     qFuzzyCompare(input->height(), heightBefore),
                 "Renderer wake does not move or resize the search input");
     ok &= check(backend.state() == stateBefore, "Renderer wake leaves compact search geometry unchanged");
-    const auto send = [&](QEvent::Type type, QPointF point) {
-        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
-        const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
-        QMouseEvent event(type, point, view.mapToGlobal(point.toPoint()), button, buttons, Qt::NoModifier);
-        QCoreApplication::sendEvent(&view, &event);
-        QCoreApplication::processEvents();
-    };
     if (compact) {
         backend.setBrowseQuery({});
         QCoreApplication::processEvents();
@@ -292,10 +369,11 @@ int main(int argc, char **argv) {
     const QString overlayPath =
         argc > 1 ? QString::fromLocal8Bit(argv[1])
                  : QStringLiteral("Qt/qml/Overlay.qml");
-    const bool compact = checkLayout(overlayPath, true);
-    const bool desktop = checkLayout(overlayPath, false);
-    qInfo() << "Search caret compact:" << compact << "desktop:" << desktop;
-    qInfo() << "Search caret checks:" << passedCount << "passed," << failedCount << "failed";
-    return failedCount == 0 ? 0 : 1;
+    const bool seek = application.arguments().contains("--seek");
+    const bool compact = checkLayout(overlayPath, true, seek);
+    const bool wide = checkLayout(overlayPath, false, seek);
+    qInfo() << (seek ? "Seek gesture checks:" : "Search caret checks:") << passedCount << "passed,"
+            << failedCount << "failed";
+    return compact && wide && failedCount == 0 ? 0 : 1;
 }
 #include "SearchCaretChecks.moc"

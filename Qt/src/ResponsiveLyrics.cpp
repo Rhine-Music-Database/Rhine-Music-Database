@@ -188,13 +188,17 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
     return viewTop + m_lyricContentHeight + 80;
 }
 
-namespace {
-const QStringList modes{"off", "all", "one", "shuffle"};
-const QStringList modeNames{"顺序播放", "列表循环", "单曲循环", "随机播放"};
+int ResponsiveHudLayout::modeIndex(const QString &mode) {
+    for (int i = 0; i < int(std::size(PlaybackModes)); ++i) {
+        if (mode == PlaybackModes[i].key) {
+            return i;
+        }
+    }
+    return 0;
 }
 
 QString ResponsiveHudLayout::modeLabel(const QString &mode) {
-    return modeNames.value(modes.indexOf(mode), modeNames.first());
+    return QString::fromUtf8(PlaybackModes[modeIndex(mode)].title);
 }
 
 void ResponsiveHudLayout::setMenu(Menu menu) {
@@ -246,14 +250,18 @@ void ResponsiveHudLayout::drawMenu(ResponsiveHudCanvas &c, const QJsonObject &so
     c.save();
     c.alpha(visible);
     c.fill({0., 0., m_pageWidth, m_height}, {0., 0., 0., .17});
-    const bool fromTop = queuePage || m_menu == Menu::Mode || (m_menu == Menu::Song && !m_lyricsPage);
-    c.translate(0., (fromTop ? -8. : 8.) * (1. - visible));
-    if (m_menu == Menu::Song && m_lyricsPage) {
-        optionsSheet(c, source);
-    } else {
-        actionMenu(c, queuePage, source);
-    }
+    const double offset = (m_menu == Menu::Quality ? 8. : -8.) * (1. - visible);
+    c.translate(0., offset);
+    actionMenu(c, queuePage, source);
     c.restore();
+    if (c.appleGlass()) {
+        // 原生材质单独合成，跟随菜单的位移与透明度，避免图标先于底板出现。
+        auto &menu = c.glassSurfaces.last();
+        menu.fadeAsGroup = true;
+        menu.opacity = visible;
+        menu.offsetY = offset * c.unit;
+        menu.acceptsInput = !m_menuClosing && visible >= .5;
+    }
     if (m_menuClosing || visible < .5) {
         c.hits = {};
     }
@@ -262,6 +270,13 @@ void ResponsiveHudLayout::drawMenu(ResponsiveHudCanvas &c, const QJsonObject &so
 void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, const QJsonObject &source) {
     const bool inlineQueue = source["queueMode"].toBool();
     const bool localSummary = m_menu == Menu::Song && m_song && m_song->local;
+    const bool lyrics = m_menu == Menu::Lyrics;
+    const bool currentTrack = m_lyricsPage || source["selectedSongIsCurrent"].toBool();
+    const bool timed = currentTrack && !source["lyricDocument"].toObject()["lines"].toArray().isEmpty();
+    const bool cantonese = currentTrack && source["canSetCantonese"].toBool();
+    const auto provider = source["playingProvider"].toString(source["provider"].toString());
+    const bool canSelect = currentTrack && m_player.hasTrack && LyricsController::canSelectSource(provider);
+    const bool sourceHeading = lyrics && canSelect && provider == "apple";
     struct Entry {
         QString title;
         QString route;
@@ -274,11 +289,27 @@ void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, con
     double width = 244.;
     double left = 373. - width;
     if (m_menu == Menu::Mode) {
-        const auto &mode = queuePage ? m_queue.mode : m_player.mode;
-        static const QStringList symbols{"list.number", "repeat", "repeat.1", "shuffle"};
-        for (int i = 0; i < modes.size(); ++i) {
+        const int active = modeIndex(queuePage ? m_queue.mode : m_player.mode);
+        for (int i = 0; i < int(std::size(PlaybackModes)); ++i) {
+            const auto &mode = PlaybackModes[i];
             entries.append(
-                Entry{modeNames[i], "player:mode:" + modes[i], modeNames[i] == modeLabel(mode), symbols[i]});
+                Entry{mode.title, QStringLiteral("player:mode:") + mode.key, i == active, mode.symbol});
+        }
+    } else if (lyrics) {
+        width = 332.;
+        left = 373. - width;
+        if (sourceHeading) {
+            const auto selected = source["appleLyricSource"].toString("auto");
+            for (const auto &[id, name] : LyricsController::appleSources()) {
+                entries.append(Entry{name, "player:lyrics-source:" + id, selected == id});
+            }
+        } else if (canSelect) {
+            entries.append(Entry{"歌词来源", "player:lyrics-sources", false, "text.magnifyingglass"});
+        }
+        if (cantonese) {
+            entries.append(
+                Entry{source["cantoneseOverride"].toBool() ? "恢复本曲语言自动识别" : "本曲按粤语注音",
+                      "player:lyrics-cantonese"});
         }
     } else if (m_menu == Menu::Queue) {
         width = 303.;
@@ -293,8 +324,13 @@ void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, con
         for (const auto &option : m_quality.options) {
             entries.append(Entry{option.title, "quality:set:" + option.id, option.id == m_quality.selected});
         }
-    } else if (m_song) {
+    } else if (m_menu == Menu::Song) {
         entries.append(Entry{"播放模式", "mobile:queue-modes"});
+        if (timed || canSelect || cantonese) {
+            entries.append(Entry{"歌词设置", "mobile:lyrics-options"});
+        }
+    }
+    if (m_menu == Menu::Song && m_song) {
         if (inlineQueue && m_currentOffscreen) {
             entries.append(Entry{"定位当前播放位置", "mobile:locate-current", false, "scope"});
         }
@@ -338,7 +374,12 @@ void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, con
     const double detailSize = localSummary ? 12. : 13.;
     const int lines =
         heading.isEmpty() ? 0 : int(c.wrap(explanation, width - 32., detailSize, "regular").size());
-    const double header = heading.isEmpty() ? 0. : 41. + 18. * (localSummary ? std::min(4, lines) : lines);
+    double header = 0.;
+    if (lyrics) {
+        header = 48. + (timed ? 86. : 0.) + (sourceHeading ? 30. : 0.);
+    } else if (!heading.isEmpty()) {
+        header = 41. + 18. * (localSummary ? std::min(4, lines) : lines);
+    }
     const double room = m_height - BottomGestureInset - TopSafeInset;
     const int capacity = std::max(2, int((room - header - 12.) / row));
     const bool paged = entries.size() > capacity;
@@ -352,13 +393,47 @@ void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, con
     const double top =
         std::clamp(anchor, TopSafeInset, std::max(TopSafeInset, m_height - BottomGestureInset - height));
     const QRectF panel(left, top, width, height);
-    auto surface = c.surface;
-    surface[3] = 1.;
-    if (c.glass()) {
-        surface = {.12, .16, .21, .99};
+    if (c.appleGlass()) {
+        c.beginGlassSurface(panel, 24.);
+    } else {
+        auto surface = c.surface;
+        surface[3] = 1.;
+        if (c.glass()) {
+            surface = {.12, .16, .21, .99};
+        }
+        c.roundedFill(panel.adjusted(-.75, -.75, .75, .75), 19., c.line);
+        c.roundedFill(panel, 18., surface);
     }
-    c.roundedFill(panel.adjusted(-.75, -.75, .75, .75), 19., c.line);
-    c.roundedFill(panel, 18., surface);
+    if (lyrics) {
+        if (c.appleGlass()) {
+            c.symbol("chevron.left", left + 22., top + 27., 14., "semibold", c.ink);
+        } else {
+            c.icon("back", left + 13., top + 18., 20.);
+        }
+        c.text("歌词设置", left + 39., top + 18., 16., width - 55., "demibold");
+        c.hit({left, top + 4., width, 46.}, "mobile:song-options", "返回歌曲操作");
+        if (timed) {
+            const double offset = source["lyricOffsetMs"].toDouble();
+            QString value = QStringLiteral("0.0 s");
+            if (offset != 0.) {
+                value = (offset > 0. ? QStringLiteral("已提前 ") : QStringLiteral("已延后 ")) +
+                        QString::number(std::abs(offset) / 1000., 'f', 1) + " s";
+            }
+            const double y = top + 54.;
+            c.text("歌词偏移", left + 16., y, 14., 140., "demibold");
+            c.rightText(value, panel.right() - 16., y, 13., "regular", c.muted);
+            if (c.appleGlass()) {
+                c.fill({left + 126., y + 38., .6, 20.}, c.line);
+                c.fill({left + 245., y + 38., .6, 20.}, c.line);
+            }
+            c.button({left + 10., y + 26., 113., 44.}, "提前 0.2 s", "player:lyrics-earlier");
+            c.button({left + 129., y + 26., 113., 44.}, "延后 0.2 s", "player:lyrics-later");
+            c.button({left + 248., y + 26., 74., 44.}, "重置", "player:lyrics-reset");
+        }
+        if (sourceHeading) {
+            c.text("歌词来源", left + 16., top + header - 22., 14., width - 32., "demibold");
+        }
+    }
     if (!heading.isEmpty()) {
         c.text(heading, left + 16., top + 14., 15., width - 32., "demibold");
         c.paragraph(explanation, left + 16., top + 38., detailSize, width - 32., c.muted, "regular",
@@ -380,7 +455,8 @@ void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, con
             if (c.appleGlass()) {
                 c.symbol(item.symbol, left + 26., center, 15., "medium", color);
             } else {
-                c.icon("mode-" + modes[first + i], left + 16., center - 10., 20., color);
+                c.icon(QStringLiteral("mode-") + PlaybackModes[first + i].key, left + 16., center - 10., 20.,
+                       color);
             }
         }
         c.text(item.title, left + (mode ? 48. : 16.), center - 9., 16., width - (mode ? 90. : 58.),
@@ -389,83 +465,27 @@ void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, con
         if (item.route == "mobile:queue-modes") {
             const auto current = modeLabel(m_player.mode);
             c.rightText(current, panel.right() - 36., center - 8., 14., "regular", c.muted);
-            c.icon("chevron-right", panel.right() - 30., center - 8., 16., c.muted);
             label += "，" + current;
+        }
+        if (item.route == "mobile:queue-modes" || item.route == "mobile:lyrics-options") {
+            if (c.appleGlass()) {
+                c.symbol("chevron.right", panel.right() - 22., center, 12., "semibold", c.muted);
+            } else {
+                c.icon("chevron-right", panel.right() - 30., center - 8., 16., c.muted);
+            }
         } else if (item.selected) {
-            c.centered("✓", panel.right() - 25., center, 17., "demibold");
+            if (c.appleGlass()) {
+                c.symbol("checkmark", panel.right() - 25., center, 15., "semibold", c.ink);
+            } else {
+                c.centered("✓", panel.right() - 25., center, 17., "demibold");
+            }
             label += "，已选择";
         } else if (!mode && c.appleGlass() && !item.symbol.isEmpty()) {
             c.symbol(item.symbol, panel.right() - 26., center, 16., "regular", color);
         }
         c.hit({left, y, width, row}, item.route, label);
     }
-}
-
-/** 歌词页的“更多”保留原有歌词工具，页眉复用播放模式入口。 */
-void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source) {
-    const bool timed = m_lyricsPage && !source["lyricDocument"].toObject()["lines"].toArray().isEmpty();
-    const bool cantonese = m_lyricsPage && source["canSetCantonese"].toBool();
-    const auto provider = source["playingProvider"].toString(source["provider"].toString());
-    const bool canSelect = m_lyricsPage && m_player.hasTrack && LyricsController::canSelectSource(provider);
-    const bool apple = canSelect && provider == "apple";
-    const auto &sources = LyricsController::appleSources();
-    const auto rows = (sources.size() + 1) / 2;
-    double sheetHeight = 56. + (timed ? 92. : 0.) + (cantonese ? 60. : 0.);
-    if (canSelect) {
-        sheetHeight += apple ? 36. + rows * 52. : 60.;
-    }
-    sheetHeight = std::max(116., sheetHeight);
-    const double sheetTop = std::max(TopSafeInset, m_height - BottomGestureInset - sheetHeight);
-    c.hit({0., sheetTop, 393., m_height - sheetTop}, "noop", "歌词操作");
-    if (c.glass()) {
-        c.roundedFill({0, sheetTop, m_pageWidth, m_height - sheetTop + 24}, 24, c.surface);
-        c.roundedFill({178, sheetTop + 6, 37, 4}, 2, c.muted);
-    } else {
-        c.fill({0, sheetTop, m_pageWidth, m_height - sheetTop}, c.surface);
-        c.fill({20, sheetTop, 353, 1}, c.line);
-    }
-    c.icon("close", 340., sheetTop + 18., 20.);
-    c.hit({328., sheetTop + 6., 44., 44.}, "mobile:menu-close", "关闭歌词操作");
-    c.text("歌词操作", 20, sheetTop + 18, 18, 116, "demibold");
-    const auto mode = modeLabel(m_player.mode);
-    c.rightText("播放模式  " + mode, 296., sheetTop + 20., 14., "regular", c.ink);
-    c.icon("chevron-right", 300., sheetTop + 20., 16., c.muted);
-    c.hit({142., sheetTop + 6., 178., 44.}, "mobile:queue-modes", "播放模式，" + mode);
-    double y = sheetTop + 56;
-    if (timed) {
-        const double offset = source["lyricOffsetMs"].toDouble();
-        QString value = QStringLiteral("0.0 s");
-        if (offset != 0.) {
-            value = (offset > 0. ? QStringLiteral("已提前 ") : QStringLiteral("已延后 ")) +
-                    QString::number(std::abs(offset) / 1000., 'f', 1) + " s";
-        }
-        c.text("歌词偏移", 20, y, 14, 180, "demibold");
-        c.rightText(value, 373, y, 13, "regular", c.muted);
-        c.button({20, y + 28, 124, 44}, "提前 0.2 s", "player:lyrics-earlier");
-        c.button({153, y + 28, 124, 44}, "延后 0.2 s", "player:lyrics-later");
-        c.button({286, y + 28, 87, 44}, "重置", "player:lyrics-reset");
-        y += 92;
-    }
-    if (apple) {
-        c.text("歌词来源", 20, y, 14, 353, "demibold");
-        const auto selected = source["appleLyricSource"].toString("auto");
-        for (int index = 0; index < sources.size(); ++index) {
-            const auto &[id, name] = sources.at(index);
-            const bool active = selected == id;
-            c.button({20 + (index % 2) * 181., y + 28 + (index / 2) * 52., 172, 44},
-                     active ? QStringLiteral("✓ ") + name : name, "player:lyrics-source:" + id, false,
-                     active);
-        }
-        y += 36 + rows * 52;
-    } else if (canSelect) {
-        c.button({20, y, 353, 44}, "歌词来源", "player:lyrics-sources");
-        y += 60;
-    }
-    if (cantonese) {
-        c.button({20, y, 353, 44},
-                 source["cantoneseOverride"].toBool() ? "恢复本曲语言自动识别" : "本曲按粤语注音",
-                 "player:lyrics-cantonese");
-    } else if (!timed && !canSelect) {
-        c.text("暂无可用的歌词操作", 20, y, 14, 353, "regular", c.muted);
+    if (c.appleGlass()) {
+        c.endGlassSurface();
     }
 }

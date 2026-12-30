@@ -119,8 +119,9 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     double maskOffset = 32.;
     double fadeHeight = 88.;
     if (showToolbar || (overview && c.glass())) {
-        maskOffset = appleGlass ? 104. : 112.;
-        fadeHeight = appleGlass ? 112. : 118.;
+        // 选集与列表共用渐变，让唱片架的高对比边缘在工具栏文字前淡出，保留玻璃自身的折射。
+        maskOffset = appleGlass ? 156. : 112.;
+        fadeHeight = appleGlass ? 128. : 118.;
     }
     constexpr double titleY = 76.;
     // 非玻璃矮画布下四行列表会压到播放条上，改为只保留两行槽位（选中槽仍是第二行）；玻璃保留四行。
@@ -246,6 +247,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
                        playEnabled, false, playEnabled);
         if (appleGlass) {
             c.endGlassSurface();
+            c.glassSurfaces.last().fadeAsGroup = true;
         }
         const auto sortField = s["archiveSort"].toString();
         QString sortLabel = QStringLiteral("默认");
@@ -279,6 +281,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
                        hasCollectionTools);
         if (glassTools) {
             c.endGlassSurface();
+            c.glassSurfaces.last().fadeAsGroup = true;
         }
     } else if (!overview) {
         const double trackLabelY = listTop - 18.;
@@ -729,9 +732,6 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         if (favoritePending) {
             PlayerBar::appendFavoriteProgress(c.commands, {x + size / 2., y + size / 2.}, size,
                                               color, m_reduced ? -1. : m_time);
-        } else if (c.appleGlass()) {
-            c.symbol(liked.toBool() ? "heart.fill" : "heart", x + size * .5, y + size * .5, size, "regular",
-                     color);
         } else {
             c.icon(liked.toBool() ? "heart-filled" : "heart", x, y, size, color);
         }
@@ -1150,8 +1150,8 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         const double maxWidth = std::max(98., 2. * sideSpace - touch - 8.);
         const double width = std::min(98. + (total.size() - 2) * 13., maxWidth);
         const QRectF capsule(playX - width * .5, footerCenter - 17., width, 34.);
-        // 弹出菜单时在同一画布合成，避免原生玻璃浮在菜单之上。
-        const bool native = c.appleGlass() && !blockingMenu();
+        // 菜单在播控之后合成，打开时保留队列胶囊的材质和位置。
+        const bool native = c.appleGlass();
         const auto paintQueue = [&] {
             auto tint = foreground;
             tint[3] = (native ? 0. : .11) + .16 * lyricProgress * queueBlend * (1. - commentsBlend);

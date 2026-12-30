@@ -40,6 +40,10 @@ void NativeHud::playerBar(double width) {
     }
     state.positionMs = player.state["position"].toDouble();
     state.durationMs = player.state["duration"].toDouble();
+    // 拖动只改变进度条和时间标签，不向播放服务写入中间位置。
+    if (seekPreview && state.durationMs > 0. && player.state["seekable"].toBool()) {
+        state.positionMs = *seekPreview * state.durationMs;
+    }
     state.volume = player.state["volume"].toDouble();
     state.playing = player.state["playing"].toBool();
     state.loading = player.loading;

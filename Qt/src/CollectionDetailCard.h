@@ -133,7 +133,9 @@ struct Canvas {
     std::function<void(QRectF, QString, double, QString, QJsonArray)> glassButton;
 };
 void appendSelectionMark(QJsonArray &commands, const QRectF &bounds, bool glass, bool checked);
-void appendLift(QJsonArray &commands, QRectF bounds, const Reorder &drag, bool dark, bool glass);
+enum class LiftBackground { Surface, Page };
+void appendLift(QJsonArray &commands, QRectF bounds, const Reorder &drag, bool dark, bool glass,
+                LiftBackground background = LiftBackground::Surface);
 void appendRecordCover(QJsonArray &commands, const QRectF &bounds, bool glass);
 QRectF searchBounds(double trackLeft, double trackWidth);
 void paint(const Model &model, const Canvas &canvas);

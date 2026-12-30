@@ -421,6 +421,9 @@ void ResponsiveHudCanvas::actionButton(QRectF r, QString iconName, QString title
         const double left = r.center().x() - (24. + measure(label, size, "demibold")) / 2.;
         if (m_inGlassSurface && iconName == "play") {
             symbol("play.fill", left + 9., r.center().y(), 15., "semibold", color);
+        } else if (m_inGlassSurface && (iconName == "search" || iconName == "sort")) {
+            symbol(iconName == "search" ? "magnifyingglass" : "arrow.up.arrow.down", left + 9.,
+                   r.center().y(), 14., "semibold", color);
         } else {
             icon(iconName, left, r.center().y() - 9., 18., color);
         }

@@ -331,10 +331,12 @@ final class Playback {
         let originalID = trackID
         let mode = update.mode
         let wrap = mode == "all" || mode == "shuffle"
-        let ordered = QueueTrack.upcoming(update.tracks, from: installed.first?.trackID ?? originalID, wrap: wrap)
+        let ordered = QueueTrack.upcoming(update.tracks, from: installed.first?.trackID ?? originalID,
+                                          wrap: wrap, currentIndex: index)
         let tail = QueueTrack.appendableTail(ordered, installed: installed.map { $0.trackID }, currentIndex: index)
         let replacement = tail == nil
         let target = replacement ? QueueTrack.upcoming(update.tracks, from: originalID, wrap: wrap) : ordered
+        guard !target.isEmpty else { return }
         let batch = tail ?? Array(target.dropFirst().prefix(QueueTrack.lookahead))
         applyRepeat(mode, complete: !replacement && installed.count == target.count)
         if !replacement && batch.isEmpty { return }
@@ -483,7 +485,8 @@ final class Playback {
             }
         }
         var result: Object = [
-            "musicKitTrack": trackID, "requested": requested, "playing": status == .playing,
+            "musicKitTrack": trackID, "musicKitAdvance": progress.advances,
+            "requested": requested, "playing": status == .playing,
             "buffering": preparing || status == .interrupted,
             "seekable": !preparing && duration > 0, "ended": progress.ended,
             "position": Int(position * 1000),
