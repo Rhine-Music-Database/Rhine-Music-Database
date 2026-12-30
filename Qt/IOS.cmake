@@ -2,31 +2,46 @@
 target_sources(RhineMusicDatabase PRIVATE "${CMAKE_SOURCE_DIR}/Qt/src/IOSWindow.mm")
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     set(iosOutput "${CMAKE_SOURCE_DIR}/output/appstore")
-    set(iosProduct EchoMusicDatabase)
-    set(iosName "Echo Music Database")
-    set(iosAssets EchoAssets)
-    set_target_properties(RhineMusicDatabase PROPERTIES OUTPUT_NAME "${iosProduct}")
 else()
     set(iosOutput "${CMAKE_SOURCE_DIR}/output")
-    set(iosProduct RhineMusicDatabase)
-    set(iosName "RHINE MUSIC DATABASE")
-    set(iosAssets RhineAssets)
+endif()
+set(iosProduct RhineMusicDatabase)
+set(iosName "RHINE MUSIC DATABASE")
+set(iosAssets RhineAssets)
+set(iosBuildNumber "${PROJECT_VERSION}")
+set(RHINE_STORE_PLIST "")
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_IOS_BUILD_NUMBER "1" CACHE STRING "App Store build number")
+    set(iosBuildNumber "${RHINE_IOS_BUILD_NUMBER}")
+    # Qt's static Darwin media plugin links AVCapture camera APIs even for audio-only playback.
+    set(RHINE_STORE_PLIST [=[
+        <key>NSCameraUsageDescription</key>
+        <string>音乐播放组件包含相机接口，但本应用不拍照或录像。你可以拒绝相机访问，不影响音乐播放和资料库管理。</string>]=])
+    set(RHINE_NON_EXEMPT_ENCRYPTION "" CACHE STRING "Reviewed export compliance answer")
+    if(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "NO")
+        string(APPEND RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><false/>")
+    elseif(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "YES")
+        string(APPEND RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><true/>")
+    elseif(NOT RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "")
+        message(FATAL_ERROR "Encryption declaration must be YES, NO or empty")
+    endif()
 endif()
 set(RHINE_IOS_RESOURCES
     "${iosOutput}/ios-resources"
     CACHE PATH "Prepared iOS resources")
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_COMMUNITY_PLIST "")
     target_sources(RhineCore PRIVATE Qt/src/BridgeProcessDisabled.cpp)
-    set(RHINE_COMMUNITY_PLIST "<key>NSAppleMusicUsageDescription</key><string>允许 Echo 访问 Apple Music 和你的媒体资料库，用于连接音乐资料库。</string>")
-    set(RHINE_PRIVACY_URL "" CACHE STRING "App Store privacy policy HTTPS URL")
-    if(RHINE_PRIVACY_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9_/%.~-]*$")
-        target_compile_definitions(RhineCore PRIVATE RHINE_PRIVACY_URL="${RHINE_PRIVACY_URL}")
-    elseif(RHINE_RELEASE_BUILD OR RHINE_PRIVACY_URL)
-        message(FATAL_ERROR "Set RHINE_PRIVACY_URL to an HTTPS privacy policy page")
-    endif()
-    set(privacy "${CMAKE_SOURCE_DIR}/Qt/appstore/PrivacyInfo.xcprivacy")
-    set_source_files_properties("${privacy}" TARGET_DIRECTORY RhineMusicDatabase PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    target_sources(RhineMusicDatabase PRIVATE "${privacy}")
+    # Static Qt has no embedded framework bundle. Preserve its SDK-only reasons separately.
+    foreach(module Core Gui)
+        get_filename_component(qtLib "${Qt6Core_DIR}/../.." ABSOLUTE)
+        set(manifest "${qtLib}/Qt${module}.framework/PrivacyInfo.xcprivacy")
+        if(EXISTS "${manifest}")
+            set_source_files_properties("${manifest}" TARGET_DIRECTORY RhineMusicDatabase
+                PROPERTIES MACOSX_PACKAGE_LOCATION "Qt${module}Privacy.bundle")
+            target_sources(RhineMusicDatabase PRIVATE "${manifest}")
+        endif()
+    endforeach()
 else()
     target_sources(RhineCore PRIVATE Qt/src/IOSServerTrust.mm Qt/src/BridgeProcessIOS.cpp)
     target_sources(RhineMusicDatabase PRIVATE Qt/tests/IOSBridgeChecks.cpp)
@@ -58,29 +73,62 @@ set_target_properties(
                XCODE_ATTRIBUTE_ENABLE_BITCODE "NO"
                XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
                XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${RHINE_APPLICATION_ID}")
-set_property(TARGET RhineMusicDatabase PROPERTY XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY OFF)
-set(QT_NO_FFMPEG_XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ON)
-set(RHINE_IOS_FFMPEG_ROOT
-    ""
-    CACHE PATH "Matching FFmpeg frameworks for arm64 simulator")
-if(CMAKE_OSX_SYSROOT MATCHES "simulator" AND RHINE_IOS_FFMPEG_ROOT)
-    foreach(component avcodec avformat avutil swresample swscale)
-        set(framework "${RHINE_IOS_FFMPEG_ROOT}/lib${component}.framework")
-        if(NOT EXISTS "${framework}/lib${component}")
-            message(FATAL_ERROR "Missing arm64 simulator FFmpeg framework: ${framework}")
+set(RHINE_IOS_TEAM "" CACHE STRING "Apple development team")
+set(RHINE_IOS_PROFILE "" CACHE STRING "Manual provisioning profile name")
+set(signEmbedded OFF)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    # CMake puts the app in a custom product directory. Organizer collects dSYMs
+    # from the archive's BuildProductsPath, outside that directory.
+    foreach(target RhineMusicDatabase RhineCore RhineAudioOutput RhineApplePlayback RhineMusicKit)
+        if(TARGET ${target})
+            set_property(TARGET ${target} PROPERTY XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES)
         endif()
-        target_link_libraries(RhineMusicDatabase PRIVATE "${framework}")
+    endforeach()
+    set_target_properties(RhineMusicDatabase PROPERTIES
+        XCODE_GENERATE_SCHEME ON XCODE_ATTRIBUTE_SKIP_INSTALL NO
+        XCODE_SCHEME_LAUNCH_CONFIGURATION Release
+        XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "$<IF:$<CONFIG:Debug>,dwarf,dwarf-with-dsym>"
+        XCODE_ATTRIBUTE_DWARF_DSYM_FOLDER_PATH "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)"
+        XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
+        XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "${iosBuildNumber}")
+endif()
+if(RHINE_IOS_TEAM AND NOT CMAKE_OSX_SYSROOT MATCHES "simulator")
+    set(signEmbedded ON)
+    set_target_properties(RhineMusicDatabase PROPERTIES XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
+        XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${RHINE_IOS_TEAM}")
+    if(RHINE_IOS_PROFILE)
+        set_target_properties(RhineMusicDatabase PROPERTIES XCODE_ATTRIBUTE_CODE_SIGN_STYLE Manual
+            XCODE_ATTRIBUTE_PROVISIONING_PROFILE_SPECIFIER "${RHINE_IOS_PROFILE}")
+    endif()
+endif()
+set_property(TARGET RhineMusicDatabase PROPERTY XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ${signEmbedded})
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    # MusicKit owns playback. Shared Qt multimedia objects use the native Apple backend.
+    qt_import_plugins(RhineMusicDatabase INCLUDE_BY_TYPE multimedia Qt6::QDarwinMediaPlugin)
+else()
+    set(QT_NO_FFMPEG_XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ON)
+    set(RHINE_IOS_FFMPEG_ROOT
+        ""
+        CACHE PATH "Matching FFmpeg frameworks for arm64 simulator")
+    if(CMAKE_OSX_SYSROOT MATCHES "simulator" AND RHINE_IOS_FFMPEG_ROOT)
+        foreach(component avcodec avformat avutil swresample swscale)
+            set(framework "${RHINE_IOS_FFMPEG_ROOT}/lib${component}.framework")
+            if(NOT EXISTS "${framework}/lib${component}")
+                message(FATAL_ERROR "Missing arm64 simulator FFmpeg framework: ${framework}")
+            endif()
+            target_link_libraries(RhineMusicDatabase PRIVATE "${framework}")
+            set_property(
+                TARGET RhineMusicDatabase
+                APPEND
+                PROPERTY XCODE_EMBED_FRAMEWORKS "${framework}")
+        endforeach()
         set_property(
             TARGET RhineMusicDatabase
             APPEND
-            PROPERTY XCODE_EMBED_FRAMEWORKS "${framework}")
-    endforeach()
-    set_property(
-        TARGET RhineMusicDatabase
-        APPEND
-        PROPERTY XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks")
-else()
-    qt_add_ios_ffmpeg_libraries(RhineMusicDatabase)
+            PROPERTY XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks")
+    else()
+        qt_add_ios_ffmpeg_libraries(RhineMusicDatabase)
+    endif()
 endif()
 if(NOT EXISTS "${RHINE_IOS_RESOURCES}/slots.json")
     message(FATAL_ERROR "iOS resources missing; run npm run build:ios")
@@ -97,7 +145,7 @@ endforeach()
 
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     # 同时防止从旧版暂存区引入协议代码和插件。
-    list(FILTER iosResources EXCLUDE REGEX "/(MusicBridge|third-party/(nodejs-mobile|ios-fetch))/")
+    list(FILTER iosResources EXCLUDE REGEX "/(MusicBridge|third-party/(nodejs-mobile|ios-fetch|FFmpeg))/")
     set(catalog "${CMAKE_CURRENT_BINARY_DIR}/Assets.xcassets")
     set(icons "${catalog}/AppIcon.appiconset")
     file(MAKE_DIRECTORY "${icons}")

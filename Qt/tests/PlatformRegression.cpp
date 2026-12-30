@@ -96,6 +96,35 @@ bool sentryPlaybackFailureRegression() {
     ok &= check(nested["errorKey"].toString() == "network.timeout" && !nested.contains("rawBody"),
                 "Nested provider failure applies the same allowlist");
 
+    RhineSentry::PlaybackFailure unclassified;
+    unclassified.stage = RhineSentry::PlaybackFailureStage::ProviderRequest;
+    unclassified.code = QStringLiteral("provider_request_failed");
+    unclassified.details = QJsonObject{
+        {"failureReason", "unknown"},
+        {"failureLayer", "bridge"},
+        {"rawMessage", "https://private.invalid/?token=secret-layer"},
+        {"lastFailure", QJsonObject{{"failureReason", "unknown"},
+                                    {"failureLayer", "host"},
+                                    {"rawMessage", "secret nested cause"}}},
+    };
+    const auto unknown = RhineSentry::playbackFailureContext(unclassified);
+    const auto unknownJson = QJsonDocument(unknown).toJson(QJsonDocument::Compact);
+    ok &= check(unknown["failureReason"].toString() == "unknown" &&
+                    unknown["failureLayer"].toString() == "bridge" &&
+                    unknown["lastFailure"].toObject()["failureLayer"].toString() == "host",
+                "Unclassified playback failures retain their explicit layer without leaking raw causes");
+    ok &= check(!unknownJson.contains("secret-layer") && !unknownJson.contains("secret nested cause"),
+                "Layer diagnostics never carry exception text or nested raw messages");
+
+    RhineSentry::PlaybackFailure forgedLayer;
+    forgedLayer.stage = RhineSentry::PlaybackFailureStage::ProviderRequest;
+    forgedLayer.code = QStringLiteral("unknown");
+    forgedLayer.details = QJsonObject{{"failureReason", "unknown"},
+                                      {"failureLayer", "bridge/secret-origin"}};
+    const auto sanitizedLayer = RhineSentry::playbackFailureContext(forgedLayer);
+    ok &= check(!sanitizedLayer.contains("failureLayer"),
+                "Unapproved layer names are discarded rather than reported as a known origin");
+
     RhineSentry::PlaybackFailure normalized;
     normalized.stage = RhineSentry::PlaybackFailureStage::MediaLoad;
     normalized.code = QStringLiteral("Provider.Timeout");
@@ -419,53 +448,57 @@ class AudioPlayerRegression {
         audio.defaultOutput = [] { return QAudioDevice(); };
         audio.followDefaultOutput();
         const QString local("file:///fixture.wav");
-        ok &= check(audio.load(local, false, false, "local") && audio.pendingSource == QUrl(local) &&
+        ok &= check(audio.load(local, false, "local") && audio.pendingSource == QUrl(local) &&
                         audio.lastLoadFailure() == MediaLoadFailure::None,
                     "Local files bypass the network scheme policy");
         audio.control("stop");
-        ok &= check(!audio.load("http://example.test/fixture.mp3", false, false, "unknown"),
+        ok &= check(!audio.load("http://example.test/fixture.mp3", false, "unknown"),
                     "Unknown providers cannot load remote media");
         ok &= check(audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
                     "Unknown provider rejection records its source classification");
         audio.control("stop");
 
         const QString rejectedHttp("http://media.alpha.example/private/track.mp3?token=secret-policy-249");
-        ok &= check(!audio.load(rejectedHttp, false, false, "alpha") &&
+        ok &= check(!audio.load(rejectedHttp, false, "alpha") &&
                         audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
                     "A trusted host with a disallowed HTTP scheme is classified as rejected");
-        ok &= check(!audio.load(QStringLiteral("https://untrusted.alpha.example/private/track.mp3?token=secret-host"),
-                                false, false, "alpha") &&
-                        audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
-                    "An untrusted HTTPS host is classified as rejected");
-        ok &= check(!audio.load(QStringLiteral("https://media.alpha.example/private/track.mp3?token=secret-offline"),
-                                true, false, "alpha") &&
-                        audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
-                    "Offline policy rejects a trusted remote URL as a source rejection");
-        ok &= check(!audio.load("http://media.alpha.example/local-provider.mp3", false, false, "local") &&
+        ok &= check(
+            !audio.load(QStringLiteral("https://untrusted.alpha.example/private/track.mp3?token=secret-host"),
+                        false, "alpha") &&
+                audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
+            "An untrusted HTTPS host is classified as rejected");
+        ok &= check(
+            !audio.load(QStringLiteral("https://media.alpha.example/private/track.mp3?token=secret-offline"),
+                        true, "alpha") &&
+                audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
+            "Offline policy rejects a trusted remote URL as a source rejection");
+        ok &= check(!audio.load("http://media.alpha.example/local-provider.mp3", false, "local") &&
                         audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
                     "The local provider rejects a remote HTTP URL as a source rejection");
         audio.control("stop");
 
         const QString online("https://media.alpha.example/fixture.flac?token=normal-playback-249");
-        ok &= check(audio.load(online, false, false, "alpha") && audio.pendingSource == QUrl(online) &&
+        ok &= check(audio.load(online, false, "alpha") && audio.pendingSource == QUrl(online) &&
                         audio.lastLoadFailure() == MediaLoadFailure::None,
                     "A trusted HTTPS online URL still loads when output is deferred");
-        ok &= check(audio.load(local, false, false, "local") && audio.pendingSource == QUrl(local) &&
+        ok &= check(audio.load(local, false, "local") && audio.pendingSource == QUrl(local) &&
                         audio.lastLoadFailure() == MediaLoadFailure::None,
                     "A successful load clears the previous rejection classification");
         audio.control("stop");
 
         for (const double invalid : {std::numeric_limits<double>::quiet_NaN(), -0.01, 1e12 + 1.0}) {
-            ok &= check(!audio.load(online, false, false, "alpha", invalid) &&
+            ok &= check(!audio.load(online, false, "alpha", invalid) &&
                             audio.lastLoadFailure() == MediaLoadFailure::InvalidPosition,
                         "An invalid playback position is classified independently of source policy");
         }
-        ok &= check(audio.load(online, false, false, "alpha", 0.0) &&
-                        audio.lastLoadFailure() == MediaLoadFailure::None && audio.pendingSource == QUrl(online),
+        ok &= check(audio.load(online, false, "alpha", 0.0) &&
+                        audio.lastLoadFailure() == MediaLoadFailure::None &&
+                        audio.pendingSource == QUrl(online),
                     "Online loading at position zero keeps the normal path");
         audio.control("stop");
-        ok &= check(audio.load(online, false, false, "alpha", 1e12) &&
-                        audio.lastLoadFailure() == MediaLoadFailure::None && audio.pendingSource == QUrl(online),
+        ok &= check(audio.load(online, false, "alpha", 1e12) &&
+                        audio.lastLoadFailure() == MediaLoadFailure::None &&
+                        audio.pendingSource == QUrl(online),
                     "Online loading at the maximum valid position keeps the normal path");
         audio.control("stop");
         return ok;

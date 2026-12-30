@@ -48,6 +48,7 @@ class ResponsiveHudCanvas {
     void fill(QRectF rect, QJsonArray color);
     void fillSurface(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
     void selection(QRectF rect, QJsonArray color, QJsonArray stripe, double stripeWidth = 2.);
+    void trackSelection(double top, double height);
     void roundedFill(QRectF rect, double radius, QJsonArray color);
     void ellipseOutline(QRectF rect, QJsonArray color, double width = 1.);
     void border(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
@@ -62,6 +63,9 @@ class ResponsiveHudCanvas {
     void clip(QRectF rect);
     void text(QString value, double x, double y, double size = 14, double width = 353,
               QString weight = "regular", QJsonArray color = {});
+    // 逐个字素省略，返回实际文字宽度，便于在曲名或昵称后紧跟辅助信息。
+    double textElided(const QString &value, double x, double y, double size, double width,
+                      const QString &weight = "regular", const QJsonArray &color = {});
     void blurText(QString value, double x, double y, double size = 14, double width = 353,
                   QString weight = "regular", QJsonArray color = {}, double radius = 1.6);
     void rightText(QString value, double right, double y, double size, QString weight, QJsonArray color);
@@ -76,7 +80,7 @@ class ResponsiveHudCanvas {
     void symbol(QString name, double cx, double cy, double pointSize, QString weight = "regular",
                 QJsonArray color = {});
     void image(QString key, QRectF rect);
-    void roundedImage(QString key, QRectF rect, double radius);
+    void roundedImage(QString key, QRectF rect, double radius, bool aspectFill = false);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});
     void field(QString name, QRectF rect);
     void fieldUnclipped(QString name, QRectF rect);
@@ -90,7 +94,9 @@ class ResponsiveHudCanvas {
              bool hasImage = false, const QString &titleNote = {});
     void indexRow(double y, QString title, QString subtitle, QString action, QString iconName);
     void beginContent(double top = 158);
+    double contentTop() const { return m_clipTop; }
     void endContent();
+    QRectF rootTitle(const QString &title, double width, double collapse = 0., bool reduced = false);
     void terminalHeader(const QString &title, const QString &code, const QString &identifier, double titleLeft = 20.);
     void terminalSearchField(QRectF bounds, bool focused = false, bool canSubmit = true);
     void header(QString title, bool back, bool libraryBack = false, bool showSettings = true);

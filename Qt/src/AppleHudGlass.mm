@@ -2,6 +2,8 @@
 #include "Glyphs.h"
 #include "Host.h"
 #include "HudGlassSurface.h"
+#include "StepOtherTimings.h"
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QImage>
 #include <QJsonObject>
@@ -85,12 +87,23 @@
 API_AVAILABLE(ios(26.0))
 @interface RhineHudTabHost : UIView
 @property(nonatomic, weak) UITabBarController *controller;
+/** iPhone Duo 展开后迷你栏比系统给它的容器更宽，容器之外的触摸要由宿主直接转给它。 */
+@property(nonatomic) BOOL accessoryOverflows;
 @end
 
 @implementation RhineHudTabHost
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = [super hitTest:point withEvent:event];
     UIView *accessory = self.controller.bottomAccessory.contentView;
+    if (self.accessoryOverflows && accessory.window && !accessory.hidden && accessory.alpha > .01) {
+        const CGPoint local = [accessory convertPoint:point fromView:self];
+        if ([accessory pointInside:local withEvent:event]) {
+            UIView *inner = [accessory hitTest:local withEvent:event];
+            if (inner) {
+                return inner;
+            }
+        }
+    }
+    UIView *hit = [super hitTest:point withEvent:event];
     UITabBar *tabBar = self.controller.tabBar;
     // 底栏之外仍由下层 Qt 窗口接收触摸。
     if ((accessory && [hit isDescendantOfView:accessory]) || (tabBar && [hit isDescendantOfView:tabBar])) {
@@ -116,11 +129,38 @@ API_AVAILABLE(ios(26.0))
     UILabel *_subtitle;
     qint64 _coverKey;
 }
+@property(nonatomic) BOOL reducedMotion;
 - (instancetype)initWithDelegate:(RhineHudTabDelegate *)delegate;
 - (void)applyState:(const HudGlassTabBar &)state artwork:(const QImage &)artwork;
 @end
 
 @implementation RhineHudMiniPlayer
+- (void)pressControl:(UIButton *)button {
+    if (!self.reducedMotion && !UIAccessibilityIsReduceMotionEnabled()) {
+        [UIView animateWithDuration:.09
+                              delay:0.
+                            options:UIViewAnimationOptionBeginFromCurrentState |
+                                    UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+                           button.transform = CGAffineTransformMakeScale(1.04, 1.04);
+                         }
+                         completion:nil];
+    }
+}
+- (void)releaseControl:(UIButton *)button {
+    if (self.reducedMotion || UIAccessibilityIsReduceMotionEnabled()) {
+        button.transform = CGAffineTransformIdentity;
+        return;
+    }
+    [UIView animateWithDuration:.17
+                          delay:0.
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+                       button.transform = CGAffineTransformIdentity;
+                     }
+                     completion:nil];
+}
 - (instancetype)initWithDelegate:(RhineHudTabDelegate *)delegate {
     self = [super initWithFrame:CGRectZero];
     if (!self) {
@@ -135,6 +175,15 @@ API_AVAILABLE(ios(26.0))
     [_next addTarget:delegate action:@selector(nextTrack) forControlEvents:UIControlEventTouchUpInside];
     [_next setImage:[UIImage systemImageNamed:@"forward.end.fill"] forState:UIControlStateNormal];
     _next.accessibilityLabel = @"下一首";
+    for (UIButton *button in @[ _details, _play, _next ]) {
+        [button addTarget:self
+                      action:@selector(pressControl:)
+            forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+        [button addTarget:self
+                      action:@selector(releaseControl:)
+            forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside |
+                             UIControlEventTouchDragExit | UIControlEventTouchCancel];
+    }
     _play.tintColor = UIColor.labelColor;
     _next.tintColor = UIColor.labelColor;
 
@@ -169,7 +218,7 @@ API_AVAILABLE(ios(26.0))
     details.translatesAutoresizingMaskIntoConstraints = NO;
     [_details addSubview:details];
 
-    auto *controls = [[UIStackView alloc] initWithArrangedSubviews:@[_details, _play, _next]];
+    auto *controls = [[UIStackView alloc] initWithArrangedSubviews:@[ _details, _play, _next ]];
     controls.alignment = UIStackViewAlignmentFill;
     controls.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:controls];
@@ -191,13 +240,21 @@ API_AVAILABLE(ios(26.0))
 }
 
 - (void)applyState:(const HudGlassTabBar &)state artwork:(const QImage &)artwork {
-    _title.text = state.displayTitle().toNSString();
-    _subtitle.text = state.subtitle.toNSString();
-    _subtitle.hidden = _subtitle.text.length == 0;
-    _details.accessibilityValue = _title.text;
-    _details.enabled = state.hasTrack;
-    _play.enabled = state.hasTrack;
-    _next.enabled = state.hasTrack;
+    NSString *title = state.displayTitle().toNSString();
+    NSString *subtitle = state.subtitle.toNSString();
+    if (![_title.text isEqualToString:title]) {
+        _title.text = title;
+        _details.accessibilityValue = title;
+    }
+    if (![_subtitle.text isEqualToString:subtitle]) {
+        _subtitle.text = subtitle;
+        _subtitle.hidden = subtitle.length == 0;
+    }
+    if (_details.enabled != state.hasTrack) {
+        _details.enabled = state.hasTrack;
+        _play.enabled = state.hasTrack;
+        _next.enabled = state.hasTrack;
+    }
     NSString *symbol = [NSString stringWithUTF8String:state.playSymbol()];
     if (![_playSymbol isEqualToString:symbol]) {
         _playSymbol = symbol;
@@ -253,17 +310,55 @@ struct Panel {
     double radius = 0;
     double pixelScale = 0;
     double inputMaskScale = 0;
-    double offsetY = 0.;
+    QPointF offset;
     bool dark = false;
 #ifdef Q_OS_IOS
-    double opacity = 0.;
     UIViewPropertyAnimator *effectAnimator = nil;
-    bool effectDeparting = false;
+    bool effectStartsVisible = false;
+    bool collectionControl = false;
+    CALayer *pressHighlight = nil;
+    CALayer *pressTarget = nil;
 #endif
 };
 
+#ifdef Q_OS_IOS
+// 仅改变呈现层。原生玻璃不接管 Qt 的命中、拖动和取消事件。
+void endPress(Panel &panel) {
+    if (!panel.pressHighlight) {
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CALayer *highlight = panel.pressHighlight;
+    CALayer *target = panel.pressTarget;
+    if (target) {
+        NSNumber *from = [target.presentationLayer valueForKeyPath:@"transform.scale"];
+        [target removeAnimationForKey:@"rhine.press"];
+        auto *animation = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        animation.fromValue = from ?: @1.04;
+        animation.toValue = @1.;
+        animation.duration = .17;
+        animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [target addAnimation:animation forKey:@"rhine.release"];
+    }
+    [CATransaction setCompletionBlock:^{
+      [highlight removeFromSuperlayer];
+    }];
+    auto *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @1.;
+    fade.toValue = @0.;
+    fade.duration = .15;
+    highlight.opacity = 0.;
+    [highlight addAnimation:fade forKey:@"rhine.highlight"];
+    panel.pressTarget = nil;
+    panel.pressHighlight = nil;
+    [CATransaction commit];
+}
+#endif
+
 void removePanel(Panel &panel) {
 #ifdef Q_OS_IOS
+    endPress(panel);
     [panel.effectAnimator stopAnimation:YES];
 #endif
     [panel.container removeFromSuperview];
@@ -506,54 +601,63 @@ void paintContent(CALayer *layer, const QRectF &bounds, const QJsonArray &comman
 API_AVAILABLE(ios(26.0))
 void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduced) {
     auto *glass = (UIVisualEffectView *)panel.glass;
-    const double opacity = surface.opacity;
-    const double previousOpacity = std::exchange(panel.opacity, opacity);
-    const bool transitioning = opacity > 0. && opacity < 1. && !reduced;
-    if (!transitioning) {
-        if (panel.effectAnimator) {
+    // 页面交叉淡化时保留完整材质，透明度只在外层视图应用一次。
+    const double opacity = surface.fadeAsGroup ? 1. : surface.opacity;
+    const bool visible = opacity > 0.;
+    if (reduced || !visible || opacity >= 1.) {
+        // 暂停在淡出起点时，屏幕上仍有玻璃，但 UIKit 的目标 effect 已是 nil。
+        // 锁屏会移除动画的呈现状态，因此到达端点时必须落到真实的静态材质。
+        const bool finishing = panel.effectAnimator != nil;
+        if (finishing) {
             [panel.effectAnimator stopAnimation:YES];
             panel.effectAnimator = nil;
         }
-        const bool visible = opacity > 0.;
-        if (visible != (glass.effect != nil)) {
+        if (finishing || visible != (glass.effect != nil)) {
             glass.effect = visible ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular] : nil;
         }
-        panel.container.hidden = !visible;
-        return;
+    } else {
+        // 仅在转场途中复用动画，手势换向只需改变进度。
+        if (!panel.effectAnimator) {
+            panel.effectStartsVisible = glass.effect != nil;
+            UIVisualEffect *destination = panel.effectStartsVisible
+                                              ? nil : [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+            panel.effectAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:1.
+                                                                              curve:UIViewAnimationCurveLinear
+                                                                         animations:^{ glass.effect = destination; }];
+            panel.effectAnimator.pausesOnCompletion = YES;
+            [panel.effectAnimator pauseAnimation];
+        }
+        const double fraction = panel.effectStartsVisible ? 1. - opacity : opacity;
+        if (panel.effectAnimator.fractionComplete != fraction) {
+            panel.effectAnimator.fractionComplete = fraction;
+        }
     }
-
-    panel.container.hidden = NO;
-    const bool departing = surface.departing || opacity < previousOpacity;
-    if (panel.effectAnimator && panel.effectDeparting != departing) {
-        [panel.effectAnimator stopAnimation:YES];
-        panel.effectAnimator = nil;
+    if (glass.hidden == visible) {
+        glass.hidden = !visible;
     }
-    if (!panel.effectAnimator) {
-        // 系统在 effect 与 nil 之间渲染材质过渡，和 Qt 前景使用同一进度。
-        panel.effectDeparting = departing;
-        auto *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-        glass.effect = panel.effectDeparting ? effect : nil;
-        UIVisualEffect *destination = panel.effectDeparting ? nil : effect;
-        panel.effectAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:1.
-                                                                          curve:UIViewAnimationCurveLinear
-                                                                     animations:^{ glass.effect = destination; }];
-        panel.effectAnimator.pausesOnCompletion = YES;
-        [panel.effectAnimator startAnimation];
-        [panel.effectAnimator pauseAnimation];
-    }
-    panel.effectAnimator.fractionComplete = panel.effectDeparting ? 1. - opacity : opacity;
 }
 #endif
 
 void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool reduced, bool interactive,
                  NativeView *target, double scale, double dpr, Glyphs &glyphs, Host &host,
-                 const QList<InputMaskRegion> &inputRegions = {}) {
+                 const QList<InputMaskRegion> &inputRegions, StepOtherTimings *timings) {
     if (!target || surface.bounds.isEmpty() || surface.commands.isEmpty()) {
         removePanel(panel);
         return;
     }
+#ifdef Q_OS_IOS
+    // extras 按绘制顺序分配。跨页时同一槽位可能从资料库工具栏变成歌单返回键，
+    // 不能把前一页正在交互淡出的 UIGlassEffect 连同动画一起交给新控件。
+    if (panel.container && panel.collectionControl != surface.collectionControl) {
+        removePanel(panel);
+    }
+    panel.collectionControl = surface.collectionControl;
+#endif
     if (!panel.container) {
         createPanel(panel, target, interactive);
+        if (timings) {
+            ++timings->glassCreated;
+        }
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -563,11 +667,18 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.container.alphaValue = surface.opacity;
     }
 #else
-    panel.foreground.opacity = surface.opacity;
+    const CGFloat groupAlpha = surface.fadeAsGroup ? surface.opacity : 1.;
+    const float foregroundOpacity = surface.fadeAsGroup ? 1.f : float(surface.opacity);
+    if (panel.container.alpha != groupAlpha) {
+        panel.container.alpha = groupAlpha;
+    }
+    if (panel.foreground.opacity != foregroundOpacity) {
+        panel.foreground.opacity = foregroundOpacity;
+    }
 #endif
 
     const QRectF bounds(surface.bounds.topLeft() * scale, surface.bounds.size() * scale);
-    const double offsetY = surface.offsetY * scale;
+    const QPointF offset = QPointF(surface.offsetX, surface.offsetY) * scale;
     const double radius = surface.cornerRadius * scale;
     const double pixelScale = scale * dpr;
     QList<qint64> images;
@@ -580,8 +691,21 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
     }
     const bool geometryChanged = bounds != panel.bounds || radius != panel.radius;
     const bool appearanceChanged = dark != panel.dark;
-    if (geometryChanged || appearanceChanged || offsetY != panel.offsetY) {
-        layoutPanel(panel, bounds.translated(0., offsetY), radius, dark, target);
+#ifdef Q_OS_IOS
+    if (geometryChanged || appearanceChanged || !surface.acceptsInput || offset != panel.offset) {
+        endPress(panel);
+    }
+#endif
+    if (geometryChanged || appearanceChanged || offset != panel.offset) {
+#ifdef Q_OS_IOS
+        if (!geometryChanged && !appearanceChanged) {
+            panel.glass.center =
+                CGPointMake(bounds.center().x() + offset.x(), bounds.center().y() + offset.y());
+        } else
+#endif
+        {
+            layoutPanel(panel, bounds.translated(offset), radius, dark, target);
+        }
     }
     if (inputRegions != panel.inputRegions ||
         (!inputRegions.isEmpty() && (bounds.size() != panel.bounds.size() || scale != panel.inputMaskScale))) {
@@ -589,9 +713,16 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.inputRegions = inputRegions;
         panel.inputMaskScale = scale;
     }
+    QElapsedTimer phase;
+    if (timings) {
+        phase.start();
+    }
     if (geometryChanged || appearanceChanged || pixelScale != panel.pixelScale ||
         surface.commands != panel.commands || images != panel.images) {
         paintContent(panel.foreground, surface.bounds, surface.commands, pixelScale, dpr, glyphs, host);
+        if (timings) {
+            ++timings->glassPaints;
+        }
     }
     if (surface.progressBounds.isEmpty()) {
         [panel.progress removeFromSuperlayer];
@@ -607,11 +738,17 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.progress.frame = CGRectMake((area.left() - surface.bounds.left()) * scale, 0.,
                                           area.width() * scale, area.height() * scale);
         paintContent(panel.progress, area, surface.progressCommands, pixelScale, dpr, glyphs, host);
+        if (timings) {
+            ++timings->glassPaints;
+        }
+    }
+    if (timings) {
+        timings->glassPaintMs += phase.nsecsElapsed() / 1e6;
     }
     panel.progressBounds = surface.progressBounds;
     panel.progressCommands = surface.progressCommands;
     panel.bounds = bounds;
-    panel.offsetY = offsetY;
+    panel.offset = offset;
     panel.radius = radius;
     panel.dark = dark;
     panel.pixelScale = pixelScale;
@@ -620,7 +757,13 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
     [CATransaction commit];
 #ifdef Q_OS_IOS
     if (@available(iOS 26.0, *)) {
+        if (timings) {
+            phase.restart();
+        }
         updateGlassEffect(panel, surface, reduced || UIAccessibilityIsReduceMotionEnabled());
+        if (timings) {
+            timings->glassEffectMs += phase.nsecsElapsed() / 1e6;
+        }
     }
 #endif
 }
@@ -634,6 +777,10 @@ struct IOSBottomBar {
     std::optional<HudGlassTabBar> snapshot;
     qint64 coverKey = 0;
     double inset = 0.;
+    // iPhone Duo 展开后迷你栏由这组约束在内容列内摆放；为空时完全交给系统布局。
+    NSArray<NSLayoutConstraint *> *columnConstraints = nil;
+    NSLayoutConstraint *columnLeading = nil;
+    NSLayoutConstraint *columnWidth = nil;
 };
 
 API_AVAILABLE(ios(26.0))
@@ -695,6 +842,59 @@ IOSBottomBar createBottomBar(UIViewController *parent, RhineHudTabDelegate *dele
     return {host, controller, miniPlayer, accessory};
 }
 
+/**
+ * iPhone Duo 展开后系统把标签栏移到右侧竖条，并把底部 accessory 限制在窗口中间的一小段。
+ * 迷你栏胶囊跟随内容视图的尺寸，所以在内容列内用约束让它与列表左右对齐、占满一行。
+ * 标签栏仍在底部时（普通 iPhone、闭合的 Duo）不做任何干预，完全由系统布局。
+ */
+API_AVAILABLE(ios(26.0))
+void placeMiniPlayerInColumn(IOSBottomBar &bar) {
+    UIView *container = bar.miniPlayer.superview;
+    UIView *reference = bar.controller.view;
+    if (!container || !reference.window) {
+        return;
+    }
+    const CGRect layout = bar.controller.contentLayoutGuide.layoutFrame;
+    const bool sideTabBar =
+        CGRectGetWidth(layout) > 0. && CGRectGetMaxX(layout) < CGRectGetWidth(reference.bounds) - 1.;
+    bar.host.accessoryOverflows = sideTabBar;
+    if (!sideTabBar) {
+        if (bar.columnConstraints) {
+            [NSLayoutConstraint deactivateConstraints:bar.columnConstraints];
+            bar.columnConstraints = nil;
+            bar.columnLeading = nil;
+            bar.columnWidth = nil;
+            bar.miniPlayer.translatesAutoresizingMaskIntoConstraints = YES;
+            bar.miniPlayer.frame = container.bounds;
+        }
+        return;
+    }
+    // 左右边距与 Qt 内容保持同一比例，列表与迷你栏边缘对齐。
+    const CGFloat margin = 20. * CGRectGetWidth(layout) / 393.;
+    const CGFloat left = CGRectGetMinX(layout) + margin;
+    const CGFloat width = CGRectGetWidth(layout) - 2. * margin;
+    if (!bar.columnConstraints) {
+        bar.miniPlayer.translatesAutoresizingMaskIntoConstraints = NO;
+        bar.columnLeading = [bar.miniPlayer.leadingAnchor constraintEqualToAnchor:reference.leadingAnchor
+                                                                         constant:left];
+        bar.columnWidth = [bar.miniPlayer.widthAnchor constraintEqualToConstant:width];
+        bar.columnConstraints = @[
+            bar.columnLeading,
+            bar.columnWidth,
+            [bar.miniPlayer.topAnchor constraintEqualToAnchor:container.topAnchor],
+            [bar.miniPlayer.heightAnchor constraintEqualToAnchor:container.heightAnchor],
+        ];
+        [NSLayoutConstraint activateConstraints:bar.columnConstraints];
+        return;
+    }
+    if (bar.columnLeading.constant != left) {
+        bar.columnLeading.constant = left;
+    }
+    if (bar.columnWidth.constant != width) {
+        bar.columnWidth.constant = width;
+    }
+}
+
 API_AVAILABLE(ios(26.0))
 void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *delegate,
                      const HudGlassSurface *surface, bool dark, double scale, Host &host) {
@@ -745,8 +945,13 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
             bar.coverKey = cover.cacheKey();
         }
     }
-    bar.host.userInteractionEnabled = visible && surface->acceptsInput && opacity >= .99;
-    bar.host.accessibilityElementsHidden = !bar.host.userInteractionEnabled;
+    const bool interactive = visible && surface->acceptsInput && opacity >= .99;
+    if (bar.host.userInteractionEnabled != interactive) {
+        bar.host.userInteractionEnabled = interactive;
+    }
+    if (bar.host.accessibilityElementsHidden == interactive) {
+        bar.host.accessibilityElementsHidden = !interactive;
+    }
     const bool visibilityChanged = bar.host.hidden == visible;
     if (visible && (resized || firstPresentation)) {
         [bar.host layoutIfNeeded];
@@ -756,6 +961,9 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
     }
     if (visibilityChanged) {
         bar.host.hidden = !visible;
+    }
+    if (visible) {
+        placeMiniPlayerInColumn(bar);
     }
     if (visible && offsetY == 0. && bar.miniPlayer.window && !CGRectIsEmpty(bar.miniPlayer.bounds)) {
         const CGRect accessory = [bar.miniPlayer convertRect:bar.miniPlayer.bounds toView:target];
@@ -847,6 +1055,57 @@ bool AppleHudGlass::prepare(QWindow *window) {
 #endif
 }
 
+#ifdef Q_OS_IOS
+void AppleHudGlass::setPress(QRectF bounds, bool reduced) {
+#if RHINE_NATIVE_GLASS
+    for (auto &panel : m_state->extras) {
+        endPress(panel);
+    }
+    if (bounds.isEmpty() || !m_state->target) {
+        return;
+    }
+    const double scale = CGRectGetHeight(m_state->target.bounds) / 1080.;
+    const QRectF hit(bounds.topLeft() * scale, bounds.size() * scale);
+    for (auto it = m_state->extras.rbegin(); it != m_state->extras.rend(); ++it) {
+        auto &panel = *it;
+        const QRectF glass = panel.bounds.translated(panel.offset);
+        if (panel.container.hidden || !glass.contains(hit.center()) || hit.height() > 96.) {
+            continue;
+        }
+        const auto local = glass.intersected(hit).translated(-glass.topLeft());
+        const bool whole = local.width() >= glass.width() * .85 && local.height() >= glass.height() * .8;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        auto *highlight = [CALayer layer];
+        highlight.frame = CGRectMake(local.x(), local.y(), local.width(), local.height());
+        highlight.cornerRadius = std::min(local.height(), local.width()) * .5;
+        highlight.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:.16].CGColor;
+        [panel.foreground addSublayer:highlight];
+        panel.pressHighlight = highlight;
+        if (!reduced && !UIAccessibilityIsReduceMotionEnabled()) {
+            // 共享底板只放大按下区域的高光，单按钮连同玻璃与前景一起放大。
+            CALayer *target = whole ? panel.container.layer : highlight;
+            [target removeAnimationForKey:@"rhine.release"];
+            auto *animation = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+            animation.fromValue = whole ? @1. : @.88;
+            animation.toValue = @1.04;
+            animation.duration = .09;
+            animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            animation.fillMode = kCAFillModeForwards;
+            animation.removedOnCompletion = NO;
+            [target addAnimation:animation forKey:@"rhine.press"];
+            panel.pressTarget = target;
+        }
+        [CATransaction commit];
+        break;
+    }
+#else
+    Q_UNUSED(bounds);
+    Q_UNUSED(reduced);
+#endif
+}
+#endif
+
 void AppleHudGlass::clear() {
 #if RHINE_NATIVE_GLASS
     removePanel(m_state->page);
@@ -878,7 +1137,7 @@ std::optional<double> AppleHudGlass::bottomBarInset() const {
 void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &player,
                            const HudGlassSurface &feedback, const QVector<HudGlassSurface> &surfaces,
                            const QJsonObject &state, const QRectF &performancePanelBounds,
-                           Glyphs &glyphs, Host &host) {
+                           Glyphs &glyphs, Host &host, StepOtherTimings *timings) {
 #if RHINE_NATIVE_GLASS
     NativeView *target = m_state->target;
     const double scale = CGRectGetHeight(target.bounds) / 1080.;
@@ -892,14 +1151,14 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
     const auto updateSurface = [&](Panel &panel, const HudGlassSurface &surface, bool interactive,
                                    QList<InputMaskRegion> regions = {}) {
         if (!panelArea.isEmpty()) {
-            const auto placedSurface = surface.bounds.translated(0., surface.offsetY);
+            const auto placedSurface = surface.bounds.translated(surface.offsetX, surface.offsetY);
             const auto overlap = panelArea.intersected(placedSurface);
             if (!overlap.isEmpty()) {
                 regions.append({overlap.translated(-placedSurface.topLeft())});
             }
         }
         updatePanel(panel, surface, dark, reduced, interactive, target, scale, m_state->dpr, glyphs, host,
-                    regions);
+                    regions, timings);
     };
     updateSurface(m_state->page, page, false,
                   page.bounds.isEmpty() ? QList<InputMaskRegion>{} : pageInputRegions(state, page.bounds));
@@ -918,14 +1177,42 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
         updateSurface(m_state->extras[count], surface, true);
         ++count;
     }
-    for (size_t index = count; index < m_state->extras.size(); ++index) {
+    size_t retained = count;
+#ifdef Q_OS_IOS
+    // 歌曲页暂时没有资料库胶囊。只保留尺寸有限的工具栏，不缓存弹窗或整页图像。
+    if (state["compactLayout"].toBool() && state["mode"] == "detail" &&
+        state["modal"].toString().isEmpty() && !state["viewer"].toBool() &&
+        !state["lyricsMode"].toBool()) {
+        while (retained < m_state->extras.size() && retained < 4) {
+            auto &panel = m_state->extras[retained];
+            if (panel.collectionControl || panel.bounds.height() > 64. || panel.bounds.width() > 400. ||
+                !panel.images.isEmpty()) {
+                break;
+            }
+            if (!panel.container.hidden) {
+                endPress(panel);
+                panel.container.hidden = YES;
+            }
+            ++retained;
+        }
+    }
+#endif
+    for (size_t index = retained; index < m_state->extras.size(); ++index) {
         removePanel(m_state->extras[index]);
     }
-    m_state->extras.resize(count);
+    m_state->extras.resize(retained);
 #ifdef Q_OS_IOS
     if (@available(iOS 26.0, *)) {
         if (state["compactLayout"].toBool()) {
+            QElapsedTimer barClock;
+            if (timings) {
+                barClock.start();
+            }
             updateBottomBar(m_state->bottomBar, target, m_state->tabDelegate, navigation, dark, scale, host);
+            m_state->bottomBar.miniPlayer.reducedMotion = reduced;
+            if (timings) {
+                timings->glassBottomBarMs = barClock.nsecsElapsed() / 1e6;
+            }
         } else if (m_state->bottomBar.controller) {
             removeBottomBar(m_state->bottomBar);
         }
@@ -940,6 +1227,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
     Q_UNUSED(surfaces);
     Q_UNUSED(state);
     Q_UNUSED(performancePanelBounds);
+    Q_UNUSED(timings);
     Q_UNUSED(glyphs);
     Q_UNUSED(host);
 #endif

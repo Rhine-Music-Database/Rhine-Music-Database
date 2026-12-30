@@ -15,6 +15,9 @@ struct State {
     QString cover;
     QString status;
     QString mode;
+    // 仅由 opt-in 的现代底栏使用；经典布局不读取这些展示值。
+    QString quality;
+    bool modernBar = false;
     double albumScrollTime = -1;
     double positionMs = 0;
     double durationMs = 0;
@@ -32,6 +35,7 @@ struct State {
     bool liked = false;
     bool likeKnown = false;
     bool canLike = false;
+    std::optional<double> favoriteProgressTime;
     bool musicVideo = false;
     bool musicVideoActive = false;
     bool lyricsActive = false;
@@ -62,8 +66,11 @@ constexpr double RowHeight = 96;
 constexpr double HeaderHeight = 44;
 constexpr double FooterHeight = 28;
 double sleepTimerAnchorOffset(bool musicVideo);
+// 统一音质档位的展示文案；空值表示当前没有可展示的实际音源。
+QString qualityLabel(const QString &provider, const QString &quality);
 void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, double size,
                       const QJsonArray &ink, const QJsonArray &paper);
+void appendFavoriteProgress(QJsonArray &commands, QPointF center, double size, const QJsonArray &color, double time);
 void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const QJsonArray &color);
 Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs,
                             double cornerRadius, const QJsonArray &muted, const QJsonArray &line,

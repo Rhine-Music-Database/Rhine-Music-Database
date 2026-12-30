@@ -10,7 +10,9 @@ Palette palette(bool dark) {
 }
 
 QRectF header(const Context &ui, const QRectF &title, const QString &id, bool favorite) {
-    ui.canvas.limited("ID · " + id, title.x(), 283, 11, title.width() - (favorite ? 48 : 0), "regular");
+    if (!id.isEmpty()) {
+        ui.canvas.limited("ID · " + id, title.x(), 283, 11, title.width() - (favorite ? 48 : 0), "regular");
+    }
     auto border = ui.colors.ink;
     border[3] = .22;
     ui.canvas.fill(title.x(), 314, title.width(), 1, border);

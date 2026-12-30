@@ -18,6 +18,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
 #endif
 
 namespace {
@@ -51,7 +52,6 @@ QJsonObject AudioCacheEntry::toJson() const {
         {"quality", meta.quality},
         {"format", meta.format},
         {"bitrate", double(meta.bitrate)},
-        {"alternative", meta.alternative},
         {"sizeBytes", double(sizeBytes)},
         {"createdAt", double(createdAt)},
         {"accessedAt", double(accessedAt)},
@@ -204,11 +204,11 @@ qint64 AudioCacheStore::limitMiB() const {
     return m_limitMiB;
 }
 
-QString AudioCacheStore::makeKey(const QString &provider, const QString &trackId, const QString &quality,
-                                 bool alternative) {
+QString AudioCacheStore::makeKey(const QString &provider, const QString &trackId, const QString &quality) {
+    // 保留旧版直连缓存键的末位，升级后仍能命中原平台的缓存。
     const QString normalized = provider.trimmed().toLower() + QLatin1Char('\n') + trackId.trimmed() +
                                QLatin1Char('\n') + quality.trimmed().toLower() + QLatin1Char('\n') +
-                               (alternative ? QLatin1Char('1') : QLatin1Char('0'));
+                               QLatin1Char('0');
     return QString::fromLatin1(
         QCryptographicHash::hash(normalized.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
@@ -320,7 +320,22 @@ bool AudioCacheStore::open() {
         m_db->lock.reset();
         return false;
     }
-    openDatabaseLocked();
+    // 已有 SQLite 索引无法打开或升级时，不能按空的 JSON 索引清理已有文件。
+    if (!openDatabaseLocked() && QFileInfo(m_rootDirectory + QStringLiteral("/index.sqlite")).isFile()) {
+        m_db->lock.reset();
+        return false;
+    }
+#if RHINE_SQL_CACHE
+    // 旧版索引里只有完整播放文件。仅在播放响应明确禁用分析时记录额外限制。
+    if (m_db->usingSql && !m_db->db.record("audio_cache_entry").contains("analysis_blocked")) {
+        QSqlQuery migration(m_db->db);
+        if (!migration.exec(
+                "ALTER TABLE audio_cache_entry ADD COLUMN analysis_blocked INTEGER NOT NULL DEFAULT 0")) {
+            // 不能把无法升级的索引当成空索引清理。
+            return false;
+        }
+    }
+#endif
     loadIndexLocked();
     cleanupOrphansLocked();
     m_available = true;
@@ -353,32 +368,49 @@ bool AudioCacheStore::openDatabaseLocked() {
         return false;
     }
     query.finish();
-    const bool created =
-        query.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS audio_cache_entry ("
-                                  "cache_key TEXT PRIMARY KEY,"
-                                  "provider TEXT NOT NULL,"
-                                  "track_id TEXT NOT NULL,"
-                                  "title TEXT NOT NULL,"
-                                  "artist TEXT NOT NULL,"
-                                  "album TEXT NOT NULL DEFAULT '',"
-                                  "cover TEXT NOT NULL DEFAULT '',"
-                                  "duration_ms INTEGER NOT NULL DEFAULT 0,"
-                                  "quality TEXT NOT NULL,"
-                                  "format TEXT NOT NULL DEFAULT '',"
-                                  "bitrate INTEGER NOT NULL DEFAULT 0,"
-                                  "alternative INTEGER NOT NULL DEFAULT 0,"
-                                  "blob_name TEXT NOT NULL,"
-                                  "size_bytes INTEGER NOT NULL,"
-                                  "created_at INTEGER NOT NULL,"
-                                  "accessed_at INTEGER NOT NULL)")) &&
-        query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_audio_cache_lookup "
-                                  "ON audio_cache_entry(provider, track_id, quality, alternative)")) &&
-        query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_audio_cache_lru "
-                                  "ON audio_cache_entry(accessed_at ASC)")) &&
-        query.exec(QStringLiteral("PRAGMA user_version=1"));
+    const bool created = query.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS audio_cache_entry ("
+                                                   "cache_key TEXT PRIMARY KEY,"
+                                                   "provider TEXT NOT NULL,"
+                                                   "track_id TEXT NOT NULL,"
+                                                   "title TEXT NOT NULL,"
+                                                   "artist TEXT NOT NULL,"
+                                                   "album TEXT NOT NULL DEFAULT '',"
+                                                   "cover TEXT NOT NULL DEFAULT '',"
+                                                   "duration_ms INTEGER NOT NULL DEFAULT 0,"
+                                                   "quality TEXT NOT NULL,"
+                                                   "format TEXT NOT NULL DEFAULT '',"
+                                                   "bitrate INTEGER NOT NULL DEFAULT 0,"
+                                                   "alternative INTEGER NOT NULL DEFAULT 0,"
+                                                   "blob_name TEXT NOT NULL,"
+                                                   "size_bytes INTEGER NOT NULL,"
+                                                   "created_at INTEGER NOT NULL,"
+                                                   "accessed_at INTEGER NOT NULL,"
+                                                   "analysis_blocked INTEGER NOT NULL DEFAULT 0)")) &&
+                         query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_audio_cache_lookup "
+                                                   "ON audio_cache_entry(provider, track_id, quality)")) &&
+                         query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_audio_cache_lru "
+                                                   "ON audio_cache_entry(accessed_at ASC)")) &&
+                         query.exec(QStringLiteral("PRAGMA user_version")) && query.next();
     if (!created) {
         m_db->close();
         return false;
+    }
+    const auto version = query.value(0).toInt();
+    query.finish();
+    // 保留默认值为零的旧列，防止旧客户端读库失败后将完整缓存当成孤立文件删除。
+    if (!m_db->db.record("audio_cache_entry").contains("alternative") &&
+        !query.exec("ALTER TABLE audio_cache_entry ADD COLUMN alternative INTEGER NOT NULL DEFAULT 0")) {
+        m_db->close();
+        return false;
+    }
+    if (version < 2) {
+        // 部分旧插件即使关闭匹配也可能写入其他平台的录音，索引无法区分其实际来源。
+        query.prepare("DELETE FROM audio_cache_entry WHERE alternative <> 0 OR provider = ?");
+        query.addBindValue(QStringLiteral(RHINE_LEGACY_CACHE_PROVIDER));
+        if (!query.exec() || !query.exec("PRAGMA user_version=2")) {
+            m_db->close();
+            return false;
+        }
     }
     m_db->ownerThread = QThread::currentThread();
     m_db->dbPath = path;
@@ -395,10 +427,11 @@ void AudioCacheStore::loadIndexLocked() {
 #if RHINE_SQL_CACHE
     if (m_db->usingSql) {
         QSqlQuery query(m_db->db);
-        if (query.exec(QStringLiteral(
-                "SELECT cache_key,provider,track_id,title,artist,album,cover,duration_ms,"
-                "quality,format,bitrate,alternative,blob_name,size_bytes,created_at,accessed_at "
-                "FROM audio_cache_entry"))) {
+        if (query.exec(
+                QStringLiteral("SELECT cache_key,provider,track_id,title,artist,album,cover,duration_ms,"
+                               "quality,format,bitrate,blob_name,size_bytes,created_at,accessed_"
+                               "at,analysis_blocked "
+                               "FROM audio_cache_entry"))) {
             while (query.next()) {
                 AudioCacheEntry entry;
                 entry.cacheKey = query.value(0).toString();
@@ -412,16 +445,15 @@ void AudioCacheStore::loadIndexLocked() {
                 entry.meta.quality = query.value(8).toString();
                 entry.meta.format = query.value(9).toString();
                 entry.meta.bitrate = query.value(10).toLongLong();
-                entry.meta.alternative = query.value(11).toInt() != 0;
-                entry.blobName = query.value(12).toString();
+                entry.blobName = query.value(11).toString();
                 entry.blobPath = blobsDirectory() + QLatin1Char('/') + entry.blobName;
-                entry.sizeBytes = query.value(13).toLongLong();
-                entry.createdAt = query.value(14).toLongLong();
-                entry.accessedAt = query.value(15).toLongLong();
+                entry.sizeBytes = query.value(12).toLongLong();
+                entry.createdAt = query.value(13).toLongLong();
+                entry.accessedAt = query.value(14).toLongLong();
+                entry.meta.analysisBlocked = query.value(15).toBool();
                 const QFileInfo info(entry.blobPath);
                 if (!entry.cacheKey.isEmpty() && !entry.blobName.isEmpty() && info.exists() &&
-                    info.isFile() && !info.isSymLink() && info.size() > 0) {
-                    entry.sizeBytes = info.size();
+                    info.isFile() && !info.isSymLink() && info.size() > 0 && info.size() == entry.sizeBytes) {
                     m_entries.insert(entry.cacheKey, entry);
                 } else {
                     missingKeys.append(entry.cacheKey);
@@ -459,11 +491,16 @@ void AudioCacheStore::loadIndexLocked() {
         entry.meta.quality = obj[QStringLiteral("quality")].toString();
         entry.meta.format = obj[QStringLiteral("format")].toString();
         entry.meta.bitrate = obj[QStringLiteral("bitrate")].toInteger();
-        entry.meta.alternative = obj[QStringLiteral("alternative")].toBool();
+        const auto legacyFlag = obj[QStringLiteral("alternative")];
+        if (legacyFlag.toBool() || (!legacyFlag.isUndefined() &&
+                                    entry.meta.provider == QStringLiteral(RHINE_LEGACY_CACHE_PROVIDER))) {
+            changed = true;
+            continue;
+        }
+        entry.meta.analysisBlocked = obj[QStringLiteral("analysisBlocked")].toBool();
         const QFileInfo info(entry.blobPath);
         if (!entry.cacheKey.isEmpty() && !entry.blobName.isEmpty() && info.exists() && info.isFile() &&
-            !info.isSymLink() && info.size() > 0) {
-            entry.sizeBytes = info.size();
+            !info.isSymLink() && info.size() > 0 && info.size() == entry.sizeBytes) {
             m_entries.insert(entry.cacheKey, entry);
         } else {
             changed = true;
@@ -499,18 +536,19 @@ QString AudioCacheStore::allocateStagingPath(const QString &sessionId) const {
 }
 
 std::optional<AudioCacheEntry> AudioCacheStore::lookup(const QString &provider, const QString &trackId,
-                                                       const QString &quality, bool alternative) {
+                                                       const QString &quality) {
     QMutexLocker locker(&m_mutex);
     if (!m_available || m_limitMiB == 0 || provider.isEmpty() || trackId.isEmpty() || quality.isEmpty()) {
         return std::nullopt;
     }
-    const auto key = makeKey(provider, trackId, quality, alternative);
+    const auto key = makeKey(provider, trackId, quality);
     auto it = m_entries.find(key);
     if (it == m_entries.end()) {
         return std::nullopt;
     }
     const QFileInfo info(it->blobPath);
-    if (!info.exists() || !info.isFile() || info.isSymLink() || info.size() <= 0) {
+    if (!info.isFile() || info.isSymLink() || info.size() <= 0 || info.size() != it->sizeBytes ||
+        info.fileName() != it->blobName) {
         m_entries.erase(it);
         persistDeleteLocked({key});
         return std::nullopt;
@@ -523,9 +561,14 @@ std::optional<AudioCacheEntry> AudioCacheStore::lookup(const QString &provider, 
     return *it;
 }
 
-std::optional<AudioCacheEntry> AudioCacheStore::lookupBest(const QString &provider, const QString &trackId,
-                                                           bool alternative) {
+std::optional<AudioCacheEntry> AudioCacheStore::lookupBest(const QString &provider, const QString &trackId) {
     QMutexLocker locker(&m_mutex);
+    return lookupBestLocked(provider, trackId, {});
+}
+
+std::optional<AudioCacheEntry> AudioCacheStore::lookupBestLocked(const QString &provider,
+                                                                 const QString &trackId,
+                                                                 const QString &preferredQuality) {
     if (!m_available || m_limitMiB == 0 || provider.isEmpty() || trackId.isEmpty()) {
         return std::nullopt;
     }
@@ -535,12 +578,17 @@ std::optional<AudioCacheEntry> AudioCacheStore::lookupBest(const QString &provid
     qint64 bestScore = -1;
     for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
         if (it->meta.provider.trimmed().toLower() != normalizedProvider ||
-            it->meta.trackId.trimmed() != normalizedTrackId || it->meta.alternative != alternative) {
+            it->meta.trackId.trimmed() != normalizedTrackId) {
             continue;
         }
         const QFileInfo info(it->blobPath);
-        if (!info.exists() || !info.isFile() || info.isSymLink() || info.size() <= 0) {
+        if (!info.isFile() || !info.isReadable() || info.isSymLink() || info.size() <= 0 ||
+            info.size() != it->sizeBytes || info.fileName() != it->blobName) {
             continue;
+        }
+        if (!preferredQuality.isEmpty() && it->meta.quality == preferredQuality) {
+            bestKey = it.key();
+            break;
         }
         // 以码率为主、文件体积为辅，优先选音质更高的本地缓存。
         const qint64 score = (it->meta.bitrate > 0 ? it->meta.bitrate * 1000 : 0) + it->sizeBytes;
@@ -559,6 +607,18 @@ std::optional<AudioCacheEntry> AudioCacheStore::lookupBest(const QString &provid
         persistTouchLocked(bestKey, now);
     }
     return *it;
+}
+
+std::shared_ptr<AudioCachePin>
+AudioCacheStore::pinForAnalysis(const QString &provider, const QString &trackId, const QString &quality) {
+    QMutexLocker locker(&m_mutex);
+    const auto entry = lookupBestLocked(provider, trackId, quality == "auto" ? QString() : quality);
+    if (!entry || entry->meta.analysisBlocked) {
+        return {};
+    }
+    ++m_pinnedKeys[entry->cacheKey];
+    ++m_pinnedPaths[entry->blobPath];
+    return std::make_shared<AudioCachePin>(weak_from_this(), entry->cacheKey, entry->blobPath);
 }
 
 AudioCachePin AudioCacheStore::pin(const QString &cacheKey, const QString &filePath) {
@@ -613,7 +673,7 @@ std::optional<AudioCacheEntry> AudioCacheStore::commitStaging(const QString &sta
         return std::nullopt;
     }
 
-    const auto key = makeKey(meta.provider, meta.trackId, meta.quality, meta.alternative);
+    const auto key = makeKey(meta.provider, meta.trackId, meta.quality);
     const auto safeExt = sanitizeExtension(extension.isEmpty() ? meta.format : extension);
     QString blobName = key + QLatin1Char('.') + safeExt;
     QString targetPath = blobsDirectory() + QLatin1Char('/') + blobName;
@@ -773,11 +833,11 @@ bool AudioCacheStore::persistUpsertLocked(const AudioCacheEntry &entry) {
     if (m_db->usingSql) {
         return m_db->withDb([&entry](QSqlDatabase &db) {
             QSqlQuery query(db);
-            query.prepare(QStringLiteral(
-                "INSERT OR REPLACE INTO audio_cache_entry ("
-                "cache_key,provider,track_id,title,artist,album,cover,duration_ms,"
-                "quality,format,bitrate,alternative,blob_name,size_bytes,created_at,accessed_at"
-                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
+            query.prepare(QStringLiteral("INSERT OR REPLACE INTO audio_cache_entry ("
+                                         "cache_key,provider,track_id,title,artist,album,cover,duration_ms,"
+                                         "quality,format,bitrate,blob_name,size_bytes,created_at,"
+                                         "accessed_at,analysis_blocked"
+                                         ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
             query.addBindValue(nonNullText(entry.cacheKey));
             query.addBindValue(nonNullText(entry.meta.provider));
             query.addBindValue(nonNullText(entry.meta.trackId));
@@ -789,11 +849,11 @@ bool AudioCacheStore::persistUpsertLocked(const AudioCacheEntry &entry) {
             query.addBindValue(nonNullText(entry.meta.quality));
             query.addBindValue(nonNullText(entry.meta.format));
             query.addBindValue(entry.meta.bitrate);
-            query.addBindValue(entry.meta.alternative ? 1 : 0);
             query.addBindValue(nonNullText(entry.blobName));
             query.addBindValue(entry.sizeBytes);
             query.addBindValue(entry.createdAt);
             query.addBindValue(entry.accessedAt);
+            query.addBindValue(entry.meta.analysisBlocked ? 1 : 0);
             return query.exec();
         });
     }
@@ -852,6 +912,7 @@ bool AudioCacheStore::persistJsonFallbackLocked() {
     for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
         auto obj = it->toJson();
         obj.insert(QStringLiteral("blobName"), it->blobName);
+        obj.insert(QStringLiteral("analysisBlocked"), it->meta.analysisBlocked);
         array.append(obj);
     }
     QSaveFile file(m_rootDirectory + QStringLiteral("/index.json"));

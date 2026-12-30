@@ -6,6 +6,7 @@
 #include "PlatformFeatures.h"
 #include <QDateTime>
 #include <QDir>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <algorithm>
@@ -17,6 +18,7 @@ QJsonObject directoryState(const MusicDirectory &folder) {
     return {{"item", folder.item},
             {"songs", folder.songs},
             {"sortField", folder.sortField},
+            {"manualOrder", folder.manualOrder},
             {"sortDescending", folder.sortDescending},
             {"ids", folder.ids},
             {"albums", folder.albums},
@@ -37,6 +39,29 @@ QJsonObject directoryState(const MusicDirectory &folder) {
 int nonnegative(const QJsonValue &value) {
     return std::max(0, value.toInt());
 }
+}
+
+// 本机顺序属于账号和集合，不能随曲目详情的有效期或缓存预算一起淘汰。
+void MusicLibrary::rememberArchiveOrder() {
+    if (!archiveViewing() || directory->manualOrder.isEmpty() || !m_archiveOrder.contains(m_archiveKey) ||
+        m_archiveAccount != accountKey() + ':' + uid || m_archiveAccountGeneration != m_accountGeneration) {
+        return;
+    }
+    m_archiveManualOrders[m_archiveAccount].insert(m_archiveKey, QJsonObject{
+        {"manualOrder", directory->manualOrder}, {"sortField", directory->sortField},
+        {"sortDescending", directory->sortDescending}});
+}
+
+void MusicLibrary::restoreArchiveOrder(const QString &key, MusicDirectory &folder) const {
+    const auto saved = m_archiveManualOrders.value(m_archiveAccount).value(key).toObject();
+    const auto order = saved["manualOrder"].toArray();
+    if (order.isEmpty()) {
+        return;
+    }
+    // 旧快照只在手动排序生效时写入 manualOrder，没有单独的显示字段。
+    const auto field = saved["sortField"].toString();
+    const auto sort = MusicData::trackSortFields().contains(field) ? field : QStringLiteral("manual");
+    folder.updateSongs(folder.songs, sort, saved["sortDescending"].toBool(), order);
 }
 
 QJsonObject MusicLibrary::sessionState() const {
@@ -108,12 +133,22 @@ QJsonObject MusicLibrary::sessionState() const {
     for (auto index : groupIndices) {
         indices.append(index);
     }
+    // 会话文件由所有音源共用。保留旧版当前账号字段，其他账号只存排序，不恢复其浏览状态。
+    const auto activeAccount = accountKey() + ':' + uid;
+    QJsonObject otherOrders;
+    for (auto it = m_archiveManualOrders.cbegin(); it != m_archiveManualOrders.cend(); ++it) {
+        if (it.key() != activeAccount && !it.value().isEmpty()) {
+            otherOrders.insert(it.key(), it.value());
+        }
+    }
     return {{"provider", provider},
             {"variant", providerVariant},
             {"uid", uid},
             {"sources", sources},
             {"directories", folders},
             {"archiveCollections", archiveCollections},
+            {"archiveManualOrders", m_archiveManualOrders.value(activeAccount)},
+            {"otherArchiveManualOrders", otherOrders},
             {"current", inArchive ? QJsonObject{} : current},
             {"selectedPhysical", selectedPhysical},
             {"selectedLane", selectedLane},
@@ -128,6 +163,10 @@ QJsonObject MusicLibrary::sessionState() const {
             {"playlistCursor", playlistCursor},
             {"albumCursor", albumCursor},
             {"likedCursor", likedCursor},
+            {"appleSongsFiltered", isAppleMusic()},
+#ifdef RHINE_MUSICKIT
+            {"applePlaylistsFetchedMs", m_applePlaylists.fetchedMs},
+#endif
             {"likedIDs", likedIDs ? QJsonValue(*likedIDs) : QJsonValue()},
             {"groupName", groupName},
             {"groupIndices", indices},
@@ -149,16 +188,34 @@ QJsonObject MusicLibrary::sessionState() const {
 
 bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     const auto savedVariant = saved["variant"].toString(saved["edition"].toString());
+    // 启动时可能已经切换音源或尚未恢复登录。先取回各自的排序，避免下一次保存覆盖它们。
+    const auto savedProvider = saved["provider"].toString();
+    if (!savedProvider.isEmpty()) {
+        const auto scope = savedVariant.isEmpty() ? savedProvider : savedProvider + "-" + savedVariant;
+        auto accounts = saved["otherArchiveManualOrders"].toObject();
+        accounts.insert(scope + ':' + saved["uid"].toString(), saved["archiveManualOrders"].toObject());
+        for (auto it = accounts.constBegin(); it != accounts.constEnd(); ++it) {
+            if (!m_archiveManualOrders.contains(it.key()) && !it.value().toObject().isEmpty()) {
+                m_archiveManualOrders.insert(it.key(), it.value().toObject());
+            }
+        }
+    }
     if (saved["provider"] != provider || savedVariant != providerVariant ||
         saved["uid"].toString() != uid) {
         return false;
     }
     const auto sources = saved["sources"].toArray();
-    const int lane = saved["selectedLane"].toInt(-1);
-    const int physical = saved["selectedPhysical"].toInt(-1);
-    if (sources.size() != 5 || lane < 0 || lane >= 5 || physical < -1 || physical >= 40 ||
-        (physical >= 0 && !physicalSlots[lane].contains(physical))) {
+    if (sources.size() != 5) {
         return false;
+    }
+    // 浏览位置可能来自旧布局，不能因此丢弃同一账号的资料库、队列与当前歌曲。
+    int lane = saved["selectedLane"].toInt(-1);
+    int physical = saved["selectedPhysical"].toInt(-1);
+    if (lane < 0 || lane >= 5) {
+        lane = 0;
+        physical = -1;
+    } else if (!physicalSlots[lane].contains(physical)) {
+        physical = -1;
     }
     const auto folders = saved["directories"].toArray();
     if (folders.size() > 64) {
@@ -172,6 +229,16 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     if (m_restoredArchiveCollections.size() > ArchiveCollectionCacheLimit) {
         m_restoredArchiveCollections = {};
     }
+    auto orders = saved["archiveManualOrders"].toObject();
+    for (auto it = m_restoredArchiveCollections.constBegin(); it != m_restoredArchiveCollections.constEnd(); ++it) {
+        const auto snapshot = it.value().toObject();
+        const auto order = snapshot["manualOrder"].toArray();
+        if (!orders.contains(it.key()) && !order.isEmpty() && order.size() <= ArchiveCollectionCachedIds) {
+            orders.insert(it.key(), QJsonObject{{"manualOrder", order}, {"sortField", snapshot["sortField"]},
+                                               {"sortDescending", snapshot["sortDescending"]}});
+        }
+    }
+    m_archiveManualOrders.insert(accountKey() + ':' + uid, orders);
     for (int i = 0; i < 5; ++i) {
         const auto source = sources[i].toObject();
         const auto raw = source["items"].toArray();
@@ -181,6 +248,25 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         offsets[i] = std::clamp(source["offset"].toInt(), 0, std::max(0, int(lists[i].size()) - 1));
         rowMemory[i] = std::clamp(source["row"].toInt(), 0, 7);
         hasMore[i] = source["more"].toBool();
+    }
+    if (isAppleMusic()) {
+        m_applePlaylists = {saved["applePlaylistsFetchedMs"].toInteger()};
+    }
+    // Old session rows predate the MusicKit import filter. Re-fetch ambiguous
+    // rows because the serialized track does not retain Apple's playParams.
+    const bool reloadAppleSongs = isAppleMusic() && !saved["appleSongsFiltered"].toBool() &&
+        std::any_of(lists[1].cbegin(), lists[1].cend(),
+        [](const QJsonValue &value) {
+            const auto song = value.toObject();
+            return song["title"] == QStringLiteral("标题") && song["id"].toString().startsWith("library-") &&
+                   song["artist"].toString().isEmpty() && song["album"].toString().isEmpty() &&
+                   song["cover"].toString().isEmpty() && song["duration"].toInt() <= 1500;
+        });
+    if (reloadAppleSongs) {
+        lists[1] = {};
+        offsets[1] = rowMemory[1] = totals[1] = 0;
+        hasMore[1] = true;
+        m_pendingLane = 1;
     }
     directory.reset();
     for (const auto &entry : folders) {
@@ -193,7 +279,9 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         folder->item = value["item"].toObject();
         folder->songs = value["songs"].toArray();
         const auto sortField = value["sortField"].toString("none");
-        if (MusicData::trackSortFields().contains(sortField)) {
+        folder->manualOrder = value["manualOrder"].toArray();
+        if (MusicData::trackSortFields().contains(sortField) ||
+            (sortField == "manual" && !folder->manualOrder.isEmpty())) {
             folder->sortField = sortField;
         }
         folder->sortDescending = sortField == "reverse" || value["sortDescending"].toBool();
@@ -223,7 +311,10 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     playlistCursor = nonnegative(saved["playlistCursor"]);
     albumCursor = nonnegative(saved["albumCursor"]);
     likedCursor = nonnegative(saved["likedCursor"]);
-    if (!isLocal() && saved["likedIDs"].isArray()) {
+    if (reloadAppleSongs) {
+        likedCursor = 0;
+        clearLikedIDs();
+    } else if (!isLocal() && saved["likedIDs"].isArray()) {
         replaceLikedIDs(saved["likedIDs"].toArray());
     } else {
         clearLikedIDs();
@@ -233,6 +324,11 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     groupIndices.clear();
     for (const auto &value : saved["groupIndices"].toArray()) {
         groupIndices.append(nonnegative(value));
+    }
+    if (reloadAppleSongs && groupLane == 1) {
+        groupIndices.clear();
+        groupLane = -1;
+        groupName.clear();
     }
     current = saved["current"].toObject();
     if (isHiddenPlaylist(current)) {
@@ -310,10 +406,10 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     return true;
 }
 
-QJsonObject NativeApplication::sessionState() const {
+QJsonObject NativeApplication::sessionState(bool includePlaybackState) const {
     return {{"version", 1},
             {"library", music.sessionState()},
-            {"player", music.player.sessionState()},
+            {"player", music.player.sessionState(includePlaybackState)},
             {"view", QJsonObject{{"mode", m_scene->mode()},
                                  {"selected", m_scene->selection()},
                                  {"tab", hud.tab},
@@ -366,12 +462,25 @@ bool NativeApplication::restoreSessionState(const QJsonObject &saved) {
 }
 
 void NativeApplication::saveSession() {
+#ifdef RHINE_MUSICKIT
+    // 后台自动换曲后可能不再收到退出通知，不能用普通快照覆盖播放意图。
+    writeSession(QGuiApplication::applicationState() != Qt::ApplicationActive);
+#else
+    writeSession(false);
+#endif
+}
+
+void NativeApplication::saveSessionOnExit() {
+    writeSession(true);
+}
+
+void NativeApplication::writeSession(bool includePlaybackState) {
     if (m_host->offline) {
         return;
     }
     const auto directory = AppStorage::dataDirectory();
     const auto path = directory + "/session.json";
-    const auto bytes = QJsonDocument(sessionState()).toJson(QJsonDocument::Compact);
+    const auto bytes = QJsonDocument(sessionState(includePlaybackState)).toJson(QJsonDocument::Compact);
     if (bytes.size() > 64 * 1024 * 1024) {
         qWarning("会话过大，已保留原有存档");
         return;

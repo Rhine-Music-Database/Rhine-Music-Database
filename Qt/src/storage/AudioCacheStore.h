@@ -22,7 +22,7 @@ struct AudioCacheMeta {
     QString quality;
     QString format;
     qint64 bitrate = 0;
-    bool alternative = false;
+    bool analysisBlocked = false;
 };
 
 struct AudioCacheEntry {
@@ -102,8 +102,7 @@ class AudioCacheStore : public std::enable_shared_from_this<AudioCacheStore> {
     qint64 limitMiB() const;
     QString rootDirectory() const;
 
-    static QString makeKey(const QString &provider, const QString &trackId, const QString &quality,
-                           bool alternative);
+    static QString makeKey(const QString &provider, const QString &trackId, const QString &quality);
     static QString sanitizeExtension(const QString &extension);
     static QString sniffMagicExtension(const QByteArray &header);
     static QString sniffExtension(const QByteArray &header, const QString &contentType,
@@ -115,11 +114,14 @@ class AudioCacheStore : public std::enable_shared_from_this<AudioCacheStore> {
 
     /** 按精确音质与来源查找完整缓存。 */
     std::optional<AudioCacheEntry> lookup(const QString &provider, const QString &trackId,
-                                          const QString &quality, bool alternative);
+                                          const QString &quality);
 
     /** 查找同一曲目已缓存的最高优先级条目（按音质体积/最近访问优先，用于离线回退）。 */
-    std::optional<AudioCacheEntry> lookupBest(const QString &provider, const QString &trackId,
-                                              bool alternative);
+    std::optional<AudioCacheEntry> lookupBest(const QString &provider, const QString &trackId);
+
+    /** 在同一把锁内选择并保留完整文件，优先指定音质，其次使用同曲最佳缓存。 */
+    std::shared_ptr<AudioCachePin> pinForAnalysis(const QString &provider, const QString &trackId,
+                                                  const QString &quality);
 
     /** 钉住缓存文件，防止播放/代理/过渡分析期间物理文件被提前删除。 */
     AudioCachePin pin(const QString &cacheKey, const QString &filePath);
@@ -142,6 +144,8 @@ class AudioCacheStore : public std::enable_shared_from_this<AudioCacheStore> {
     friend class AudioCachePin;
     struct DatabaseState;
 
+    std::optional<AudioCacheEntry> lookupBestLocked(const QString &provider, const QString &trackId,
+                                                    const QString &preferredQuality);
     void unpin(const QString &cacheKey, const QString &filePath);
     bool openDatabaseLocked();
     void loadIndexLocked();

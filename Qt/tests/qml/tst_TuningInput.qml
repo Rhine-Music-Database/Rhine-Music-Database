@@ -1,3 +1,4 @@
+// @rhine-test qt_tuning_input_regression ui.tuning.edit_values DSP | 调音参数输入
 import QtQuick
 import QtTest
 import "../../qml"
@@ -19,6 +20,8 @@ Item {
         property string value: ""
         property real distance: 0
         function stopSettingsFlick() { return false; }
+        property real releaseSpeed: 0
+        function flickSettings(speed) { releaseSpeed = speed; }
         function dragSettings(delta) { distance += delta; }
         function wheelInput(x, y, delta, angle) { distance -= delta; }
         function action(route) {
@@ -39,6 +42,7 @@ Item {
             surface.compactLayout = false;
             panel.value = "";
             panel.distance = 0;
+            panel.releaseSpeed = 0;
             panel.hits = [{x: 100, y: 100, width: 600, height: 80, tuningTrack: true,
                            minimum: -20, maximum: 20, step: 2, action: "setting:dsp-band-32:0"}];
         }
@@ -70,6 +74,22 @@ Item {
             mouseRelease(surface, 320, 70);
             surface.width = 500;
             compare(panel.value, "");
+        }
+        function test_settingsFlick() {
+            surface.compactLayout = true;
+            mousePress(surface, 170, 210);
+            mouseMove(surface, 170, 150);
+            mouseRelease(surface, 170, 150);
+            compare(panel.distance, 120);
+            verify(panel.releaseSpeed > 0);
+        }
+        function test_stopBeforeRelease() {
+            surface.compactLayout = true;
+            mousePress(surface, 170, 210);
+            mouseMove(surface, 170, 150);
+            wait(120);
+            mouseRelease(surface, 170, 150);
+            compare(panel.releaseSpeed, 0);
         }
         function test_scroll() {
             surface.compactLayout = true;

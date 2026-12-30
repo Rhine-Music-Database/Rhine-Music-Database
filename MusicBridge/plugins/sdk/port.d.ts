@@ -204,6 +204,8 @@ export interface ProviderCapabilities {
     resolveLink?: boolean;
     detail?: boolean;
     playback?: boolean;
+    /** @deprecated 音乐工作室忽略此能力标记。插件可在单曲播放响应中禁止分析。 */
+    rehearsalAnalysis?: boolean;
     preview?: boolean;
     lyrics?: boolean;
     comments?: boolean;
@@ -217,7 +219,6 @@ export interface ProviderCapabilities {
     likedAlbums?: boolean;
     mv?: boolean;
     officialPlayback?: boolean;
-    alternativeSource?: boolean;
     mutations?: Record<string, boolean>;
     playlistManagement?: Record<string, boolean>;
 }
@@ -233,7 +234,6 @@ export interface ProviderLyrics {
 
 export interface ProviderMedia {
     hosts: string[];
-    alternativeHosts?: string[];
     coverHosts?: string[];
     allowHttp?: boolean;
     schemePolicy?: 'https' | 'http-or-https';
@@ -416,6 +416,8 @@ export interface PlaybackSource {
     providerTier?: string;
     qualityId?: string;
     trial?: boolean;
+    /** 设为 false 可禁止分析此曲。缺省时可分析完整歌曲，试听片段始终禁止分析。 */
+    rehearsalAnalysis?: boolean;
     restriction?: string;
     qualityFallback?: string;
 }
@@ -657,7 +659,6 @@ export interface PlaybackReportAudio {
     br?: number;
     format?: string;
     cached?: boolean;
-    alternative?: boolean;
 }
 
 export interface PlaybackReportPayload {
@@ -702,8 +703,9 @@ export interface ProviderAdapter {
     trackPage?(ref: EntityRef, offset?: number): Promise<Page<Track>>;
     catalog?(): Promise<Page<MusicEntity>>;
 
-    playback?(ref: Track, qualityId: string, alternative: boolean): Promise<PlaybackSource>;
-    preview?(ref: Track, qualityId: string, alternative: boolean): Promise<PlaybackSource>;
+    /** 2.x 的第三个参数仅保留调用位置。新实现可只接收前两项。 */
+    playback?(ref: Track, qualityId: string, reserved: false): Promise<PlaybackSource>;
+    preview?(ref: Track, qualityId: string, reserved: false): Promise<PlaybackSource>;
     lyrics?(ref: Track): Promise<LyricsDocument | null>;
 
     account?(): Promise<Account | null>;

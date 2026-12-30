@@ -3,6 +3,7 @@
 #include "PlaybackCapabilities.h"
 #include "ToolbarIcons.h"
 #include "hud/HudTheme.h"
+#include <QTextBoundaryFinder>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -78,6 +79,11 @@ void ResponsiveHudCanvas::selection(QRectF r, QJsonArray color, QJsonArray strip
     if (!m_glass) {
         fill({r.left(), r.top(), stripeWidth, r.height()}, stripe);
     }
+}
+void ResponsiveHudCanvas::trackSelection(double top, double height) {
+    // 封面从 x=20 开始。莱茵主题把底色外扩，给金线和封面之间留出 6 点间距。
+    const double inset = m_glass ? 20. : 12.;
+    selection({inset, top, 393. - 2 * inset, height}, raised, amber);
 }
 void ResponsiveHudCanvas::roundedFill(QRectF r, double radius, QJsonArray c) {
     if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
@@ -173,6 +179,39 @@ void ResponsiveHudCanvas::text(QString v, double x, double y, double size, doubl
     commands.append(QJsonArray{"text", fitText(std::move(v), size, width, weight), x, y, size, weight, 0,
                                c.isEmpty() ? ink : c});
 }
+double ResponsiveHudCanvas::textElided(const QString &value, double x, double y, double size, double width,
+                                       const QString &weight, const QJsonArray &color) {
+    if (value.isEmpty() || width <= 0.) {
+        return 0.;
+    }
+    const double full = measure(value, size, weight);
+    if (full <= width) {
+        text(value, x, y, size, width, weight, color);
+        return full;
+    }
+    // 曲名和昵称中间常有空格，按实际宽度截断，避免整段副标题被省略。
+    const auto dots = QStringLiteral("…");
+    QTextBoundaryFinder glyph(QTextBoundaryFinder::Grapheme, value);
+    qsizetype lo = 0, hi = value.size();
+    while (lo + 1 < hi) {
+        glyph.setPosition((lo + hi) / 2);
+        auto cut = glyph.isAtBoundary() ? glyph.position() : glyph.toNextBoundary();
+        if (cut >= hi) {
+            cut = glyph.toPreviousBoundary();
+        }
+        if (cut <= lo) {
+            break;
+        }
+        if (measure(value.first(cut) + dots, size, weight) <= width) {
+            lo = cut;
+        } else {
+            hi = cut;
+        }
+    }
+    const auto fitted = value.first(lo).trimmed() + dots;
+    text(fitted, x, y, size, width, weight, color);
+    return measure(fitted, size, weight);
+}
 void ResponsiveHudCanvas::blurText(QString v, double x, double y, double size, double width, QString weight,
                                    QJsonArray c, double radius) {
     if ((m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
@@ -228,6 +267,12 @@ void ResponsiveHudCanvas::centered(QString value, double cx, double cy, double s
 void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJsonArray color) {
     static const QHash<QString, QString> paths{
         {"back", "M 15 5 L 8 12 L 15 19"},
+        {"chevron-right", "M 9 5 L 16 12 L 9 19"},
+        {"quote-bubble", "M 6 3 H 18 Q 22 3 22 7 V 14 Q 22 18 18 18 H 11 L 6 22 V 18 Q 2 18 2 14 V 7 "
+                         "Q 2 3 6 3 Z M 7.5 8 H 10 V 10.5 Q 10 12.5 8 13.5 M 10 10.5 H 7.5 V 8 "
+                         "M 14 8 H 16.5 V 10.5 Q 16.5 12.5 14.5 13.5 M 16.5 10.5 H 14 V 8"},
+        {"comment", "M 8 4 H 16 Q 22 4 22 10 V 12 Q 22 18 16 18 H 11 L 6 21 V 17 "
+                    "Q 2 16 2 12 V 10 Q 2 4 8 4 Z M 7 10 H 17 M 7 13 H 13"},
         {"right", "M 4 12 L 20 12 L 14 6 M 20 12 L 14 18"},
         {"down", "M 12 3 L 12 21 L 6 15 M 12 21 L 18 15"},
         {"play", "M 8 4 L 21 12 L 8 20 Z"},
@@ -235,6 +280,8 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
         {"next", "M 19 4 L 19 20 M 4 4 L 16 12 L 4 20 Z"},
         {"transport-prev", "M 4 4 L 4 20 M 19 4 Q 21 3 21 6 L 21 18 Q 21 21 19 20 L 8 14 Q 5 12 8 10 Z"},
         {"transport-next", "M 20 4 L 20 20 M 5 4 Q 3 3 3 6 L 3 18 Q 3 21 5 20 L 16 14 Q 19 12 16 10 Z"},
+        {"trash", "M 3 6 L 21 6 M 9 6 L 9 3 L 15 3 L 15 6 M 5 6 L 6 21 L 18 21 L 19 6 "
+                  "M 10 9 L 10 18 M 14 9 L 14 18"},
         {"queue", "M 3 5 L 21 5 M 3 10 L 21 10 M 3 15 L 12 15 M 17 14 L 22 18 L 17 22 Z"},
         {"compass", "M 21 12 C 21 24 3 24 3 12 C 3 0 21 0 21 12 Z M 16 7 L 14 14 L 7 17 L 10 10 Z"},
         {"folder", "M 2 6 L 9 6 L 11 8 L 22 8 L 22 21 L 2 21 Z M 2 6 L 2 3 L 9 3 L 11 6 L 21 6"},
@@ -242,6 +289,13 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
         {"close", "M 6 6 L 18 18 M 6 18 L 18 6"},
         {"user", "M 16 6 C 16 12 8 12 8 6 C 8 0 16 0 16 6 Z M 4 22 C 4 12 20 12 20 22"},
         {"more", "M 5 12 L 6 12 M 11 12 L 12 12 M 17 12 L 18 12"},
+        {"mode-off", "M 3 6 L 20 6 M 3 12 L 20 12 M 3 18 L 13 18 M 17 15 L 21 18 L 17 21"},
+        {"mode-all", "M 3 11 L 3 9 Q 3 6 6 6 L 20 6 L 17 3 M 20 6 L 17 9 M 21 13 L 21 15 Q 21 18 18 18 L 4 "
+                     "18 L 7 21 M 4 18 L 7 15"},
+        {"mode-one", "M 3 10 Q 3 5 7 5 L 20 5 L 17 2 M 20 5 L 17 8 M 21 14 Q 21 19 17 19 L 4 19 L 7 22 M 4 "
+                     "19 L 7 16 M 10 11 L 12.5 9 L 12.5 15"},
+        {"mode-shuffle", "M 3 6 C 10 6 13 18 20 18 L 17 15 M 20 18 L 17 21 M 3 18 Q 6 18 9 15 M 14 9 Q 17 6 "
+                         "20 6 L 17 3 M 20 6 L 17 9"},
         {"sort", "M 4 6 L 20 6 M 7 12 L 17 12 M 10 18 L 14 18"}};
     static const QHash<QString, QString> filledPaths{
         {"waveform", ToolbarIcons::waveform},
@@ -256,7 +310,14 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
     commands.append(QJsonArray{"translate", x, y});
     commands.append(QJsonArray{"scale", size / 24, size / 24});
     const auto resolved = color.isEmpty() ? ink : color;
-    if (const auto fillIt = filledPaths.constFind(name); fillIt != filledPaths.cend()) {
+    if (name == "more") {
+        for (const auto dot : {4., 10., 16.}) {
+            commands.append(QJsonArray{"ellipse", resolved, dot, 10., 4., 4.});
+        }
+    } else if (m_glass && name == "play") {
+        commands.append(QJsonArray{"fill-path", "M 6 5 Q 6 2 9 4 L 20 10 Q 23 12 20 14 L 9 20 Q 6 22 6 19 Z",
+                                   resolved});
+    } else if (const auto fillIt = filledPaths.constFind(name); fillIt != filledPaths.cend()) {
         commands.append(QJsonArray{"fill-path", *fillIt, resolved});
     } else {
         commands.append(QJsonArray{"path", paths.value(name, paths["more"]), 1.5, resolved});
@@ -273,9 +334,13 @@ void ResponsiveHudCanvas::image(QString key, QRectF r) {
         commands.append(QJsonArray{"image", key, r.x(), r.y(), r.width(), r.height()});
     }
 }
-void ResponsiveHudCanvas::roundedImage(QString key, QRectF r, double radius) {
+void ResponsiveHudCanvas::roundedImage(QString key, QRectF r, double radius, bool aspectFill) {
     if (!key.isEmpty() && (!m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {
-        commands.append(QJsonArray{"rounded-image", key, r.x(), r.y(), r.width(), r.height(), radius});
+        QJsonArray command{"rounded-image", key, r.x(), r.y(), r.width(), r.height(), radius};
+        if (aspectFill) {
+            command.append(true);
+        }
+        commands.append(command);
     }
 }
 void ResponsiveHudCanvas::hit(QRectF r, QString action, QString label, QJsonObject details) {
@@ -315,9 +380,18 @@ void ResponsiveHudCanvas::fieldUnclipped(QString name, QRectF r) {
 }
 void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool primary, bool selected) {
     if (m_glass) {
-        fillSurface(r, primary ? amber : selected ? line : raised, HudUi::Shape::Capsule);
-        centered(fitText(title, 13, r.width() - 16, "demibold"), r.center().x(), r.center().y(), 13,
-                 "demibold", primary ? paper : ink);
+        auto background = ink;
+        background[3] = .09;
+        if (primary || selected) {
+            background = amber;
+            background[3] = .18;
+        }
+        if (!m_inGlassSurface) {
+            fillSurface(r, background, HudUi::Shape::Capsule);
+        }
+        const double size = r.width() >= 100. ? 15. : 13.;
+        centered(fitText(title, size, r.width() - 16, "demibold"), r.center().x(), r.center().y(), size,
+                 "demibold", primary || selected ? amber : ink);
         hit(r, action, title);
         return;
     }
@@ -333,18 +407,27 @@ void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool p
 void ResponsiveHudCanvas::actionButton(QRectF r, QString iconName, QString title, QString action,
                                        bool primary, bool selected, bool enabled) {
     if (m_glass) {
-        auto background = primary && enabled ? amber : raised;
-        if (!primary || !enabled) {
-            background[3] = .94;
+        auto background = primary ? amber : ink;
+        background[3] = primary ? .19 : .10;
+        auto color = enabled ? ink : muted;
+        if (enabled && selected) {
+            color = amber;
         }
-        const auto color = !enabled ? muted : primary ? paper : selected ? amber : ink;
         if (!m_inGlassSurface) {
             fillSurface(r, background, HudUi::Shape::Capsule);
         }
-        const auto label = fitText(title, 13, r.width() - 36, "demibold");
-        const double left = r.center().x() - (22 + measure(label, 13, "demibold")) / 2;
-        icon(iconName, left, r.center().y() - 8, 16, color);
-        centered(label, r.center().x() + 11, r.center().y(), 13, "demibold", color);
+        const double size = primary ? 16. : 14.;
+        const auto label = fitText(title, size, r.width() - 32., "demibold");
+        const double left = r.center().x() - (24. + measure(label, size, "demibold")) / 2.;
+        if (m_inGlassSurface && iconName == "play") {
+            symbol("play.fill", left + 9., r.center().y(), 15., "semibold", color);
+        } else if (m_inGlassSurface && (iconName == "search" || iconName == "sort")) {
+            symbol(iconName == "search" ? "magnifyingglass" : "arrow.up.arrow.down", left + 9.,
+                   r.center().y(), 14., "semibold", color);
+        } else {
+            icon(iconName, left, r.center().y() - 9., 18., color);
+        }
+        centered(label, r.center().x() + 12., r.center().y(), size, "demibold", color);
         if (enabled) {
             hit(r, action, title);
         }
@@ -371,8 +454,10 @@ void ResponsiveHudCanvas::actionButton(QRectF r, QString iconName, QString title
 }
 void ResponsiveHudCanvas::chip(QRectF r, QString title, QString action, bool selected) {
     if (m_glass) {
-        fillSurface(r, selected ? line : surface, HudUi::Shape::Capsule);
-        centered(fitText(title, 12, r.width() - 12, "demibold"), r.center().x(), r.center().y(), 12,
+        if (selected) {
+            fillSurface(r, {1., 1., 1., .13}, HudUi::Shape::Capsule);
+        }
+        centered(fitText(title, 13, r.width() - 12, "demibold"), r.center().x(), r.center().y(), 13,
                  "demibold", selected ? ink : muted);
         hit(r, action, title);
         return;
@@ -385,6 +470,10 @@ void ResponsiveHudCanvas::chip(QRectF r, QString title, QString action, bool sel
     hit(r, action, title);
 }
 void ResponsiveHudCanvas::section(double y, QString title, QString subtitle) {
+    if (m_glass) {
+        text(title, 20, y, 18, 220, "bold");
+        return;
+    }
     text(title, 20, y, 17, 220, "demibold");
     text(subtitle, 245, y + 5, 9, 128, "regular", muted);
 }
@@ -392,7 +481,7 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
                               QString number, bool current, QString remove, QString playAction, QString image,
                               bool hasImage, const QString &titleNote) {
     if (current) {
-        selection({20, y, 353, 68}, raised, amber);
+        trackSelection(y, 68);
     }
     double left = number.isEmpty() ? 20 : 54;
     if (hasImage) {
@@ -408,7 +497,9 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
                 this->image(image, artwork);
             }
         }
-        border(artwork, line, HudUi::Shape::Artwork);
+        if (!m_glass) {
+            border(artwork, line, HudUi::Shape::Artwork);
+        }
     } else {
         text(number, 25, y + 24, 11, 26, "regular", muted);
     }
@@ -417,7 +508,7 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
     if (titleNote.isEmpty()) {
         QJsonArray titleColor = ink;
         if (current) {
-            titleColor = m_glass ? amber : QJsonArray{.455, .333, .098, 1};
+            titleColor = m_dark ? amber : QJsonArray{.455, .333, .098, 1};
         }
         text(title, left, y + 12, 14, titleWidth, "demibold", titleColor);
     } else {
@@ -439,7 +530,8 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
         icon("close", 342, y + 25, 16);
         hit({329, y + 12, 44, 44}, remove, "移除 " + title);
     }
-    fill({20, y + 67, 353, .6}, line);
+    const double separatorLeft = m_glass ? left : 20.;
+    fill({separatorLeft, y + 67, 373. - separatorLeft, .6}, line);
     hit({20, y, remove.isEmpty() ? 353. : 305., 67}, action, title + titleNote);
     if (!playAction.isEmpty()) {
         text("▶ 全部", 309, y + 24, 10, 64);
@@ -449,8 +541,12 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
 void ResponsiveHudCanvas::indexRow(double y, QString title, QString subtitle, QString action,
                                    QString iconName) {
     icon(iconName, 20, y + 24, 20);
-    text(title, 52, y + 12, 14, 287, "demibold");
-    text(subtitle, 52, y + 36, 11, 287, "regular", muted);
+    if (m_glass) {
+        text(title, 52, y + 23, 16, 287, "demibold");
+    } else {
+        text(title, 52, y + 12, 14, 287, "demibold");
+        text(subtitle, 52, y + 36, 11, 287, "regular", muted);
+    }
     icon("right", 352, y + 25, 16);
     fill({20, y + 67, 353, .6}, line);
     hit({20, y, 353, 67}, action, title);
@@ -465,21 +561,45 @@ void ResponsiveHudCanvas::endContent() {
     commands.append(QJsonArray{"restore"});
     m_content = false;
 }
+// 四个一级页面共用同一排版原点。只校正字形的左侧留白，避免中英文切换改变基线。
+QRectF ResponsiveHudCanvas::rootTitle(const QString &title, double width, double collapse, bool reduced) {
+    const double size = 30. - 12. * collapse;
+    const auto bounds = textBounds(title, size, width, "bold");
+    const auto reference = textBounds("我的", size, width, "bold");
+    const double centeredX = (393. - bounds.width()) * .5;
+    const double x = reduced ? 20. : 20. + (centeredX - 20.) * collapse;
+    const QPointF origin{x - bounds.left(), 84. + 4. * collapse - reference.center().y()};
+    text(title, origin.x(), origin.y(), size, width, "bold");
+    return bounds.translated(origin);
+}
+
 void ResponsiveHudCanvas::terminalHeader(const QString &title, const QString &code, const QString &identifier,
                                          double titleLeft) {
     if (m_glass) {
+#ifndef Q_OS_IOS
         text(RHINE_HUD_BRAND, 23, 39, 11, 115, "demibold", muted);
-        text(title, titleLeft, 66, 27, titleLeft == 20. ? 290. : 356. - titleLeft, "bold");
+#endif
+        if (titleLeft == 20.) {
+            rootTitle(title, 290.);
+        } else {
+            text(title, titleLeft, 66., 27., 356. - titleLeft, "bold");
+        }
         return;
     }
+#ifndef Q_OS_IOS
     // 品牌信息分列两端，为灵动岛保留中央留白。
     text(RHINE_HUD_BRAND, 23, 22, 17, 115, "bold");
     text("AUDIO TERMINAL", 23, 43, 7, 115, "regular", muted);
     rightText(RHINE_TERMINAL_CODE, 370, 29, 7, "regular", muted);
-    text(title, titleLeft, 66, 23, titleLeft == 20. ? 290. : 356. - titleLeft, "demibold");
-    fill({20, 101, 25, 14}, amber);
-    centered(code, 32.5, 108, 8, "demibold", m_glass ? paper : ink);
-    text(identifier, 53, 104, 7, 265, "regular", muted);
+#endif
+    if (titleLeft == 20.) {
+        rootTitle(title, 290.);
+    } else {
+        text(title, titleLeft, 66., 23., 356. - titleLeft, "demibold");
+    }
+    fill({20, 104, 25, 14}, amber);
+    centered(code, 32.5, 111, 8, "demibold", m_glass ? paper : ink);
+    text(identifier, 53, 107, 7, 265, "regular", muted);
     fill({20, 120, 353, .6}, ink);
     auto calibration = line;
     calibration[3] = .6;
@@ -489,18 +609,37 @@ void ResponsiveHudCanvas::terminalHeader(const QString &title, const QString &co
 }
 void ResponsiveHudCanvas::terminalSearchField(QRectF bounds, bool focused, bool canSubmit) {
     fillSurface(bounds, surface, HudUi::Shape::Capsule);
-    border(bounds, focused ? amber : line, HudUi::Shape::Capsule);
+    if (focused || !m_glass) {
+        border(bounds, focused ? amber : line, HudUi::Shape::Capsule);
+    }
     const double iconTop = bounds.center().y() - 8.5;
     icon("search", bounds.left() + 12., iconTop, 17.);
     icon("right", bounds.right() - 28., iconTop, 17., canSubmit ? ink : muted);
 }
 void ResponsiveHudCanvas::header(QString title, bool back, bool libraryBack, bool showSettings) {
+    if (m_glass) {
+        const double x = back ? 60. : 20.;
+        const double width = (libraryBack ? 281. : 326.) - x;
+        const double center = 66. + textBounds(title, 27., width, "bold").center().y();
+        text(title, x, 66., 27., width, "bold");
+        if (back) {
+            icon("back", 20., center - 11., 22.);
+            hit({10., center - 22., 44., 44.}, "close-modal", "返回");
+        }
+        if (libraryBack) {
+            button({291., center - 22., 82., 44.}, "返回", "back");
+        } else if (showSettings) {
+            icon("settings", 340., center - 11., 22.);
+            hit({329., center - 22., 44., 44.}, "settings", "设置");
+        }
+        return;
+    }
     if (back) {
         icon("back", 28, 88);
         hit({16, 76, 44, 44}, "close-modal", "返回");
     }
     const double x = back ? 74 : 20;
-    text(m_glass ? RHINE_HUD_BRAND : RHINE_HUD_BRAND " / AUDIO ARCHIVE", x, 69, 8, libraryBack ? 175 : 240,
+    text(RHINE_HUD_BRAND " / AUDIO ARCHIVE", x, 69, 8, libraryBack ? 175 : 240,
          "regular", muted);
     text(title, x, 87, 25, libraryBack ? 185 : back ? 246 : 300, "demibold");
     if (libraryBack) {

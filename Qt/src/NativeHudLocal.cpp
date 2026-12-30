@@ -17,11 +17,19 @@ void NativeHud::localPanel(double x, double y, double width) {
     text(QStringLiteral("已索引 %1 首 / %2 个导入位置").arg(local.songs().size()).arg(local.roots().size()),
          left, y + 273, 16, "demibold");
     const auto roots = local.roots();
-    listOffset = std::min(listOffset, std::max(0, int(roots.size()) - 4));
-    for (int row = 0; row < 4 && row + listOffset < roots.size(); ++row) {
-        const auto index = row + listOffset;
+    // 辅助页面的语义模型由竖屏视口统一裁剪。
+    const int reach = std::max(0, int(roots.size()) - 4);
+    const double shift = m_localRowScroll.sync(listOffset, 82., reach);
+    const QRectF viewport(left, y + 308, usable, 4 * 82.);
+    const auto firstHit = hits.size();
+    save();
+    clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+    const int visible = m_contentSink ? int(roots.size()) : 4 + (shift > 0. ? 1 : 0);
+    const int first = m_contentSink ? 0 : listOffset;
+    for (int row = 0; row < visible && row + first < roots.size(); ++row) {
+        const auto index = row + first;
         const auto root = roots.at(index).toObject();
-        const auto top = y + 320 + row * 82;
+        const auto top = y + 320 + row * 82 - shift;
         const auto path = root["path"].toString();
         rule(left, top - 12, usable, 0.2);
         limited(root["name"].toString(), left, top, 20, usable - 135, "demibold");
@@ -32,6 +40,12 @@ void NativeHud::localPanel(double x, double y, double width) {
                    "local:remove:" + QString::number(index), 13);
         }
     }
+    restore();
+    if (!m_contentSink) {
+        HudScroll::clipHits(hits, firstHit, viewport);
+        drawRail(HudRail::Local, {viewport.right() + 12, viewport.top(), 2, viewport.height()},
+                 reach * 82., m_localRowScroll.position, 82.);
+    }
     if (roots.isEmpty()) {
         text("选择音乐文件夹，递归导入其中的音乐。", left, y + 360, 20);
         text("只建立索引，音乐文件保留在原位置。", left, y + 405, 16);
@@ -39,6 +53,9 @@ void NativeHud::localPanel(double x, double y, double width) {
     limited(local.status, left, y + 682, 13, usable);
     text("本地标签与封面优先；缺失歌词或封面时自动匹配。", left, y + 718, 12);
     button("浏览全部歌曲 →", left, y + 767, 230, 40, "local:browse", 15);
+    if (m_contentSink) {
+        return;
+    }
     if (listOffset > 0) {
         button("上一页", left + usable - 215, y + 767, 100, 40, "local:prev", 13);
     }

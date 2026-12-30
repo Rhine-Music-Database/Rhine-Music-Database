@@ -12,7 +12,11 @@ Android 仓库地址：[Flutter repo](https://github.com/Rhine-Music-Database/Rh
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、本地音乐与关联 MV。
 
-默认支持**塞壬唱片**（官网音源）和**本地音乐**，第三方音乐来源可在插件市场安装、启用或卸载。
+在 Windows、macOS 或 Linux 桌面版横屏打开当前歌曲详情或歌词页，点歌名右侧的「逆向分析」即可进入[音乐工作室](docs/排练室.md)。首次使用时在播放器内安装本机分析组件，即可拆谱、分轨试听、连续听清唱或跟着音高曲线练唱。想看桌面乐队时，还可连接明日方舟桌宠。
+
+默认支持**塞壬唱片**（官网音源）、**Apple Music** 和**本地音乐**，第三方音乐来源可在插件市场安装、启用或卸载。
+
+**iOS 免自签版**仅支持 **Apple Music**（如需其他音源请使用自签 IPA），前往 [TestFlight 下载](https://testflight.apple.com/join/cMMbbVKk)。
 
 **音质和播放取决于账号权限；本项目不提供音乐下载。**
 
@@ -21,6 +25,8 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 ![面板总览](Assets/previews/panel.webp)
 
 ## 界面预览
+
+在「设置 → 外观与操作 → 主题」切换外观。默认的**莱茵**使用直角按钮和实色面板，**透明**使用圆角按钮，支持液态玻璃效果。详见[主题设计规范](docs/RHINE-VISUAL-DESIGN.md#主题与材质)。
 
 <table>
   <tr>
@@ -33,19 +39,11 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/discover.webp" alt="探索" /></td>
-    <td width="50%"><img src="Assets/previews/list.webp" alt="歌手页与曲目列表" /></td>
+    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
   </tr>
   <tr>
     <td align="center"><strong>探索</strong></td>
-    <td align="center"><strong>歌手页与曲目列表</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
-    <td width="50%"><img src="Assets/previews/settings.webp" alt="面板设置" /></td>
-  </tr>
-  <tr>
     <td align="center"><strong>歌单选择</strong></td>
-    <td align="center"><strong>面板设置</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="控制面板（透明主题）" /></td>
@@ -65,11 +63,30 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="33%"><img src="Assets/previews/mobile_library.webp" alt="移动端资料库" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_detail.webp" alt="移动端歌曲详情" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_lyrics.webp" alt="移动端歌词" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>资料库（移动端）</strong></td>
+    <td align="center"><strong>唱片档案（移动端）</strong></td>
+    <td align="center"><strong>歌词页面（移动端）</strong></td>
+  </tr>
+</table>
+
 
 
 ## 快速开始
 
 ### 获取应用
+
+#### App Store 版
+
+**iOS / iPadOS**：仅支持 **Apple Music**（如需其他音源请使用自签 IPA），前往 [TestFlight 下载](https://testflight.apple.com/join/cMMbbVKk)。
+
+#### 社区版
 
 请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
 
@@ -78,6 +95,7 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 | macOS        | `output/RHINE MUSIC DATABASE.app`                            |
 | Windows      | `output/RhineMusicDatabase-<版本或提交号>-Windows-x64-Setup.exe` |
 | Linux        | `output/RhineMusicDatabase-<版本或提交号>-Linux-x86_64.AppImage` |
+| Linux（NixOS） | `result/bin/RhineMusicDatabase`                              |
 | iOS / iPadOS | `output/RhineMusicDatabase-<版本或提交号>-ios-unsigned.ipa`      |
 
 > [!WARNING]
@@ -158,7 +176,7 @@ Apple 平台可在设置的播放页调整均衡器、前级增益、耳机串�
 - [x] 播放队列、删除待播曲目、循环与随机播放
 - [x] 搜索历史、播放历史与本机偏好保存
 - [x] 亮色、暗色、跟随系统与减少动效
-- [x] 音质选择、试听提示与可选替代音源
+- [x] 音质选择与试听提示
 - [x] Windows 任务栏歌曲信息、专辑封面与缩略图播放控制
 - [x] macOS 系统媒体按钮
 - [x] macOS Apple Silicon、Linux x86_64 与 Windows x64 构建和打包
@@ -203,25 +221,44 @@ npm run share
 
 `QT_ROOT` 可指定 Qt kit 路径；`RHINE_NODE_BINARY` 和 `RHINE_NODE_LICENSE` 用于指定随应用打包的独立 Node.js 运行时。默认构建为 **core-only**，完整开发包可使用 `npm run build -- --plugins=full`。
 
+**macOS Developer ID 分发**
+
+每台发布机需安装带私钥的 Developer ID Application 证书。首次使用时，运行 `xcrun notarytool store-credentials notary-profile`，按提示配置同一团队的凭据。也可通过 `RHINE_NOTARY_PROFILE` 指定已有 profile。多个团队共用一台 Mac 时设置 `RHINE_TEAM_ID`。请将私钥保存在仓库外。
+
+将示例版本替换为本次发布版本，在同一终端执行以下命令。
+
+```sh
+export RHINE_VERSION=v1.2.3
+npm run build && npm test && npm run share -- --notarize
+```
+
+普通 `npm run share` 保留本地打包行为。加上 `--notarize` 后，脚本复制已部署的应用，逐层签名并提交 Apple 公证。通过后给应用钉票，重新压缩并解包验证签名、票据和 Gatekeeper。仅在命令成功后分发输出的 `output/RhineMusicDatabase-vX.Y.Z-macOS-arm64.zip`。未设置版本时，开发包文件名使用 `development`。
+
+公证记录位于本次打印的 `output/notary-*/submission.json`。若 Apple 返回 `Invalid`，请查看同目录的 `notary-log.json`，按具体文件修复后重跑。不要分发临时的 `upload.zip`。
+
 **平台产物：**
 
 - **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。WASAPI 音频处理依赖稳定版 Rust（rustup），构建前运行 `rustup target add x86_64-pc-windows-msvc`。
 - **macOS：** 使用 Xcode 工具链构建与打包。Apple 音频处理依赖稳定版 Rust（rustup），macOS 需要宿主目标，iOS 真机运行 `rustup target add aarch64-apple-ios`，Apple Silicon 模拟器运行 `rustup target add aarch64-apple-ios-sim`。
-- **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
+- **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（见下文）。
 - **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。
 
 Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基于 Qt / C++ 的 Windows、macOS、Linux 与 iOS / iPadOS 版本。
 
 iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。Windows 和 Linux 上的 FSR3 依赖相应子模块。macOS 与 iOS 使用 Metal 路径，无需构建 FidelityFX SDK。
 
+### NixOS 原生构建
 
-**Nix-build命令:**
+在 NixOS 或其他已安装 Nix 的 Linux 环境中，仓库提供本地 `package.nix` 与 `default.nix`，可直接构建原生桌面程序，不依赖 Git 子模块，也不会生成 AppImage：
 
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
+```sh
+git clone https://github.com/Rhine-Music-Database/Rhine-Music-Database
+cd Rhine-Music-Database
 nix-build --cores 6
+./result/bin/RhineMusicDatabase
 ```
+
+Nix 构建使用 nixpkgs 提供的 Qt、Node.js 和 FFmpeg，默认关闭 FidelityFX / FSR3 / 帧生成，保留普通 Vulkan 与 OpenGL 渲染路径。构建范围、测试方式、代理设置和资源许可说明见 [NIX.md](NIX.md)。
 
 ### 发行配置
 
@@ -267,6 +304,8 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 
 `npm test` 覆盖播放状态、账号隔离、输入法交互、窗口行为、依赖锁定及打包资源等核心功能，但**无法替代真实账号、在线音源及跨平台实机测试**。
 
+运行 `npm run test:list` 查看业务 ID 和中文描述。用 `npm test -- --case library.favorites.keeps_state_when_write_fails` 复现单项。详见[自动化测试](docs/自动化测试.md)。
+
 桌面构建后可单独运行 `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"`，检查来源注册与移除、账号隔离、市场解析、安装事务及登录后的初始化交互。完整的本地导入和升级回归见[插件系统](docs/插件系统.md)。
 
 项目使用 Qt RHI 私有接口，升级 Qt 后需重新编译并验证兼容性。
@@ -288,6 +327,8 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 
 Windows、macOS、iOS 与 iPadOS 的发行构建在配置 Sentry DSN 后默认开启诊断和使用统计。可在「设置 → 性能与诊断」关闭。关闭会立即停止新的采集，并在重启后保留。再次开启从下次启动生效。该功能发送崩溃调用栈、归类后的异常、启动耗时、会话状态、开始有效播放的活动信号，以及预先定义的页面和操作名称。登录凭据、搜索词、私人音乐库内容、截图、录像、原始 Qt 日志和桌面内存转储不包含在此功能的采集范围内。桌面内部调试偏好启用时，界面进程优先使用只在本机保存报告的 Crashpad；遥测开启时该选项不可切换并强制关闭。
 
+iOS App Store 版使用「导入外部歌单」功能时，仅会将用户主动粘贴的公开歌单链接或分享文案直接发送至第三方公共解析服务 `playlistout-api.lengxiqwq.com`（由开源项目 [Playlist Out](https://github.com/LengxiQwQ/playlistout) 提供），不附带 Apple 凭据或源平台账号信息。
+
 登录为可选功能。应用不读取浏览器或官方客户端的登录信息。
 
 ## Star History
@@ -307,6 +348,7 @@ Windows、macOS、iOS 与 iPadOS 的发行构建在配置 Sentry DSN 后默认�
 - **[LyricsX](https://github.com/MxIris-LyricsX-Project/LyricsX)**：歌词获取、解析与显示分层参考。
 - **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**：LRC、YRC、KRC 格式解析移植，`MusicBridge/lyrics-format.cjs` 单独采用 MPL-2.0，固定版本与许可随包保留。
 - **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**：统一时间轴、歌词同步与录音版本匹配思路参考。
+- **[Playlist Out](https://github.com/LengxiQwQ/playlistout)**：iOS App Store 版外部歌单分享链接的公共解析服务。
 
 ## 声明与许可
 

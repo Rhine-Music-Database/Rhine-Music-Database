@@ -65,13 +65,10 @@ class HudUploadTexture final : public QSGTexture {
         if (area.isEmpty()) {
             return;
         }
-        {
-            // CompositionMode_Source + 透明 = 把这块直接写成全零，不与旧内容混。
-            QPainter cleaner(&canvas);
-            cleaner.setCompositionMode(QPainter::CompositionMode_Source);
-            cleaner.fillRect(area, Qt::transparent);
-        }
         QPainter painter(&canvas);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(area, Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         painter.setClipRect(area);
         painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing |
                                QPainter::SmoothPixmapTransform);

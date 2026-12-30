@@ -33,8 +33,17 @@ void NativeHud::playerBar(double width) {
     state.cover = player.coverImage;
     state.status = player.status;
     state.mode = player.mode;
+    state.modernBar = m_host->preference("modern-player-bar") == "on";
+    if (state.modernBar && !player.loading && !player.failed && !player.trial &&
+        !player.actualQuality.isEmpty()) {
+        state.quality = PlayerBar::qualityLabel(m_music->provider, player.actualQuality);
+    }
     state.positionMs = player.state["position"].toDouble();
     state.durationMs = player.state["duration"].toDouble();
+    // 拖动只改变进度条和时间标签，不向播放服务写入中间位置。
+    if (seekPreview && state.durationMs > 0. && player.state["seekable"].toBool()) {
+        state.positionMs = *seekPreview * state.durationMs;
+    }
     state.volume = player.state["volume"].toDouble();
     state.playing = player.state["playing"].toBool();
     state.loading = player.loading;
@@ -61,6 +70,7 @@ void NativeHud::playerBar(double width) {
     state.hasTrack = !player.current.isEmpty();
     const auto liked = m_music->songLiked(player.current);
     state.liked = liked.value_or(false);
+    if (m_music->favoritePending(player.current)) state.favoriteProgressTime = reduced ? -1. : lastTime;
     state.likeKnown = liked.has_value();
     state.canLike = state.hasTrack && !m_music->writeLoading && m_music->canMutate("/like") &&
                     player.current.value("provider").toString(m_music->provider) == m_music->provider &&
@@ -84,8 +94,9 @@ void NativeHud::playerBar(double width) {
         m_responsive.setPlayer(state);
         return;
     }
-    if (m_playerAlbumTitle != state.album) {
-        m_playerAlbumTitle = state.album;
+    const auto &marqueeKey = state.modernBar ? state.artist : state.album;
+    if (m_playerAlbumTitle != marqueeKey) {
+        m_playerAlbumTitle = marqueeKey;
         m_playerAlbumChanged = lastTime;
     }
     if (!reduced && modal.isEmpty()) {
@@ -95,7 +106,13 @@ void NativeHud::playerBar(double width) {
     const double inset = m_glassPlayerActive ? GlassPlayerBar::EdgeInset : 0.;
     const double height = m_desktopPlayerHeight.value_or(m_glassPlayerActive ? GlassPlayerBar::RowHeight
                                                                              : PlayerBar::RowHeight);
-    const QRectF bounds(inset, 1080. - inset - height, width - 2. * inset, height);
+    // Move the native bar out before the opaque rehearsal controls pass it.
+    if (m_rehearsalWorkspace >= .25) {
+        playerOverflowPointer.reset();
+        return;
+    }
+    const auto offset = (height + inset) * (4. * m_rehearsalWorkspace);
+    const QRectF bounds(inset, 1080. - inset - height + offset, width - 2. * inset, height);
     m_glassSeekMotion.sample(lastTime);
     const bool appleGlass = m_glassPlayerActive && m_glassBackend == GlassBackend::Apple;
     const bool frosted = m_glassPlayerActive && m_glassBackend == GlassBackend::Frosted;
@@ -113,6 +130,9 @@ void NativeHud::playerBar(double width) {
             commands.append(command);
         }
     }
+    if (m_rehearsalWorkspace > 0.) {
+        return;
+    }
     for (const auto &target : drawing.hits) {
         hits.append(target);
     }
@@ -127,6 +147,20 @@ void NativeHud::playerBar(double width) {
     }
     playerSeekRect = drawing.seek;
     playerVolumeRect = drawing.volume;
+}
+
+// 播放页的图标由 HUD 直接绘制，与原生玻璃面板共用一次按下和取消事件。
+bool NativeHud::setSongPress(const QString &action) {
+    if (!m_responsive.compact() || !m_responsive.showsSongPage() || !frame["glassCase"].toBool() ||
+        (action.isEmpty() && m_songPressAction.isEmpty())) {
+        return false;
+    }
+    if (!action.isEmpty() && action != m_songPressAction) {
+        m_songPressAction = action;
+        m_songPressMotion = {};
+    }
+    m_songPressMotion.set(!action.isEmpty(), lastTime, reduced, .09, .16);
+    return true;
 }
 
 bool NativeHud::setGlassSeekExpanded(bool expanded) {
@@ -152,6 +186,19 @@ double NativeHud::playMorph(double time) const {
     return m_playMorphFrom + (target - m_playMorphFrom) * eased;
 }
 
+// 同一首歌可以出现多次。序号和内嵌列表都优先使用正在播放的那一行。
+int NativeHud::currentQueueIndex() const {
+    const auto &player = m_music->player;
+    if (player.current.isEmpty()) {
+        return -1;
+    }
+    const auto &queue = player.queue;
+    return queue.index() >= 0 &&
+                   PlaybackQueue::identity(queue.current()) == PlaybackQueue::identity(player.current)
+               ? queue.index()
+               : queue.indexOf(player.current);
+}
+
 /** 队列面板 */
 void NativeHud::playerPanel(double x, double y, double width) {
     const auto &player = m_music->player;
@@ -161,6 +208,8 @@ void NativeHud::playerPanel(double x, double y, double width) {
     m_queueArtwork->show(m_music->provider + ":" + QString::number(m_music->accountGeneration()) + ":queue",
                          {});
     queueOffset = std::clamp(queueOffset, 0, PlaybackQueueCard::maximumOffset(player.queue.size()));
+    const int queueReach = PlaybackQueueCard::maximumOffset(int(player.queue.size()));
+    const double queueShift = m_queueRowScroll.sync(queueOffset, 56., queueReach);
     PlaybackQueueCard::Model model;
     model.bounds = {x, y, width, 836};
     model.tracks = player.queue.items();
@@ -168,12 +217,14 @@ void NativeHud::playerPanel(double x, double y, double width) {
     model.cover = player.coverImage;
     model.mode = player.mode;
     model.status = player.status;
-    model.currentIndex = player.queue.indexOf(player.current);
+    model.currentIndex = currentQueueIndex();
     model.offset = queueOffset;
+    model.rowShift = queueShift;
     model.playing = player.state["playing"].toBool();
     model.dark = dark || frame["glassCase"].toBool();
     model.glass = frame["glassCase"].toBool();
     model.image = [this](QString url) { return m_queueArtwork ? m_queueArtwork->image(url) : QString(); };
+    const QRectF rowClip(x + 53, y + 358, width - 106, PlaybackQueueCard::VisibleRows * 56.);
     PlaybackQueueCard::Canvas canvas;
     canvas.fill = [this](double left, double top, double w, double h, QJsonArray color) {
         fill(left, top, w, h, color);
@@ -183,7 +234,17 @@ void NativeHud::playerPanel(double x, double y, double width) {
     canvas.fit = [this](QString value, double size, double w, QString weight) {
         return fit(value, size, w, weight);
     };
-    canvas.hit = [this](double left, double top, double w, double h, QString action, QString label) {
+    canvas.hit = [this, rowClip](double left, double top, double w, double h, QString action,
+                                QString label) {
+        if (action.startsWith(QStringLiteral("player:queue:")) ||
+            action.startsWith(QStringLiteral("player:remove:"))) {
+            const auto visible = QRectF(left, top, w, h).intersected(rowClip);
+            if (visible.isEmpty()) {
+                return;
+            }
+            hit(visible.x(), visible.y(), visible.width(), visible.height(), action, label);
+            return;
+        }
         hit(left, top, w, h, action, label);
     };
     canvas.image = [this](QString key, double left, double top, double w, double h) {
@@ -196,37 +257,14 @@ void NativeHud::playerPanel(double x, double y, double width) {
     canvas.centered = [this](QRectF rect, QString value, double size, QString weight, QJsonArray color) {
         controlLabel(rect, value, size, weight, color);
     };
-    m_queueScrollRail = player.queue.size() > PlaybackQueueCard::VisibleRows
-                            ? PlaybackQueueCard::scrollRail(model)
-                            : QRectF();
-    m_queueScrollThumb = QRectF();
-    if (!m_queueScrollRail.isEmpty()) {
-        const int count = int(player.queue.size());
-        const int reach = PlaybackQueueCard::maximumOffset(count);
-        const double thumbHeight = std::clamp(
-            m_queueScrollRail.height() * PlaybackQueueCard::VisibleRows / double(count), 28., 40.);
-        const double travel = reach > 0 ? std::clamp(double(queueOffset) / reach, 0., 1.) : 0.;
-        m_queueScrollThumb =
-            QRectF(m_queueScrollRail.x(),
-                   m_queueScrollRail.top() + travel * (m_queueScrollRail.height() - thumbHeight),
-                   m_queueScrollRail.width(), thumbHeight);
-    }
+    canvas.save = [this] { save(); };
+    canvas.clip = [this](double left, double top, double w, double h) { clip(left, top, w, h); };
+    canvas.restore = [this] { restore(); };
     if (m_responsive.compact()) {
         m_responsive.setQueue(model);
         return;
     }
     PlaybackQueueCard::paint(model, canvas);
-}
-
-void NativeHud::scrollQueueRailTo(double y) {
-    const int count = int(m_music->player.queue.size());
-    const int reach = PlaybackQueueCard::maximumOffset(count);
-    if (m_queueScrollRail.isEmpty() || count <= PlaybackQueueCard::VisibleRows || reach <= 0) {
-        return;
-    }
-    const double fraction =
-        std::clamp((y - m_queueScrollRail.top()) /
-                       std::max(1., m_queueScrollRail.height() - m_queueScrollThumb.height()),
-                   0., 1.);
-    queueOffset = std::clamp(int(std::lround(fraction * reach)), 0, reach);
+    drawRail(HudRail::Queue, PlaybackQueueCard::scrollRail(model), queueReach * 56.,
+             m_queueRowScroll.position, 56.);
 }

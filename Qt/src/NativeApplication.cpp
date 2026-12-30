@@ -8,6 +8,9 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#ifdef USE_MUSICKIT_MOCK
+#include <QTimer>
+#endif
 #include <algorithm>
 #include <cmath>
 
@@ -176,7 +179,24 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
         m_host->invalidate();
     });
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
+#ifdef RHINE_MUSICKIT
+    connect(host, &Host::appleSubscriptionChanged, &music, &MusicLibrary::refreshAccountFeatures);
+    connect(host, &Host::appleLibraryChanged, this, [this] {
+        // 导入网易云歌单会直接写入 Apple Music，先清空接口缓存再刷新个人资料库与歌单。
+        m_host->appleResponses.clear();
+        music.refreshPersonal(1);
+        music.refreshApplePlaylists();
+    });
+#endif
     connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
+#ifdef RHINE_MUSICKIT
+        // 商店版无初始化动画：引导页内改由第二页点击继续后预载，设置页重连直接后台预载。
+        if (hud.onboardingVisible()) {
+            return;
+        }
+        music.preloadPluginArchive();
+        return;
+#endif
         if (m_protectedStartup != ProtectedStartup::None) {
             return;
         }
@@ -225,17 +245,43 @@ void NativeApplication::initialize() {
             Qt::UniqueConnection);
     m_scene->theme(hud.dark);
     m_scene->reduced(hud.reduced);
-    // 播放服务先于界面写入默认音量。沿用启动动画的首次判断，单独保存引导完成状态。
+    // 播放服务与透明主题默认逻辑可能先写入 volume / theme；使用独立的永久 initialized 标记判定首次启动。
     const auto onboarding = m_host->preference("onboarding");
     const auto startupPreference = m_host->preference("startup-animation");
-    const bool firstLaunch = startupPreference.isEmpty() && m_host->preference("theme").isEmpty() &&
-                             m_host->preference("provider").isEmpty();
+    const bool hasLegacyState =
+        onboarding == "done" || !startupPreference.isEmpty() || !m_host->preference("provider").isEmpty();
+    const bool firstLaunch =
+        m_host->preference("initialized").isEmpty() && onboarding.isEmpty() && !hasLegacyState;
+    if (!m_host->offline && m_host->preference("initialized").isEmpty()) {
+        m_host->setPreference("initialized", "1");
+    }
     if (!m_host->offline &&
         (onboarding == "pending" ||
          (onboarding.isEmpty() && (firstLaunch || startupPreference == "first-run-pending")))) {
         m_host->setPreference("onboarding", "pending");
         hud.action("onboarding:open");
     }
+#ifdef USE_MUSICKIT_MOCK
+    if (qEnvironmentVariableIntValue("ECHO_ONBOARDING_SMOKE")) {
+        connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
+            if (!m_host->authenticated() || music.uid != "apple") {
+                qFatal("MusicKit onboarding did not persist the connection");
+            }
+            music.api.call("search", {"回声", "song", 0}, [](MusicReply reply) {
+                if (!reply.ok() || reply.value.toObject()["items"].toArray().size() != 1) {
+                    qFatal("MusicKit onboarding search failed");
+                }
+                fprintf(stderr, "Echo MusicKit onboarding search passed\n");
+                fflush(stderr);
+            });
+        }, Qt::SingleShotConnection);
+        QTimer::singleShot(500, this, [this] {
+            hud.action("onboarding:open");
+            hud.action("onboarding:platform");
+            hud.action("onboarding:authorize");
+        });
+    }
+#endif
 #ifdef RHINE_APP_STORE
     constexpr bool protectedFirstLaunch = false;
     constexpr bool playStartup = false;
@@ -293,15 +339,28 @@ void NativeApplication::initialize() {
         // 启动时只检测并标记更新，插件代码仍由用户在插件管理器中确认安装。
         m_host->checkPluginUpdates();
     }
+#ifdef RHINE_MUSICKIT
+    // 切回前台时复查 Apple Music 授权、订阅状态与外部歌单变更（iOS 与 macOS 商店版共用）。
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive && !music.uid.isEmpty()) {
+            if (!m_host->authenticated()) {
+                music.logout();
+            } else {
+                music.refreshAccountFeatures();
+                music.refreshApplePlaylists(false);
+            }
+        }
+    });
+#endif
 #if RHINE_MOBILE
     // 移动端上滑关闭会直接收到 SIGKILL，aboutToQuit 不会触发；
     // 仅在切歌与失活/退后台时落盘，避免周期定时器在静止时反复写盘。
-    connect(
-        &music.player, &MusicPlayer::trackSelected, this, [this](QJsonObject) { saveSession(); },
-        Qt::UniqueConnection);
+    connect(&music.player, &MusicPlayer::trackSelected, this, &NativeApplication::saveSession,
+            Qt::UniqueConnection);
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-        if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
-            saveSession();
+        if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended ||
+            (music.isAppleMusic() && state == Qt::ApplicationHidden)) {
+            saveSessionOnExit();
             if (state == Qt::ApplicationSuspended && !music.player.state["playing"].toBool()) {
                 music.player.flushPlaybackReport(false, 0, false);
             }
@@ -316,7 +375,8 @@ static double nacSampleMax = 0, nacObserveMax = 0, nacDrawMax = 0, nacRestMax = 
 static int nacFrames = 0;
 
 #endif
-QJsonObject NativeApplication::step(double time, double width, bool reuseScene, double windowWidth) {
+NativeApplication::StepResult NativeApplication::stepFast(double time, double width, bool reuseScene,
+                                                           double windowWidth, double trailingInset) {
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const bool nacProbe = qEnvironmentVariableIntValue("RHINE_STEP_PROBE") == 1;
     QElapsedTimer nacTimer;
@@ -374,7 +434,7 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         drawClock.start();
     }
 #endif
-    hud.draw(frame, width, time, windowWidth);
+    hud.draw(frame, width, time, windowWidth, trailingInset);
     // 下一帧采样时生效：竖屏选择专辑页的 3D 文字层不越过列表顶部。
     m_scene->setArchiveTextClip(hud.archiveTextClip());
     const double drawMs = drawClock.isValid() ? drawClock.nsecsElapsed() / 1e6 : 0;
@@ -385,12 +445,8 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     const double nacDrawEnd = double(nacTimer.nsecsElapsed()) / 1e6;
     RhineRender::hotPathWindow().frames.fetch_add(1);
 
-    // 返回对象的构建会把 hud.commands 等大对象整份拷进新 QJsonObject，单独计时。
-    QJsonObject nacResult{{"commands", hud.commands},
-                          {"hits", hud.hits},
-                          {"state", hud.state()},
-                          {"current", music.current},
-                          {"cover", music.coverImage}};
+    // 返回结构体避免每帧构建 QJsonObject 和拷贝 hud.hits。
+    StepResult nacResult{true, hud.commands, hud.state(), music.current, music.coverImage};
     if (nacProbe) {
         const double nacTotal = double(nacTimer.nsecsElapsed()) / 1e6;
         const double nacObserveMs = nacObserveEnd - nacSampleMs;
@@ -426,12 +482,21 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     }
     return nacResult;
 #else
-    return {{"commands", hud.commands},
-            {"hits", hud.hits},
-            {"state", hud.state()},
-            {"current", music.current},
-            {"cover", music.coverImage}};
+    return {true, hud.commands, hud.state(), music.current, music.coverImage};
 #endif
+}
+
+QJsonObject NativeApplication::step(double time, double width, bool reuseScene, double windowWidth,
+                                    double trailingInset) {
+    const auto result = stepFast(time, width, reuseScene, windowWidth, trailingInset);
+    if (!result.ok) {
+        return {};
+    }
+    return {{"commands", result.commands},
+            {"hits", hud.hits},
+            {"state", result.state},
+            {"current", result.current},
+            {"cover", result.cover}};
 }
 void NativeApplication::poll(double time, bool force) {
     music.player.tick(time, force);
@@ -449,19 +514,7 @@ void NativeApplication::mediaAction(QString action) {
 }
 
 QRectF NativeApplication::railThumb(int drag) const {
-    if (drag == 1) {
-        return hud.queueScrollThumb();
-    }
-    if (drag == 2) {
-        return hud.commentsScrollThumb();
-    }
-    if (drag == 3) {
-        return hud.albumScrollThumb();
-    }
-    if (drag == 4) {
-        return hud.bodyScrollThumb();
-    }
-    return drag == 5 ? hud.cardScrollThumb() : QRectF();
+    return hud.railThumbRect(drag);
 }
 
 /** 按在滑块上只记抓取偏移，指针移动后才滚动；按在轨道上才立刻跳到该处。 */
@@ -476,18 +529,7 @@ void NativeApplication::beginRailDrag(double y) {
 }
 
 void NativeApplication::applyRailDrag(double y) {
-    const double thumbTop = y - m_railGrab;
-    if (m_railDrag == 1) {
-        hud.scrollQueueRailTo(thumbTop);
-    } else if (m_railDrag == 2) {
-        hud.scrollCommentsRailTo(thumbTop);
-    } else if (m_railDrag == 3) {
-        hud.scrollAlbumRailTo(thumbTop);
-    } else if (m_railDrag == 4) {
-        hud.scrollBodyRailTo(thumbTop);
-    } else if (m_railDrag == 5) {
-        hud.scrollCardRailTo(thumbTop);
-    }
+    hud.scrollRailTo(m_railDrag, y - m_railGrab);
 }
 
 void NativeApplication::pointer(QString type, double x, double y) {
@@ -508,12 +550,44 @@ void NativeApplication::pointer(QString type, double x, double y) {
             }
         }
     }
+    // 当前帧登记的滚动条统一优先处理：必须早于紧凑列表序列与 compact 早退，
+    // 否则窄屏下已绘制的轨道无法开始拖动，拖动中的 move/up 也会被这些分支吞掉。
+    if (type != "pan") {
+        if (type == "pointerdown") {
+            m_railDrag = 0;
+            const bool onPlayerBar =
+                (hud.playerBounds && hud.playerBounds->contains(x, y)) ||
+                (hud.playerOverflowBounds && hud.playerOverflowBounds->contains(x, y));
+            if (!onPlayerBar) {
+                m_railDrag = hud.railAt(x, y);
+            }
+            if (m_railDrag != 0) {
+                m_hudPointerSequence = false;
+                hud.stopCompactFlick();
+                beginRailDrag(y);
+                m_dragging = false;
+                m_moved = false;
+                m_scene->pointer("pointercancel", 0, 0);
+                return;
+            }
+        }
+        if (m_railDrag != 0) {
+            if (type == "pointermove") {
+                applyRailDrag(y);
+            } else if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
+                m_railDrag = 0;
+                m_hudPointerSequence = false;
+            }
+            return;
+        }
+    }
     if (m_hudPointerSequence) {
         m_dragging = false;
         m_moved = false;
         m_scene->pointer("pointercancel", 0, 0);
         if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
             m_hudPointerSequence = false;
+            m_railDrag = 0;
         }
         return;
     }
@@ -546,6 +620,9 @@ void NativeApplication::pointer(QString type, double x, double y) {
                 m_dragging = false;
                 m_moved = false;
             }
+            if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
+                m_railDrag = 0;
+            }
             m_scene->pointer("pointercancel", 0, 0);
             return;
         }
@@ -554,7 +631,9 @@ void NativeApplication::pointer(QString type, double x, double y) {
     // 的命中判定——增量值恰好落进播放栏矩形时平移会被误判吞掉。viewer 打开时
     // NativeScene::pointer 会把它直接转发给 NativeViewer。
     const bool positional = type != "pan";
-    const bool activeDrag = (m_dragging || m_railDrag != 0) && (type == "pointermove" || type == "pointerup");
+    const bool activeDrag = (m_dragging || m_railDrag != 0) &&
+                             (type == "pointermove" || type == "pointerup" || type == "pointercancel" ||
+                              type == "pointerleave");
     // 播放栏覆盖场景；在原生分发边界隔离留白，防止后端调用穿透，
     // 但已从场景或滚动条开始的拖动经过播放栏时不能被中途打断（#136）。
     if (positional && !activeDrag &&
@@ -562,36 +641,12 @@ void NativeApplication::pointer(QString type, double x, double y) {
          (hud.playerOverflowBounds && hud.playerOverflowBounds->contains(x, y)))) {
         m_dragging = false;
         m_moved = false;
+        m_railDrag = 0;
         m_scene->pointer("pointercancel", 0, 0);
         m_scene->pointer("pointerleave", 0, 0);
         return;
     }
     if (positional && !hud.modal.isEmpty()) {
-        const auto grabRail = [&](const QRectF &rail) {
-            return !rail.isEmpty() && rail.adjusted(-10, -6, 10, 6).contains(x, y);
-        };
-        // 队列与评论的滚动条可点可拖：按下即跳到该位置，move 持续跟随（#120）。
-        if (type == "pointerdown") {
-            if (grabRail(hud.queueScrollRail())) {
-                m_railDrag = 1;
-            } else if (grabRail(hud.commentsScrollRail())) {
-                m_railDrag = 2;
-            }
-            if (m_railDrag != 0) {
-                beginRailDrag(y);
-                m_dragging = false;
-                m_moved = false;
-                return;
-            }
-        }
-        if (m_railDrag != 0) {
-            if (type == "pointermove") {
-                applyRailDrag(y);
-            } else if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
-                m_railDrag = 0;
-            }
-            return;
-        }
         // 弹窗外只接受完整点击，拖动、取消和面板内部留白都不触发返回。
         if (type == "pointerdown") {
             m_dragging = true;
@@ -610,36 +665,6 @@ void NativeApplication::pointer(QString type, double x, double y) {
             m_dragging = false;
         }
         return;
-    }
-    // 详情页与评论页不是弹窗：滚动条同样可点可拖（#120）。
-    {
-        const auto grabRail = [&](const QRectF &rail) {
-            return !rail.isEmpty() && rail.adjusted(-10, -6, 10, 6).contains(x, y);
-        };
-        if (type == "pointerdown") {
-            if (grabRail(hud.commentsScrollRail())) {
-                m_railDrag = 2;
-            } else if (grabRail(hud.albumScrollRail())) {
-                m_railDrag = 3;
-            } else if (grabRail(hud.bodyScrollRail())) {
-                m_railDrag = 4;
-            } else if (grabRail(hud.cardScrollRail())) {
-                m_railDrag = 5;
-            }
-            if (m_railDrag != 0) {
-                beginRailDrag(y);
-                m_scene->pointer("pointercancel", 0, 0);
-                return;
-            }
-        }
-        if (m_railDrag >= 2) {
-            if (type == "pointermove") {
-                applyRailDrag(y);
-            } else if (type == "pointerup" || type == "pointercancel" || type == "pointerleave") {
-                m_railDrag = 0;
-            }
-            return;
-        }
     }
     if (type == "pointerdown") {
         m_dragging = true;

@@ -296,6 +296,9 @@ QJsonArray alignRomaji(const QJsonObject &document) {
 }
 
 Display::Display(Host *host) : m_host(host) {
+#ifdef RHINE_MUSICKIT
+    m_showTranslation = host->preference(TranslationPreferenceKey) != "off";
+#endif
     if (Available) {
         m_mode = readMode(host->preference(PreferenceKey));
         m_showTranslation = host->preference(TranslationPreferenceKey) != "off";
@@ -327,7 +330,11 @@ bool Display::cantonese() const {
 }
 
 QJsonArray Display::cantonesePlainLines() const {
+#ifdef RHINE_MUSICKIT
+    return m_plainLines;
+#else
     return cantonese() ? m_plainLines : QJsonArray{};
+#endif
 }
 
 bool Display::canSetCantonese() const {
@@ -446,6 +453,18 @@ void Display::toggleTranslation() {
 }
 
 void Display::sync(const QJsonObject &document, const QJsonObject &track) {
+#ifdef RHINE_MUSICKIT
+    // Enable translation controls without invoking desktop pronunciation services.
+    if (m_document != document) {
+        m_document = document;
+        m_plainLines = document["plainLines"].toArray();
+        const auto rows = m_plainLines.isEmpty() ? document["lines"].toArray() : m_plainLines;
+        m_hasTranslation = std::any_of(rows.begin(), rows.end(), [](const QJsonValue &value) {
+            return !value.toObject()["translation"].toString().isEmpty();
+        });
+    }
+    return;
+#endif
     if (!Available) {
         return;
     }
@@ -576,6 +595,57 @@ Row layoutRow(Glyphs &glyphs, const QJsonObject &line, const QJsonValue &annotat
     }
     return row;
 }
+
+#ifdef RHINE_MUSICKIT
+// Keep the original shaping of wrapped runs. Clip only the highlighted copy.
+double sungWidth(Glyphs &glyphs, const QJsonObject &line, const Run &run, double time, qsizetype &cursor) {
+    const auto words = line["words"].toArray();
+    const auto text = line["text"].toString();
+    if (words.isEmpty() || text.isRightToLeft() || run.text.isEmpty()) {
+        return -1;
+    }
+    const auto start = text.indexOf(run.text, cursor);
+    if (start < 0) {
+        return -1;
+    }
+    cursor = start + run.text.size();
+    qsizetype offset = 0;
+    double width = 0;
+    for (const auto &value : words) {
+        const auto word = value.toObject();
+        const auto token = word["text"].toString().trimmed();
+        if (token.isEmpty()) {
+            continue;
+        }
+        const auto at = text.indexOf(token, offset);
+        if (at < 0) {
+            return -1;
+        }
+        offset = at + token.size();
+        if (offset <= start) {
+            continue;
+        }
+        if (at >= cursor) {
+            break;
+        }
+        const auto begin = word["startMs"].toDouble();
+        const auto end = word["endMs"].toDouble();
+        if (time <= begin) {
+            break;
+        }
+        const auto prefix = [&](qsizetype n) {
+            return glyphs.width(run.text.left(std::clamp(n - start, qsizetype(0), run.text.size())),
+                                run.size, "bold");
+        };
+        const auto fraction = std::clamp((time - begin) / std::max(1., end - begin), 0., 1.);
+        width = prefix(at) * (1. - fraction) + prefix(offset) * fraction;
+        if (fraction < 1.) {
+            break;
+        }
+    }
+    return width;
+}
+#endif
 
 void prefetchRows(Glyphs &glyphs, const QVector<Row> &rows, int first, int count) {
     if (rows.isEmpty() || count <= 0) {

@@ -1,8 +1,37 @@
 // 塞壬唱片上游适配：只负责官网目录、播放直链和歌词，账号/收藏/歌单由 Qt 本地实现。
 import { createHash } from 'node:crypto';
 import lyricsFormat from '../lyrics-format.cjs';
+import failureOrigin from '../core/failure-origin.cjs';
 
 const { normalizeLyrics } = lyricsFormat;
+const { markFailure, transportReason, originOf } = failureOrigin;
+
+function httpFailureReason(status, code) {
+    if (status === 401 || status === 403) {
+        return 'auth.expired';
+    }
+    if (status === 408 || status === 504) {
+        return 'network.timeout';
+    }
+    if (status === 429 || [405, 509].includes(code)) {
+        return 'rate.limited';
+    }
+    if (status >= 500) {
+        return 'upstream.server-error';
+    }
+    return 'upstream.http-error';
+}
+
+function markHttpFailure(error, status, code) {
+    const reason = httpFailureReason(status, code);
+    if (Number.isFinite(status)) {
+        error.upstreamHttpStatus = status;
+    }
+    if (Number.isFinite(code)) {
+        error.upstreamCode = code;
+    }
+    return markFailure(error, 'upstream', reason);
+}
 
 const ORIGIN = 'https://monster-siren.hypergryph.com';
 const PAGE_SIZE = 30;
@@ -65,9 +94,17 @@ async function getText(url, valid) {
             signal: controller.signal,
         });
         if (!response.ok) {
-            throw new Error(`塞壬唱片资源请求失败（HTTP ${response.status}）`);
+            throw markHttpFailure(
+                new Error(`塞壬唱片资源请求失败（HTTP ${response.status}）`),
+                response.status,
+            );
         }
         return await response.text();
+    } catch (error) {
+        if (originOf(error) || error.message === 'Stale operation') {
+            throw error;
+        }
+        throw markFailure(error, 'upstream', transportReason(error) || 'upstream.invalid-response');
     } finally {
         clearTimeout(timer);
     }
@@ -98,13 +135,28 @@ export class SirenAPI {
                 signal: controller.signal,
             });
             if (!response.ok) {
-                throw new Error(`塞壬唱片请求失败（HTTP ${response.status}）`);
+                throw markHttpFailure(
+                    new Error(`塞壬唱片请求失败（HTTP ${response.status}）`),
+                    response.status,
+                );
             }
             const body = await response.json();
             if (body?.code !== 0) {
-                throw new Error(`塞壬唱片返回 ${body?.code ?? '未知错误'}：${body?.msg || '请稍后重试'}`);
+                throw markHttpFailure(
+                    new Error(`塞壬唱片返回 ${body?.code ?? '未知错误'}：${body?.msg || '请稍后重试'}`),
+                    undefined,
+                    body?.code,
+                );
             }
             return body.data;
+        } catch (error) {
+            if (originOf(error) || error.message === 'Stale operation') {
+                throw error;
+            }
+            if (error instanceof SyntaxError) {
+                throw markFailure(error, 'upstream', 'upstream.invalid-response');
+            }
+            throw markFailure(error, 'upstream', transportReason(error) || 'upstream.invalid-response');
         } finally {
             clearTimeout(timer);
         }
@@ -479,8 +531,8 @@ export class SirenAPI {
         return intro ? `${trimmed(album.name)} / ${intro}` : trimmed(album.name);
     }
 
-    async playback(value, quality, alternative, valid = () => true) {
-        const detail = await this.freshSong(value?.id, valid);
+    async playback(value) {
+        const detail = await this.freshSong(value?.id);
         const url = text(detail.sourceUrl);
         if (!url) {
             throw new Error('塞壬唱片未提供可播放音源');

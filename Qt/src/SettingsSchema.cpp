@@ -10,7 +10,6 @@
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
 #include "PlatformFeatures.h"
-#include "ProviderRegistry.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -52,6 +51,16 @@ constexpr PlaybackPresetEntry PlaybackPresetEntries[]{
 // 桌面端默认播放优先，iOS / iPadOS 默认浏览优先。
 constexpr bool DefaultBrowseFirst = RHINE_MOBILE != 0;
 constexpr const char *DefaultPlaybackPreset = DefaultBrowseFirst ? BrowseFirst : PlaybackFirst;
+// iOS / iPadOS 默认使用透明主题，桌面端保持莱茵主题。
+#if defined(Q_OS_IOS)
+constexpr bool DefaultGlassCase = true;
+#else
+constexpr bool DefaultGlassCase = false;
+#endif
+
+QString detailAutoplayDefault(const SettingsContext &) {
+    return defaultDetailAutoplay(PlatformFeatures::isIPhone());
+}
 
 QString defaultPresetSettingValue(QLatin1String settingId) {
     return defaultPlaybackPresetValue(settingId, DefaultBrowseFirst);
@@ -123,11 +132,6 @@ QVector<SettingChoice> appendReplaceChoices() {
     return {{"replace", QStringLiteral("替换为所在列表")}, {"append", QStringLiteral("仅添加当前单曲")}};
 }
 
-QVector<SettingChoice> alternativeChoices() {
-    return {{Off, QStringLiteral("关闭（使用平台默认音质）")},
-            {On, QStringLiteral("开启（音质由来源决定）")}};
-}
-
 QVector<SettingChoice> fsrChoices() {
     return {{"native", QStringLiteral("原生 AA")},
             {"quality", QStringLiteral("高质量")},
@@ -169,7 +173,7 @@ bool closeVisible(const SettingsContext &) {
 }
 
 bool debugModeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#ifdef RHINE_CRASHPAD
     return true;
 #else
     return false;
@@ -192,11 +196,6 @@ bool debugModeEnabled(const SettingsContext &context) {
 
 bool qualityVisible(const SettingsContext &context) {
     return context.music && !context.music->isLocal();
-}
-
-bool alternativeVisible(const SettingsContext &context) {
-    return context.music && !context.music->isLocal() &&
-           ProviderRegistry::instance().capability(context.music->provider, "alternativeSource", false);
 }
 
 bool officialVisible(const SettingsContext &context) {
@@ -396,7 +395,8 @@ QVector<SettingChoice> aaChoices(const SettingsContext &) {
 }
 
 bool colorThemeEnabled(const SettingsContext &context) {
-    return !context.host || context.host->preference("case-appearance") != "glass";
+    const auto raw = context.host ? context.host->preference("case-appearance") : QString();
+    return !isGlassCaseAppearance(raw);
 }
 
 QString themeLabel(const SettingsContext &, const SettingsValue &value) {
@@ -536,7 +536,8 @@ QString nearestStep(const QVector<int> &steps, int value) {
     }
     auto nearest = steps.first();
     for (const auto step : steps) {
-        if (std::abs(step - value) < std::abs(nearest - value)) {
+        // 提升为 qint64 再做差值，避免极端整数（如 INT_MIN）相减时发生有符号整数溢出。
+        if (std::abs(qint64(step) - qint64(value)) < std::abs(qint64(nearest) - qint64(value))) {
             nearest = step;
         }
     }
@@ -621,12 +622,8 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 103,
              .titleEn = "THEME",
              .titleZh = "主题",
-             .defaultValue = "classic",
-#ifdef RHINE_APP_STORE
-             .choices = {{"classic", "默认外观"}, {"glass", "透明"}}});
-#else
+             .defaultValue = defaultCaseAppearance(DefaultGlassCase),
              .choices = {{"classic", "莱茵"}, {"glass", "透明"}}});
-#endif
         add({.id = "text-scale",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -640,6 +637,22 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = "100",
              .choices = {{"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}},
              .visible = textScaleVisible});
+        add({.id = "modern-player-bar",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "modern-player-bar",
+                         .actionPrefix = "setting:modern-player-bar:"},
+             .storage = StorageType::OnOff,
+             .order = 106,
+             .titleEn = "MODERN PLAYER BAR",
+             .titleZh = "现代底栏布局",
+             .description = "开启后，底栏使用两行歌曲信息并显示音质，简化输出与队列文字。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = {{Off, QStringLiteral("关闭（经典）")}, {On, QStringLiteral("开启（两行）")}},
+             // 紧凑布局（iPhone）的底栏不读取该偏好，隐藏开关避免用户切换后没有任何变化。
+             .visible = desktopHudVisible});
         add({.id = "play-button-style",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -669,6 +682,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")},
                          {"app", QStringLiteral("软件名称")}}});
 #endif
+        add({.id = "song-id",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "song-id",
+                         .actionPrefix = "setting:song-id:"},
+             .storage = StorageType::OnOff,
+             .order = 121,
+             .titleEn = "SONG ID",
+             .titleZh = "歌曲 ID",
+             .description = "控制专辑、歌曲及播放页中内部歌曲标识的显示。默认隐藏，可即时切换，无需重启。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = {{On, QStringLiteral("显示")}, {Off, QStringLiteral("隐藏")}}});
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",
                  .section = SectionId::Preferences,
@@ -753,6 +780,20 @@ const QVector<SettingDescriptor> &descriptors() {
                  .defaultValue = Off,
                  .choices = onOffChoices()});
         }
+#ifdef RHINE_MUSICKIT
+        add({.id = "quality",
+             .section = SectionId::Audio,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "quality:open"},
+             .storage = StorageType::None,
+             .order = 100,
+             .titleEn = "AUDIO QUALITY",
+             .titleZh = "音质",
+             .description = PlatformFeatures::MusicQualityPath,
+             .showDescription = true,
+             .actionLabel = "查看音质",
+             .visible = qualityVisible});
+#else
         add({.id = "quality",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -764,6 +805,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultTarget = qualityDefault,
              .choicesFor = qualityChoices,
              .visible = qualityVisible});
+#endif
         if (playback.qtPcmOutput) {
             add({.id = "audio-output-policy",
                  .section = SectionId::Audio,
@@ -792,26 +834,19 @@ const QVector<SettingDescriptor> &descriptors() {
                              .actionPrefix = "setting:apple-smart-transition:"},
                  .storage = StorageType::OnOff,
                  .order = 110,
+#ifdef RHINE_MUSICKIT
+                 .titleEn = "CROSSFADE",
+                 .titleZh = "歌曲交叉淡化",
+                 .description = "由 Apple Music 自动衔接相邻歌曲。同一专辑的连续曲目可能跳过淡化。更改后从下次加载歌曲起生效。",
+#else
                  .titleEn = "AUTO TRANSITION",
                  .titleZh = "自动过渡",
                  .description = "根据音乐调性和拍速，在合适的时间点衔接相邻歌曲",
+#endif
                  .showDescription = true,
                  .defaultValue = On,
                  .choices = onOffChoices()});
         }
-        add({.id = "alternative",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Player,
-                         .action = "alternative",
-                         .actionPrefix = "setting:alternative:"},
-             .storage = StorageType::PlayerAlternative,
-             .order = 150,
-             .titleEn = "ALTERNATE SOURCE",
-             .titleZh = "替代音源",
-             .defaultValue = Off,
-             .choices = alternativeChoices(),
-             .visible = alternativeVisible});
 #if RHINE_DSP
         if (playback.dsp) {
             int dspOrder = 160;
@@ -886,6 +921,7 @@ const QVector<SettingDescriptor> &descriptors() {
             dspChoice("dsp-432", "REFERENCE PITCH", "432 Hz 调音",
                       "将速度降至 432/440，音高随之降低，退出比特完美直通。");
             dspChoice("dsp-bypass", "BYPASS", "旁路处理", "保留设置，暂停全部软件音效。");
+#ifndef RHINE_APP_STORE
             add({.id = "dsp-fade",
                  .section = SectionId::Audio,
                  .kind = SettingKind::Stepper,
@@ -903,6 +939,7 @@ const QVector<SettingDescriptor> &descriptors() {
                  .minimum = 0,
                  .maximum = 1000,
                  .step = 25});
+#endif
             dspChoice("dsp-convolver", "CONVOLVER", "启用卷积", "用导入的脉冲响应模拟空间声学特性。");
             add({.id = "dsp-ir-mix",
                  .section = SectionId::Audio,
@@ -969,6 +1006,21 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "ENTER AUTOPLAY",
              .titleZh = "进入详情自动播放",
              .defaultValue = Off,
+             .defaultTarget = detailAutoplayDefault,
+             .choices = onOffChoices()});
+        add({.id = "resume-playback",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "resume-playback",
+                         .actionPrefix = "setting:resume-playback:"},
+             .storage = StorageType::OnOff,
+             .order = 135,
+             .titleEn = "RESUME PLAYBACK",
+             .titleZh = "记住播放进度与状态",
+             .description = "退出应用时记录当前播放位置与播放状态，下次启动自动恢复。",
+             .showDescription = true,
+             .defaultValue = Off,
              .choices = onOffChoices()});
         add({.id = "skip-detail-on-switch",
              .section = SectionId::Playback,
@@ -984,6 +1036,41 @@ const QVector<SettingDescriptor> &descriptors() {
              .description = "播放器切歌时保持在当前列表。",
              .defaultValue = Off,
              .choices = onOffChoices()});
+#ifdef RHINE_MUSICKIT
+        add({.id = "apple-add-playlist-songs",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "apple-add-playlist-songs",
+                         .action = "apple-add-playlist-songs",
+                         .actionPrefix = "setting:apple-add-playlist-songs:"},
+             .storage = StorageType::OnOff,
+             .order = 145,
+             .titleEn = "ADD PLAYLIST SONGS",
+             .titleZh = "添加播放列表歌曲到资料库",
+             .description = "添加到你创建的播放列表的歌曲也将添加到资料库。关闭时不再主动写入资料库"
+                            "（REST 追加时仍可能受 Apple Music 服务端策略影响）。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = onOffChoices(),
+             .visible = qualityVisible});
+        add({.id = "apple-add-favorite-songs",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "apple-add-favorite-songs",
+                         .action = "apple-add-favorite-songs",
+                         .actionPrefix = "setting:apple-add-favorite-songs:"},
+             .storage = StorageType::OnOff,
+             .order = 150,
+             .titleEn = "ADD FAVORITE SONGS",
+             .titleZh = "添加喜爱歌曲到资料库",
+             .description = "你喜爱的歌曲也将自动添加到资料库。关闭时仅设为喜爱，不额外写入资料库。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = onOffChoices(),
+             .visible = qualityVisible});
+#endif
         add({.id = "playback-preset",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -1186,7 +1273,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 110,
              .titleEn = "GLOBAL SHORTCUTS",
              .titleZh = "全局快捷键",
-             .description = "自定义后台播放、音量、桌面歌词与主窗口快捷键",
+             .description = "自定义后台播放、音量、选择专辑、桌面歌词与主窗口快捷键",
              .showDescription = true,
              .actionLabel = "设置快捷键",
              .visible = [](const SettingsContext &) { return PlatformFeatures::GlobalShortcuts; }});
@@ -1419,7 +1506,8 @@ const QVector<SettingDescriptor> &descriptors() {
                         {"project-rhine", "music:project-rhine", "界面原项目 / RhineLabUI"},
                         {"project-lyricsx", "music:project-lyricsx", "歌词参考 / LyricsX"},
                         {"project-lyricskit", "music:project-lyricskit", "格式移植 / LyricsKit"},
-                        {"project-lyrimuse", "music:project-lyrimuse", "同步与匹配参考 / Lyrimuse"}};
+                        {"project-lyrimuse", "music:project-lyrimuse", "同步与匹配参考 / Lyrimuse"},
+                        {"project-playlistout", "music:project-playlistout", "歌单解析服务 / Playlist Out"}};
         for (int index = 0; index < int(std::size(projects)); ++index) {
             const auto &project = projects[index];
             add({.id = project.id,
@@ -1447,11 +1535,11 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
         {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 312, alwaysVisible},
-#if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+#if RHINE_SENTRY && defined(RHINE_CRASHPAD)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 328, alwaysVisible},
-#elif defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#elif defined(RHINE_CRASHPAD)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 220, alwaysVisible},
 #else
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 120, alwaysVisible},
@@ -1460,7 +1548,12 @@ const QVector<SettingsSection> &sections() {
 #if RHINE_UPDATER
         {SectionId::Update, 10, 100, "SOFTWARE UPDATE", "软件更新", "update", 220, alwaysVisible},
 #endif
-        {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible}};
+        {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible},
+#if RHINE_REHEARSAL
+        {SectionId::Rehearsal, 12, 120, "MUSIC STUDIO", "音乐工作室 · 全部歌曲", "rehearsal", 208,
+         alwaysVisible},
+#endif
+    };
     return values;
 }
 
@@ -1483,6 +1576,34 @@ QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsConte
 
 QString defaultPlaybackPreset(bool mobile) {
     return QString::fromLatin1(mobile ? BrowseFirst : PlaybackFirst);
+}
+
+QString defaultCaseAppearance(bool ios) {
+    return ios ? QStringLiteral("glass") : QStringLiteral("classic");
+}
+
+bool isGlassCaseAppearance(const QString &raw) {
+    if (raw == QLatin1String("glass")) {
+        return true;
+    }
+    if (raw == QLatin1String("classic")) {
+        return false;
+    }
+    return DefaultGlassCase;
+}
+
+QString defaultDetailAutoplay(bool phone) {
+    return QString::fromLatin1(phone ? On : Off);
+}
+
+bool isDetailAutoplayEnabled(const QString &raw) {
+    if (raw == QLatin1String(On)) {
+        return true;
+    }
+    if (raw == QLatin1String(Off)) {
+        return false;
+    }
+    return PlatformFeatures::isIPhone();
 }
 
 QString defaultPlaybackPresetValue(const QString &settingId, bool mobile) {
@@ -1537,7 +1658,6 @@ QString normalize(const SettingDescriptor &descriptor, const SettingsContext &co
         }
         return hasChoice(fallback) ? fallback : firstChoice;
     }
-    case StorageType::PlayerAlternative:
     case StorageType::ExternalBool:
     case StorageType::HudCachedBool:
     case StorageType::Capability:
@@ -1637,8 +1757,6 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
         if (context.music) {
             if (descriptor.storage == StorageType::PlayerQuality) {
                 value.raw = context.music->player.quality;
-            } else if (descriptor.storage == StorageType::PlayerAlternative) {
-                value.raw = context.music->player.alternative ? On : Off;
             }
         }
         break;

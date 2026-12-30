@@ -84,13 +84,13 @@ void NativeHud::searchToolbar(double x, double y, double width) {
     }
 
     if (isPlaylistSearchScoped()) {
-        const auto scopeTitle = m_playlistSearchScope ? m_playlistSearchScope->title : QString();
-        const auto label = scopeTitle.isEmpty()
-                               ? (glassDesign() ? QStringLiteral("歌单内搜索")
-                                                : QStringLiteral("PLAYLIST SCOPE / 歌单内搜索"))
-                               : QStringLiteral("歌单内搜索 / ") + scopeTitle;
+        const auto &scope = *m_playlistSearchScope;
+        auto label = scope.subject + "内搜索";
+        if (!scope.title.isEmpty()) {
+            label += " / " + scope.title;
+        }
         text(fit(label, 13, usable - 160, "demibold"), left, y + SearchTabTop + 10, 13, "demibold", 0, ink());
-        const auto badge = m_playlistSearchLoading ? QStringLiteral("读取中…") : QStringLiteral("完整歌单");
+        const auto badge = m_playlistSearchLoading ? QStringLiteral("读取中…") : "完整" + scope.subject;
         const auto badgeWidth = m_glyphs->width(badge, 11, "regular");
         text(badge, x + width - SearchInset - badgeWidth, y + SearchTabTop + 11, 11, "regular", 0, muted);
     } else {
@@ -236,12 +236,7 @@ void NativeHud::searchResultList(double x, double y, double width) {
     const auto railTop = viewport.top() + 8;
     const auto railHeight = viewport.height() - 16;
     const auto track = QRectF(railX, railTop, 3, railHeight);
-    const auto rail =
-        HudScroll::rail(track, searchRowCount * ResultRowHeight, viewport.height(), searchScroll, 30.);
-    fill(track.x(), track.y(), track.width(), track.height(), faintInk(ink(), 0.10));
-    if (rail.visible) {
-        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), 0.45));
-    }
+    drawRail(HudRail::Search, track, searchRowCount * ResultRowHeight - viewport.height(), searchScroll);
 }
 
 void NativeHud::resultListRow(const Row &entry, double x, double y, double width, const QString &query) {
@@ -437,14 +432,18 @@ QRectF NativeHud::spotlightInput(const QRectF &bounds) const {
 QRectF NativeHud::compactSearchInput() const {
     const auto area = m_responsive.searchArea();
     const auto unit = m_responsive.unit();
-    return {area.x() + 38. * unit, area.y(), area.width() - 49. * unit,
+    const auto cancelWidth = searchEditing || !query.trimmed().isEmpty()
+                                 ? std::max(51. * unit, m_responsive.touchHeight() + 3. * unit)
+                                 : 0.;
+    return {area.x(), area.y(), area.width() - cancelWidth,
             std::max(48. * unit, m_responsive.touchHeight())};
 }
 
 QRectF NativeHud::compactSearchViewport() const {
     const auto area = m_responsive.searchArea();
     return {area.x(), m_spotlightLayout.resultsTop, area.width(),
-            query.trimmed().isEmpty() ? 0. : std::max(0., area.bottom() - m_spotlightLayout.resultsTop)};
+            query.trimmed().isEmpty() && m_browseEntries.isEmpty()
+                ? 0. : std::max(0., area.bottom() - m_spotlightLayout.resultsTop)};
 }
 
 double NativeHud::searchResultRowHeight(bool playlistMatch) const {
@@ -456,7 +455,8 @@ double NativeHud::searchResultRowHeight(bool playlistMatch) const {
 
 QRectF NativeHud::searchViewport(const QRectF &bounds) const {
     if (compactSearchOpen()) {
-        return compactSearchViewport();
+        // 空查询仍有可滚动的分类网格，但不向结果列表输入层发布行视口。
+        return query.trimmed().isEmpty() ? QRectF{} : compactSearchViewport();
     }
     if (!spotlightSearchOpen()) {
         return {bounds.x() + SearchInset, bounds.y() + ResultListTop, bounds.width() - SearchInset * 2.,
@@ -487,11 +487,17 @@ void NativeHud::updateSpotlightLayout(double stageWidth, double time) {
     const auto controlsTop = compact ? compactSearchInput().bottom() + 8. * unit
                                      : SpotlightHeaderHeight + SpotlightBodyGap;
     layout.resultsTop = controlsTop;
+    if (compact && query.trimmed().isEmpty()) {
+        layout.contentHeight = layoutSearchBrowse();
+    }
     if (!query.trimmed().isEmpty()) {
         layout.progress = m_music->searchIndexProgress();
         layout.retryOnline = query.trimmed() == m_music->keyword && m_music->searchCanRetry();
         layout.tags = searchTags();
         double top = controlsTop;
+        if (compact && searchEditing && !m_music->suggestions.isEmpty()) {
+            top += m_responsive.touchHeight() + 4. * unit;
+        }
         if (layout.progress["active"].toBool()) {
             top += 30. * unit;
         }
@@ -536,19 +542,32 @@ void NativeHud::drawCompactSearch() {
     const auto muted = faintInk(ink(), .72);
     const auto highlight = glassAccent(accent());
     const bool glass = frame["glassCase"].toBool();
-    const QRectF field(area.x(), input.y(), area.width(), input.height());
-    op({"fill-path", HudUi::roundedRectPath(field, (glass ? 12. : 3.) * unit), searchTagFill(dark)});
-    if (!glass) {
-        fill(field.x(), field.bottom() - unit, field.width(), unit, faintInk(highlight, .56));
+    if (searchDetailOpen()) {
+        drawSearchBrowse();
+        return;
+    }
+    const bool cancel = searchEditing || !query.trimmed().isEmpty();
+    if (cancel) {
+        const auto right = input.right() + 3. * unit;
+        text("取消", right + 6. * unit, input.center().y() - 8. * unit * textScale(), 15. * unit, "demibold");
+        hit(right, input.y(), area.right() - right, input.height(), "browse:cancel", "取消搜索");
+    }
+    if (glass) {
+        op({"fill-path", HudUi::roundedRectPath(input, input.height() / 2.), searchTagFill(true)});
+    } else {
+        fill(input.x(), input.y(), input.width(), input.height(), searchTagFill(dark));
+        fill(input.x(), input.bottom() - unit, input.width(), unit,
+             searchEditing ? highlight : faintInk(ink(), .15));
     }
     save();
-    translate(field.x() + 12. * unit, field.center().y() - 10. * unit);
+    translate(input.x() + 12. * unit, input.center().y() - 10. * unit);
     scale(unit, unit);
     op({"path", "M 19 19 L 13 13 M 15 9 Q 15 15 9 15 Q 3 15 3 9 Q 3 3 9 3 Q 15 3 15 9 Z", 1.7, muted});
     restore();
 
     if (query.trimmed().isEmpty()) {
         searchRowCount = 0;
+        drawSearchBrowse();
         return;
     }
     const auto viewport = compactSearchViewport();
@@ -557,6 +576,19 @@ void NativeHud::drawCompactSearch() {
     const auto firstHit = hits.size();
     save();
     clip(area.x(), area.y(), area.width(), area.height());
+    if (searchEditing && !m_music->suggestions.isEmpty()) {
+        const int count = std::min(2, int(m_music->suggestions.size()));
+        const auto w = (area.width() - (count - 1) * 8. * unit) / count;
+        const auto h = m_responsive.touchHeight();
+        for (int i = 0; i < count; ++i) {
+            const auto term = m_music->suggestions.at(i);
+            const auto x = area.left() + i * (w + 8. * unit);
+            text(fit(term, 15. * unit, w - 8. * unit), x + 4. * unit, top + (h - 15. * unit * textScale()) / 2.,
+                 15. * unit, "regular", 0, muted);
+            hit(x, top, w, h, "browse:suggest:" + QString::number(i), "搜索 " + term);
+        }
+        top += h + 4. * unit;
+    }
     if (layout.progress["active"].toBool()) {
         const int total = layout.progress["total"].toInt();
         const int done = layout.progress["done"].toInt();
@@ -576,8 +608,12 @@ void NativeHud::drawCompactSearch() {
         const bool active = m_searchTag.isEmpty() ? id == "all" : id == m_searchTag;
         const auto hitArea = layout.tagAreas.at(index);
         const QRectF chip(hitArea.x(), hitArea.center().y() - 14. * unit, hitArea.width(), 28. * unit);
-        op({"fill-path", HudUi::roundedRectPath(chip, (glass ? 7. : 3.) * unit),
-            active ? faintInk(highlight, glass ? .24 : .16) : searchTagFill(dark)});
+        if (glass && active) {
+            op({"fill-path", HudUi::roundedRectPath(chip, chip.height() / 2.), faintInk(ink(), .13)});
+        } else if (!glass) {
+            op({"fill-path", HudUi::roundedRectPath(chip, 3. * unit),
+                active ? faintInk(highlight, .16) : searchTagFill(dark)});
+        }
         if (active && !glass) {
             fill(chip.x(), chip.bottom() - unit, chip.width(), unit, highlight);
         }
@@ -824,7 +860,7 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
             const QRectF highlighted(rowLeft, rowY + 2. * unit, left + usable - rowLeft, rowHeight - 5. * unit);
             const auto highlight = compact ? glassAccent(accent()) : ink();
             op({"fill-path", HudUi::roundedRectPath(highlighted, (terminal ? 4. : 14.) * unit),
-                faintInk(highlight, .16)});
+                faintInk(highlight, compact && !terminal ? .09 : .16)});
             if (terminal) {
                 fill(highlighted.x(), highlighted.y() + 2. * unit, 2. * unit, highlighted.height() - 4. * unit, highlight);
             }
@@ -895,11 +931,8 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
     restore();
     HudScroll::clipHits(hits, int(firstHit), viewport);
     const QRectF track(viewport.right() - 3., viewport.top() + 4., 3., std::max(0., viewport.height() - 8.));
-    const auto rail =
-        HudScroll::rail(track, searchContentHeight(), viewport.height(), offset, 30.);
-    if (rail.visible) {
-        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), .45));
-    }
+    drawRail(HudRail::SearchSpotlight, track, searchContentHeight() - viewport.height(), offset,
+             0., compact ? unit : 1.);
 }
 double NativeHud::searchScrollMaximum() const {
     return HudScroll::maximum(searchContentHeight(), searchViewport(modalBounds(width)).height());

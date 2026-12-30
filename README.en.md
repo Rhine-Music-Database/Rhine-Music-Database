@@ -12,7 +12,11 @@ Android repository: [Flutter repo](https://github.com/Rhine-Music-Database/Rhine
 
 Rhine Music Database provides plugin-based multi-source search, account sign-in, playback, synchronized lyrics, local music, and associated music videos (MVs).
 
-By default, it supports **Monster Siren Records** (official website audio source) and **Local Music**. Third-party music sources can be installed, enabled, or uninstalled via the Plugin Marketplace.
+On Windows, macOS, and Linux, open the current track’s details or lyrics in landscape mode. Select **Reverse Analysis** next to the title to enter [Music Studio](docs/排练室.md). Install the optional local analysis tools in the player to isolate instruments, listen to vocals across the queue, or sing along with a pitch guide. You can also connect the Arknights desktop pet to show a band on your desktop.
+
+By default, it supports **Monster Siren Records** (official website audio source), **Apple Music**, and **Local Music**. Third-party music sources can be installed, enabled, or uninstalled via the Plugin Marketplace.
+
+The **iOS App Store / non-sideloaded build** supports **Apple Music** only (for other sources, use the unsigned IPA for sideloading). Download via [TestFlight](https://testflight.apple.com/join/cMMbbVKk).
 
 **Audio quality and playback depend on your account permissions; this project does not provide music downloads.**
 
@@ -21,6 +25,8 @@ By default, it supports **Monster Siren Records** (official website audio source
 ![Panel Overview](Assets/previews/panel.webp)
 
 ## UI Previews
+
+Choose a theme under **Settings → Appearance & Controls → Theme**. **Rhine**, the default, uses square corners and solid panels. **Transparent** uses rounded buttons and supports Liquid Glass effects. See the [theme guidelines](docs/RHINE-VISUAL-DESIGN.md#主题与材质) (in Chinese).
 
 <table>
   <tr>
@@ -33,19 +39,11 @@ By default, it supports **Monster Siren Records** (official website audio source
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/discover.webp" alt="Discover" /></td>
-    <td width="50%"><img src="Assets/previews/list.webp" alt="Artist Page &amp; Tracklist" /></td>
+    <td width="50%"><img src="Assets/previews/select.webp" alt="Selection View" /></td>
   </tr>
   <tr>
     <td align="center"><strong>Discover</strong></td>
-    <td align="center"><strong>Artist Page &amp; Tracklist</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/select.webp" alt="Selection View" /></td>
-    <td width="50%"><img src="Assets/previews/settings.webp" alt="Panel Settings" /></td>
-  </tr>
-  <tr>
     <td align="center"><strong>Playlist Selection</strong></td>
-    <td align="center"><strong>Panel Settings</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="Control Panel (Transparent Theme)" /></td>
@@ -65,11 +63,30 @@ By default, it supports **Monster Siren Records** (official website audio source
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="33%"><img src="Assets/previews/mobile_library.webp" alt="Mobile Library" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_detail.webp" alt="Mobile Now Playing" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_lyrics.webp" alt="Mobile Lyrics" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Library (Mobile)</strong></td>
+    <td align="center"><strong>Record Archive (Mobile)</strong></td>
+    <td align="center"><strong>Lyrics View (Mobile)</strong></td>
+  </tr>
+</table>
+
 
 
 ## Quick Start
 
 ### Getting the App
+
+#### App Store Edition
+
+**iOS / iPadOS**: Supports **Apple Music** only (for other sources, use the unsigned IPA for sideloading). Download via [TestFlight](https://testflight.apple.com/join/cMMbbVKk).
+
+#### Community Edition
 
 Download the installer for your platform from [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases). Source build artifacts are located at:
 
@@ -78,6 +95,7 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | macOS        | `output/RHINE MUSIC DATABASE.app`                            |
 | Windows      | `output/RhineMusicDatabase-<version-or-commit>-Windows-x64-Setup.exe` |
 | Linux        | `output/RhineMusicDatabase-<version-or-commit>-Linux-x86_64.AppImage` |
+| Linux (NixOS) | `result/bin/RhineMusicDatabase`                             |
 | iOS / iPadOS | `output/RhineMusicDatabase-<version-or-commit>-ios-unsigned.ipa` |
 
 > [!WARNING]
@@ -105,6 +123,8 @@ In environments without FUSE (such as containers or certain rolling-release dist
 iOS / iPadOS requires installation via a self-signing tool; [iloader](https://github.com/nab138/iloader) is recommended.
 
 Linux and Windows use the FFmpeg audio backend by default. On Windows, set `QT_MEDIA_BACKEND=windows` to temporarily use the native backend. macOS and iOS / iPadOS use the AVPlayer audio backend.
+
+On Apple platforms, you can adjust the equalizer, preamp gain, headphone crossfeed, stereo effects, dynamic compression, and limiter in **Settings → Playback**. Audio effects are disabled by default, and changes take effect the next time a track is loaded. When audio effects are enabled, transitions that require tempo/beat matching fall back to normal-speed crossfading. Only mono or stereo Float32 audio is processed; if a processable audio track is unavailable, audio remains unprocessed.
 
 
 
@@ -156,7 +176,7 @@ Checked items are implemented; unchecked items are not currently implemented and
 - [x] Playback queue, removing upcoming tracks, repeat, and shuffle modes
 - [x] Search history, playback history, and local preference persistence
 - [x] Light mode, dark mode, follow system, and reduced motion
-- [x] Audio quality selection, preview indicators, and optional alternate sources
+- [x] Audio quality selection and preview indicators
 - [x] Windows taskbar track info, album artwork, and thumbnail playback controls
 - [x] macOS system media keys
 - [x] Builds and packaging for macOS Apple Silicon, Linux x86_64, and Windows x64
@@ -201,25 +221,44 @@ npm run share
 
 `QT_ROOT` specifies the Qt kit path; `RHINE_NODE_BINARY` and `RHINE_NODE_LICENSE` specify the standalone Node.js runtime bundled with the app. The default build is **core-only**; use `npm run build -- --plugins=full` for a full development package.
 
+**macOS Developer ID distribution**
+
+Install a Developer ID Application certificate with its private key on each release Mac. Run `xcrun notarytool store-credentials notary-profile` once and follow the prompts for the same team. Set `RHINE_NOTARY_PROFILE` to reuse another profile or `RHINE_TEAM_ID` to select a team. Keep private keys outside the repository.
+
+Replace the example version and run these commands in one shell.
+
+```sh
+export RHINE_VERSION=v1.2.3
+npm run build && npm test && npm run share -- --notarize
+```
+
+Plain `npm run share` still builds a local archive. With `--notarize`, the script signs a copy of the deployed app from the inside out, submits it to Apple, staples the accepted app and repacks it. It extracts the final ZIP to check the signature, ticket and Gatekeeper. Distribute `output/RhineMusicDatabase-vX.Y.Z-macOS-arm64.zip` only after success. Development builds without a version use `development` in the filename.
+
+See `submission.json` in the printed `output/notary-*` directory. For an `Invalid` result, review `notary-log.json` there, fix the reported files and rerun. Never distribute the temporary `upload.zip`.
+
 **Platform artifacts:**
 
-- **Windows x64:** Inno Setup installer (`.exe`), with D3D12 / FidelityFX FSR3 support.
-- **macOS:** Built and packaged with the Xcode toolchain.
-- **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds (`nix-build`) are also supported.
+- **Windows x64:** Inno Setup installer (`.exe`), with D3D12 / FidelityFX FSR3 support. WASAPI audio processing requires stable Rust (`rustup`); run `rustup target add x86_64-pc-windows-msvc` before building.
+- **macOS:** Built and packaged with the Xcode toolchain. Apple audio processing requires stable Rust (`rustup`): macOS uses the host target; for physical iOS devices run `rustup target add aarch64-apple-ios`, and for Apple Silicon simulators run `rustup target add aarch64-apple-ios-sim`.
+- **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds are also supported (see below).
 - **iOS / iPadOS:** `npm run build:ios`, generating an unsigned IPA.
 
 The Android (Flutter) version has been split into a separate repository; this repository maintains only the Qt / C++ versions for Windows, macOS, Linux, and iOS / iPadOS.
 
 Building for iOS / iPadOS requires the corresponding Qt kit, Xcode, and platform toolchain. FSR3 on Windows and Linux depends on the corresponding submodules. macOS and iOS use the Metal pipeline and do not require building FidelityFX SDK.
 
+### Native NixOS Build
 
-**Nix build command:**
+On NixOS or another Linux environment with Nix installed, the repository includes `package.nix` and `default.nix` for a native desktop build. It does not require Git submodules and does not produce an AppImage:
 
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
+```sh
+git clone https://github.com/Rhine-Music-Database/Rhine-Music-Database
+cd Rhine-Music-Database
 nix-build --cores 6
+./result/bin/RhineMusicDatabase
 ```
+
+The Nix build uses Qt, Node.js, and FFmpeg from nixpkgs. FidelityFX / FSR3 / frame generation are disabled by default, while the standard Vulkan and OpenGL rendering paths remain available. See [NIX.md](NIX.md) for build scope, tests, proxy configuration, and resource-license notes.
 
 ### Distribution Configuration
 
@@ -265,6 +304,8 @@ npm run preview   # Live QML preview (requires the corresponding Qt tools)
 
 `npm test` covers core functionality including playback state, account isolation, IME interaction, window behavior, dependency locking, and packaged resources, but **cannot replace real-account, live audio source, and cross-platform on-device testing**.
 
+Use `npm run test:list` to browse test IDs and `npm test -- --case library.favorites.keeps_state_when_write_fails` to reproduce a case. See the [test guide](docs/自动化测试.md).
+
 After a desktop build, you can run `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"` separately to verify source registration and removal, account isolation, marketplace resolution, installation transactions, and post-login initialization flows. For complete local import and upgrade regression details, see [Plugin System](docs/插件系统.md).
 
 This project uses Qt RHI private APIs; after upgrading Qt, you must rebuild and verify compatibility.
@@ -286,6 +327,8 @@ Requests for search, track metadata, QR code login, and personal libraries are s
 
 Release builds for Windows, macOS, iOS, and iPadOS enable diagnostics and usage statistics by default when a Sentry DSN is configured. This can be turned off in **Settings → Performance & Diagnostics**. Disabling it immediately stops new collection and persists across restarts; re-enabling takes effect on the next launch. This feature sends crash stack traces, categorized exceptions, startup timing, session state, activity signals when effective playback begins, and predefined page and action names. Login credentials, search queries, private library contents, screenshots, screen recordings, raw Qt logs, and desktop memory dumps are excluded from collection. When desktop internal debugging preferences are enabled, the UI process prioritizes Crashpad with local-only crash reports; while telemetry is enabled, that option cannot be toggled and is forced off.
 
+When using the external playlist import feature in the iOS App Store build, only the public playlist link or share text pasted by the user is sent directly to the third-party public resolution service `playlistout-api.lengxiqwq.com` (provided by the open-source project [Playlist Out](https://github.com/LengxiQwQ/playlistout)), without attaching Apple credentials or source-platform account data.
+
 Signing in is optional. The app does not read login data from browsers or official clients.
 
 ## Star History
@@ -305,6 +348,7 @@ Signing in is optional. The app does not read login data from browsers or offici
 - **[LyricsX](https://github.com/MxIris-LyricsX-Project/LyricsX)**: Reference for layered lyrics fetching, parsing, and display.
 - **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**: Ported LRC, YRC, and KRC format parsers; `MusicBridge/lyrics-format.cjs` is separately licensed under MPL-2.0, with pinned version and license bundled.
 - **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**: Reference for unified timeline, lyrics synchronization, and recording version matching.
+- **[Playlist Out](https://github.com/LengxiQwQ/playlistout)**: Public playlist resolution service used by the iOS App Store build to import external playlist share links.
 
 ## Disclaimer and License
 

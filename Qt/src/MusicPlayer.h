@@ -11,6 +11,7 @@ class MusicPlayer : public QObject {
     Q_OBJECT
   public:
     MusicPlayer(Host *host, MusicApi *api, QObject *parent = nullptr);
+    bool enqueueNext(const QJsonArray &tracks);
     bool enqueue(const QJsonObject &track, bool next = false);
     struct CollectionSource {
         QString key;
@@ -26,9 +27,13 @@ class MusicPlayer : public QObject {
               bool loadPaused = false);
     /// 按完整 ID 顺序补全队列；直接调用时同步补全，独立播放服务运行时交给服务。
     void loadQueue(const QJsonArray &ids, const QJsonArray &known);
-    QJsonObject sessionState() const;
+    QJsonObject sessionState(bool includePlaybackState = false) const;
     void restoreSessionState(const QJsonObject &saved);
     void tick(double time, bool force = false);
+#ifdef RHINE_MUSICKIT
+    bool animatingWords() const;
+    double lyricFramePosition() const;
+#endif
     /// 播放意图：已请求播放或正在播放。缓冲时 requested=true、playing=false，
     /// 按钮图标与点击动作必须按同一意图判断，否则缓冲期间点「暂停」会发出恢复命令。
     bool playIntent() const;
@@ -41,6 +46,7 @@ class MusicPlayer : public QObject {
         return loading && !isPreparingPlayback();
     }
     void seek(double fraction);
+    quint64 playbackGeneration() const { return m_generation; }
     void volume(double value);
     bool next(int direction = 1, bool ended = false, bool paused = false);
     /// 本地退避 250ms 起翻倍至 4s，与服务端等待取较大值，再向上抖动。
@@ -50,12 +56,31 @@ class MusicPlayer : public QObject {
     static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
                                            const QJsonObject &track, int attempts);
     void remove(int index);
+    bool moveUpcoming(int from, int to);
     void clearUpcoming();
     void stop();
     void setQuality(const QString &value);
     void refreshQualityPreference();
     void setMode(const QString &value);
-    void setAlternative(bool enabled);
+    QString preferredMode() const {
+#if RHINE_REHEARSAL
+        if (!m_modeBeforeAnalysis.isEmpty()) {
+            return m_modeBeforeAnalysis;
+        }
+#endif
+        return mode;
+    }
+#if RHINE_REHEARSAL
+    // A nonempty track arms repeat-one for this analysis job. An empty track
+    // releases only that job, even when a later job analyses the same song.
+    void setAnalysisRepeat(const QString &job, const QString &track);
+    // 服务持有唯一播放意图。非零票据只允许为当前曲目提交一次完整混音。
+    QString continuousMix = "off";
+    quint64 mixTicket = 0;
+    QString mixManifest; // The live service session, never persisted.
+    void setContinuousMix(const QString &preset);
+    void provideContinuousMix(quint64 ticket, const QString &path);
+#endif
     void setPauseAfterCurrentTrack(bool enabled);
     void clearHistory();
     QJsonObject clearPlayHistory();
@@ -78,6 +103,7 @@ class MusicPlayer : public QObject {
     bool loading = false;
     bool failed = false;
     bool trial = false;
+    bool analysisBlocked = false;
     bool cachedPlayback = false;
     /// 服务快照里的加载意图（服务持有暂停意图时与 loading 不同，只有服务知道）。
     bool preparingPlayback = false;
@@ -87,7 +113,6 @@ class MusicPlayer : public QObject {
     QString mode = "all";
     QString status;
     QString quality;
-    bool alternative = false;
     bool previewRequested = false;
     bool pauseAfterCurrentTrack = false;
     qint64 sleepStopSerial = 0;
@@ -106,8 +131,18 @@ class MusicPlayer : public QObject {
     quint64 m_generation = 0;
     qint64 m_endSerial = 0;
     double m_lastPoll = -1;
+#ifdef RHINE_MUSICKIT
+    QElapsedTimer m_lyricSampleAge;
+#endif
     std::optional<double> m_resumePosition;
+    double m_pendingMixFraction = -1.;
     bool m_resumePaused = false;
+#if RHINE_REHEARSAL
+    QString m_analysisRepeatJob, m_modeBeforeAnalysis;
+    void clearAnalysisRepeat();
+    int m_mixEpoch = 0;
+    void waitForContinuousMix(bool reload);
+#endif
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
     // 60 秒窗口内已花掉的重连时间戳（毫秒）：整张歌单都失败时不让客户端狂刷服务端。
@@ -122,14 +157,16 @@ class MusicPlayer : public QObject {
 #ifdef Q_OS_IOS
     std::unique_ptr<QObject> m_playbackBackgroundTask;
 #endif
-    bool remoteCommand(const QString &method, QJsonObject arguments = {});
+    bool remoteCommand(const QString &method, QJsonObject arguments = {}, QJsonObject *result = nullptr);
     void setLoading(bool value);
     bool tryRecoverPlayback(double position, bool requested, int retryAfterMs = 0);
     MusicApi::Valid valid(quint64 generation);
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
                  const QJsonObject &adoptedAudio = {}, const QString &previousTrackIdentity = {});
     QString effectivePlaybackQuality() const;
-    void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false);
+    void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false,
+                              std::optional<qint64> ended = std::nullopt);
+    void applyMediaState(const QJsonObject &update);
     enum class FailureReason { LocalAccess, LocalLoad, OnlineLoad, Provider, MissingSource, Backend };
     void fail(QString error, FailureReason reason, const QJsonObject &details = {});
 #if RHINE_SENTRY
@@ -146,6 +183,9 @@ class MusicPlayer : public QObject {
     QJsonObject m_appleNextAudio;
     QString m_appleOutgoingKey;
     QString m_appleIncomingKey;
+#ifdef RHINE_MUSICKIT
+    void publishAppleQueue();
+#endif
     void prepareAppleTransition();
     void invalidateAppleTransition(bool keepSelection = false);
     void commitAppleTransition();

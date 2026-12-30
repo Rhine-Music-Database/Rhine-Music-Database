@@ -6,6 +6,7 @@
 
 #include "AppIdentity.h"
 #include "MobileTarget.h"
+#include "PlatformFeatures.h"
 #include "AppStorage.h"
 #include "storage/RenderCacheStorage.h"
 #include <optional>
@@ -17,6 +18,9 @@
 #endif
 #include "Engine.h"
 #include "MvController.h"
+#if RHINE_REHEARSAL
+#include "RehearsalController.h"
+#endif
 #include <QQmlComponent>
 #include "fg/FgCapability.h"
 #include "fg/FgConfig.h"
@@ -480,6 +484,7 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
 
 #if !RHINE_MOBILE
 bool runLoginInputChecks(const QString &root);
+bool runPlaylistInputChecks(const QString &root);
 #endif
 
 static void registerNativeTypes() {
@@ -524,11 +529,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
+#ifdef RHINE_APP_STORE
+    qputenv("QT_MEDIA_BACKEND", "darwin");
+#else
     // 两个平台都明确使用 FFmpeg，设备切换和重连由播放器独立处理。
     // 必须在 Qt 初始化多媒体前选择后端，显式环境变量仍可用于兼容性对照。
     if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND")) {
         qputenv("QT_MEDIA_BACKEND", "ffmpeg");
     }
+#endif
     // 平台插件必须在 QGuiApplication 构造时定下，晚一步就只能重启进程。
     // RHINE_QPA_PLATFORM 是给用户与打包脚本的稳定入口（等价于 QT_QPA_PLATFORM，但不受
     // 用户原有环境变量冲突影响）；纯 Xorg / XWayland 上写 xcb，Wayland 上写 wayland。
@@ -585,7 +594,9 @@ int main(int argc, char **argv) {
     application.installEventFilter(&pluginFileOpenRequests);
 #endif
     QCoreApplication::setApplicationVersion(AppIdentity::currentVersion());
+#if !(defined(Q_OS_MACOS) && defined(RHINE_APP_STORE))
     application.setWindowIcon(QIcon(":/icons/icon-256.png"));
+#endif
     QGuiApplication::setApplicationDisplayName(AppIdentity::DisplayName);
     const auto args = application.arguments();
 #if !RHINE_MOBILE
@@ -843,11 +854,7 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_MACOS
         const QStringList candidates{base + "/../Resources"};
 #elif defined(Q_OS_IOS)
-#ifdef RHINE_APP_STORE
-        const QStringList candidates{base + "/EchoAssets"};
-#else
         const QStringList candidates{base + "/RhineAssets"};
-#endif
 #else
         const QStringList candidates{base + "/resources", base + "/../resources"};
 #endif
@@ -872,14 +879,18 @@ int main(int argc, char **argv) {
     }
 #endif
     if (test) {
-#if !RHINE_MOBILE
-        if (args.contains("--login-input")) {
+#if !RHINE_IN_PROCESS_PLAYBACK
+        if (args.contains("--portrait-frost-blur")) {
+            return Engine::runPortraitFrostBlurChecks(root) ? 0 : 1;
+        }
+        const bool playlistInput = args.contains("--playlist-input");
+        if (playlistInput || args.contains("--login-input")) {
             QTemporaryDir storage;
             if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
                 return 1;
             }
             registerNativeTypes();
-            return runLoginInputChecks(root) ? 0 : 1;
+            return (playlistInput ? runPlaylistInputChecks(root) : runLoginInputChecks(root)) ? 0 : 1;
         }
 #ifdef Q_OS_MACOS
         if (QGuiApplication::platformName() == "cocoa") {
@@ -906,10 +917,10 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    // 桌面版：音频、账号与播放队列由独立后台服务持有，界面进程只负责渲染。
+    // 社区桌面版通过独立服务播放；商店版与移动端向 Engine 传入空连接，在进程内创建 Host。
     // 服务随界面启动并与其生命周期绑定：界面退出或崩溃都会停止播放并结束服务。
     std::unique_ptr<PlaybackConnection> playback;
-#if !RHINE_MOBILE
+#if !RHINE_IN_PROCESS_PLAYBACK
     if (!offline) {
         playback = std::make_unique<PlaybackConnection>();
         QString error;
@@ -981,7 +992,7 @@ int main(int argc, char **argv) {
 #endif
     const auto acceptPluginFileOpens = [&](QWindow *window) {
         pluginFileOpenRequests.setReceiver(backend.get(), window);
-#if !RHINE_MOBILE
+#if !RHINE_IN_PROCESS_PLAYBACK
         if (playback) {
 #ifdef Q_OS_WIN
             QTimer::singleShot(0, playback.get(), &PlaybackConnection::markInterfaceReady);
@@ -1057,13 +1068,42 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("profiler", profiler.get());
 #if !RHINE_MOBILE
     MvController mv(&backend->host, &backend->app->music.player);
+#if RHINE_REHEARSAL
+    RehearsalController rehearsal(&backend->host, &backend->app->music.player, &mv);
+    engine.rootContext()->setContextProperty("rhineRehearsal", &rehearsal);
+    QObject::connect(&backend->app->hud, &NativeHud::rehearsalRequested, &rehearsal,
+                     &RehearsalController::open);
+    auto &hud = backend->app->hud;
+    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &rehearsal, &RehearsalController::setQueueMix);
+    QObject::connect(&hud, &NativeHud::rehearsalTermsAccepted, &rehearsal,
+                     [&rehearsal] { rehearsal.setTermsAccepted(true); });
+    QObject::connect(&hud, &NativeHud::rehearsalTermsRequested, &rehearsal,
+                     [&rehearsal] { rehearsal.engine()->openModelTerms(rehearsal.modelId()); });
+    QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &rehearsal, &RehearsalController::retryQueue);
+    QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, rehearsal.engine(), &RehearsalEngine::install);
+    const auto updateRehearsalSettings = [&hud, &rehearsal] {
+        hud.setRehearsalSettings({.locked = rehearsal.queueMixLocked(),
+                                  .busy = rehearsal.queueBusy(),
+                                  .failed = rehearsal.queueFailed(),
+                                  .approvalRequired = rehearsal.engine()->approvalRequired(),
+                                  .termsAccepted = rehearsal.termsAccepted(),
+                                  .percent = qRound(100 * rehearsal.queueProgress()),
+                                  .status = rehearsal.queueStatus(),
+                                  .download = rehearsal.engine()->download()});
+    };
+    QObject::connect(&rehearsal, &RehearsalController::changed, &hud, updateRehearsalSettings);
+    QObject::connect(rehearsal.engine(), &RehearsalEngine::changed, &hud, updateRehearsalSettings);
+    QObject::connect(rehearsal.engine(), &RehearsalEngine::downloadChanged, &hud, updateRehearsalSettings);
+    updateRehearsalSettings();
+    QObject::connect(backend.get(), &Engine::compactChanged, &rehearsal, &RehearsalController::resize);
+#endif
     engine.rootContext()->setContextProperty("rhineMv", &mv);
     QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
     QObject::connect(backend.get(), &Engine::songMvRequested, &mv, &MvController::openTrackVersion);
     std::unique_ptr<QObject> mvWindow;
     std::unique_ptr<QObject> mvWallpaper;
     const auto initializeMvWindows = [&] {
-        if (offline) {
+        if (!PlatformFeatures::MusicVideo || offline) {
             return;
         }
         QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/RhineMusic/MvWindow.qml")));
@@ -1202,6 +1242,9 @@ int main(int argc, char **argv) {
                 Qt::QueuedConnection);
 #endif
 #if !RHINE_MOBILE
+#if RHINE_REHEARSAL
+            rehearsal.setPlayerWindow(shell->window());
+#endif
             if (playbackGuiTest) {
                 qInfo("PLAYBACK_GUI_READY");
                 if (args.contains("--playback-test-quit")) {
@@ -1265,6 +1308,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+#if !RHINE_MOBILE && RHINE_REHEARSAL
+    rehearsal.setPlayerWindow(window);
+#endif
     CrashDiagnostics::attach(window);
     QQuickGraphicsConfiguration graphics;
 #ifdef Q_OS_WIN

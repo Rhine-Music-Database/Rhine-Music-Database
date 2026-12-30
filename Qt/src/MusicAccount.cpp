@@ -3,6 +3,7 @@
 #include "ProviderRegistry.h"
 #include <QDateTime>
 #include <QPointer>
+#include <QTimer>
 #include <QRegularExpression>
 #include <algorithm>
 
@@ -113,6 +114,12 @@ void MusicLibrary::restoreCachedAccount() {
         return;
     }
     const auto authenticated = host->authenticated();
+#ifdef RHINE_MUSICKIT
+    // A saved preference alone must never restore a revoked media permission.
+    uid = authenticated ? QStringLiteral("apple") : QString();
+    nickname = authenticated ? QStringLiteral("Apple Music") : QStringLiteral("未连接");
+    return;
+#endif
     if (authenticated) {
         accountExpired = false;
         uid = host->preference("account-id-" + accountKey());
@@ -158,6 +165,27 @@ void MusicLibrary::refreshAccountFeatures() {
             alive);
     }
     if (host->authenticated() && operations["vip"].toBool()) {
+#ifdef RHINE_MUSICKIT
+        const auto request = ++m_vipRequest;
+        vipLevel = "checking";
+        m_canBecomeSubscriber = false;
+        m_cloudLibraryEnabled = false;
+        changed();
+        QTimer::singleShot(10000, this, [this, request] {
+            if (request == m_vipRequest && vipLevel == "checking") {
+                vipLevel = "unknown";
+                changed();
+            }
+        });
+        api.call("vip", {}, [this, request](MusicReply result) {
+            if (request != m_vipRequest) return;
+            const auto data = result.value.toObject();
+            vipLevel = result.ok() ? data["vipLevel"].toString("unknown") : "unknown";
+            m_canBecomeSubscriber = result.ok() && data["canBecomeSubscriber"].toBool();
+            m_cloudLibraryEnabled = result.ok() && data["cloudLibrary"].toBool();
+            changed();
+        }, alive);
+#else
         api.call(
             "vip", {},
             [this](MusicReply result) {
@@ -165,6 +193,7 @@ void MusicLibrary::refreshAccountFeatures() {
                 changed();
             },
             alive);
+#endif
     }
 }
 
@@ -207,13 +236,17 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
             }
             if (result.ok()) {
                 accountExpired = false;
-                if (uid != accountID) {
+                const bool accountChanged = uid != accountID;
+                if (accountChanged) {
                     cancelPersonalRefresh();
                     ++m_accountGeneration;
                     resetLikeState();
                 }
                 uid = accountID;
                 nickname = values["nickname"].toString();
+#ifdef RHINE_MUSICKIT
+                if (accountChanged) refreshAccountFeatures();
+#endif
                 rememberIdentityName(provider, nickname);
             } else if (expired) {
                 if (discardArchive) {
@@ -230,10 +263,15 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
                 status = QStringLiteral("账号验证暂不可用，已保留本机登录记录");
             }
             m_accountError = result.ok() ? QString() : status;
+            resumeLikedRefresh();
             const auto pending = m_pendingLane;
             m_pendingLane = -1;
             if (result.ok() && pending > 0) {
                 loadMoreSource(pending);
+            }
+            if (result.ok() && isAppleMusic() &&
+                (m_applePlaylists.pending || !hasMore[2] || !lists[2].isEmpty() || !lists[3].isEmpty())) {
+                refreshApplePlaylists(m_applePlaylists.pending);
             }
             if (discardArchive) {
                 emit archiveCollectionCacheCleared();
@@ -646,6 +684,21 @@ void MusicLibrary::startLogin() {
     }
     loginPhase = "preparing";
     loginDiagnostics = {};
+#ifdef RHINE_MUSICKIT
+    accountLoading = true;
+    loginStatus = status = QStringLiteral("正在请求 Apple Music 授权…");
+    changed();
+    const auto generation = ++m_loginGeneration;
+    api.call("loginBegin", {}, [this, generation](MusicReply result) {
+        if (!result.ok()) {
+            status = result.error;
+            failLogin({{}, result.error, {}});
+            return;
+        }
+        confirmLogin(generation);
+    }, valid(generation, &m_loginGeneration));
+    return;
+#endif
     loginStatus = QStringLiteral("准备二维码…");
     qr.clear();
     accountLoading = true;
@@ -781,6 +834,7 @@ void MusicLibrary::logout() {
     m_accountError.clear();
     m_sourceErrors.fill({});
     host->logout();
+    m_applePlaylists = {};
     host->setPreference("account-id-" + accountKey(), "");
     uid.clear();
     nickname = QStringLiteral("未登录");

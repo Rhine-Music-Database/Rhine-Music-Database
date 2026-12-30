@@ -1,4 +1,7 @@
 #include "LyricsController.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleMusic.h"
+#endif
 #include <QCryptographicHash>
 #include "ProviderRegistry.h"
 #include <QDateTime>
@@ -258,6 +261,10 @@ void LyricsController::clear() {
 
 /** 清除歌词缓存；当前文档由调用方决定是否按同一首歌重新读取。 */
 void LyricsController::clearCache(StorageCoordinator::Completion done) {
+#ifdef RHINE_MUSICKIT
+    m_host->appleResponses.clear();
+    AppleMusic::control("clearLyricMatches", 0);
+#endif
     ++m_cacheGeneration;
     const auto entries = m_cache.size();
     m_cache = {};
@@ -343,7 +350,20 @@ void LyricsController::loadCandidateCover(const Pending &pending, const QJsonObj
         valid(pending));
 }
 
-/** 本地与塞壬歌曲的歌词来源选择。 */
+/** 仅正式 MusicKit 路径提供在线歌词来源，离线测试模式不发起第三方查询。 */
+const QList<QPair<QString, QString>> &LyricsController::appleSources() {
+    static const QList<QPair<QString, QString>> sources{
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+        {"auto", "自动"}, {"netease", "网络来源"}, {"amll", "AMLL"}, {"lrclib", "LRCLIB"}
+#endif
+    };
+    return sources;
+}
+
+bool LyricsController::canSelectSource(const QString &provider) {
+    return provider == "local" || provider == "siren" || (provider == "apple" && !appleSources().isEmpty());
+}
+
 void LyricsController::selectLocalSource(const QJsonObject &track, const QString &source) {
     if (remoteCommand("source", {{"track", track}, {"source", source}})) {
         return;
@@ -351,6 +371,18 @@ void LyricsController::selectLocalSource(const QJsonObject &track, const QString
     const auto provider = track["provider"].toString();
     const auto trackId = track["id"].toString();
     if (trackId.isEmpty()) {
+        return;
+    }
+    if (provider == "apple") {
+        const auto &sources = appleSources();
+        if (std::none_of(sources.begin(), sources.end(), [&](const auto &entry) { return entry.first == source; })) {
+            return;
+        }
+        if (m_appleSources.size() >= 200 && !m_appleSources.contains(trackId)) {
+            m_appleSources = {};
+        }
+        m_appleSources[trackId] = source;
+        load(track, true);
         return;
     }
     if (provider == "siren") {
@@ -392,6 +424,70 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
     offsetMs = offset;
     currentKey = key;
     positionMs = position;
+#ifdef RHINE_MUSICKIT
+    // No plugin search, legacy selection cache or other provider fallback for Apple Music.
+    if (track["provider"] != "apple" || track["kind"] != "song") {
+        return;
+    }
+    appleSource = m_appleSources.value(track["id"].toString()).toString("auto");
+    const auto request = newLoad(track, appleSource);
+    status = "loading";
+    message = QStringLiteral("正在读取歌词…");
+    emit changed();
+    api("apple").call("lyrics", {track, appleSource, retry}, [this, request, retry](MusicReply reply) {
+        auto doc = reply.value.toObject();
+#ifdef USE_MUSICKIT_MOCK
+        const bool allowed = doc["source"] == "mock";
+#else
+        const bool allowed = (request->selection == "auto" || doc["source"] == request->selection) &&
+                             (doc["source"] == "amll" || doc["source"] == "lrclib" || doc["source"] == "netease");
+#endif
+        if (!reply.ok() || !validDocument(doc) || !allowed) {
+            request->networkFailed = !reply.ok();
+            finish(request);
+            return;
+        }
+        auto rows = doc["lines"].toArray();
+        const auto rowKey = rows.isEmpty() ? "plainLines" : "lines";
+        if (rows.isEmpty()) {
+            const auto text = doc["plainText"].toString().split(u'\n');
+            if (text.size() <= 5000) {
+                for (const auto &line : text) {
+                    rows.append(QJsonObject{{"text", line.trimmed()}});
+                }
+            }
+        }
+        doc[rowKey] = rows;
+        accept(doc, request, false);
+        const auto alive = valid(request);
+        if (!alive() || rows.isEmpty()) {
+            return;
+        }
+        QJsonArray input;
+        for (const auto &value : rows) {
+            const auto line = value.toObject();
+            input.append(QJsonObject{{"text", line["text"]}, {"translation", line["translation"]}});
+        }
+        api("apple").call("translateLyrics", {QJsonValue(input)},
+                          [this, request, doc, rowKey, rows](MusicReply result) mutable {
+            const auto translations = result.value.toObject();
+            if (!result.ok() || translations.isEmpty()) {
+                return;
+            }
+            for (int i = 0; i < rows.size(); ++i) {
+                auto line = rows.at(i).toObject();
+                const auto translated = translations.value(QString::number(i)).toString();
+                if (!translated.isEmpty() && line["translation"].toString().isEmpty()) {
+                    line["translation"] = translated;
+                    rows[i] = line;
+                }
+            }
+            doc[rowKey] = rows;
+            accept(doc, request, false);
+        }, alive, retry);
+    }, valid(request), retry);
+    return;
+#endif
     if (track["provider"] == "local") {
         localSource = m_localSources.value(track["id"].toString()).toString("auto");
         auto pending = newLoad(track, localSource);

@@ -32,6 +32,9 @@ if mac:
     service = service_app / "Contents/MacOS/RhinePlaybackService"
     helper_info = plistlib.loads((service_app / "Contents/Info.plist").read_bytes())
     main_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    assert main_info.get("CFBundlePackageType") == "APPL", (
+        "Gatekeeper requires CFBundlePackageType=APPL. Rebuild the macOS app before packaging."
+    )
     assert helper_info.get("LSUIElement") is True, (
         "Playback helper must be a Dock-hidden agent"
     )

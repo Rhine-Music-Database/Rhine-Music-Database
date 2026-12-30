@@ -1,0 +1,9 @@
+# Copy to .appstore.local. Leave profile blank for automatic signing.
+DEVELOPMENT_TEAM=
+PRODUCT_BUNDLE_IDENTIFIER=top.mikequ.rhinemusic
+MARKETING_VERSION=1.0.0
+CURRENT_PROJECT_VERSION=1
+PROVISIONING_PROFILE_SPECIFIER=
+RHINE_PRIVACY_URL=https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md
+# After export compliance review, set YES or NO. Blank omits the key.
+ITS_APP_USES_NON_EXEMPT_ENCRYPTION=

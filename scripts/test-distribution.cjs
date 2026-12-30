@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { distributionArgs, readDistribution } = require('./distribution.cjs');
+const { unlinkArchiveProducts } = require('./xcode-products.cjs');
 
 function check(system, expected, env = {}, error) {
     const args = [
@@ -24,10 +25,11 @@ function check(system, expected, env = {}, error) {
 }
 
 test('community platform limits and npm overrides', () => {
-    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX');
-    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL');
+    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Darwin', 'iOS']) {
-        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE', {
+        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE' + (system === 'Darwin' ? ';REHEARSAL' : ''), {
+            RHINE_ENABLE_REHEARSAL: 'ON',
             RHINE_ENABLE_FIDELITYFX: 'ON',
             RHINE_ENABLE_D3D12_BACKEND: 'ON',
         });
@@ -36,6 +38,7 @@ test('community platform limits and npm overrides', () => {
         RHINE_ENABLE_FIDELITYFX: 'OFF',
         RHINE_ENABLE_DSP: 'OFF',
         RHINE_ENABLE_SQL_CACHE: 'OFF',
+        RHINE_ENABLE_REHEARSAL: 'OFF',
         RHINE_ENABLE_D3D12_BACKEND: 'OFF',
     });
     check('Linux', '', { RHINE_DISTRIBUTION: 'unknown' }, /Unsupported RHINE_DISTRIBUTION/);
@@ -46,7 +49,8 @@ test('appstore ignores cached community overrides and rejects unsupported platfo
     const env = { RHINE_DISTRIBUTION: 'appstore', RHINE_ENABLE_UPDATER: 'ON', RHINE_ENABLE_SENTRY: 'ON' };
     check('iOS', 'DSP;SQL_CACHE', env);
     check('iOS', '', { ...env, RHINE_ENABLE_DSP: 'OFF', RHINE_ENABLE_SQL_CACHE: 'OFF' });
-    for (const system of ['Darwin', 'Windows', 'Linux']) {
+    check('Darwin', 'DSP;SQL_CACHE', env);
+    for (const system of ['Windows', 'Linux']) {
         check(system, '', env, /appstore requires iOS/);
     }
 });
@@ -78,4 +82,67 @@ include("${config}")
         sentry: false,
     });
     assert.deepEqual(configure({}), community);
+});
+
+test('Xcode build after archive detaches only this scheme’s product links', {
+    skip: process.platform === 'win32',
+}, (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-xcode-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const build = path.join(root, 'mac-xcode');
+    const release = path.join(build, 'Release');
+    const app = path.join(release, 'RhineMusicDatabase.app');
+    const contents = path.join(app, 'Contents');
+    const library = path.join(build, 'build', 'Core.build', 'Release', 'libRhineCore.a');
+    const archive = path.join(root, 'ArchiveIntermediates', 'RhineMusicDatabase');
+    const original = path.join(archive, 'UninstalledProducts', 'libRhineCore.a');
+    fs.mkdirSync(release, { recursive: true });
+    fs.mkdirSync(path.dirname(library), { recursive: true });
+    fs.mkdirSync(path.dirname(original), { recursive: true });
+    fs.writeFileSync(original, 'archived');
+    fs.symlinkSync(path.relative(release, path.join(archive, 'Applications', 'RhineMusicDatabase.app')), app);
+    fs.symlinkSync(original, library);
+    const unrelated = path.join(release, 'Other.app');
+    fs.symlinkSync('../../ArchiveIntermediates/Other/Applications/Other.app', unrelated);
+    assert.throws(() => fs.mkdirSync(contents, { recursive: true }), { code: /^(ENOENT|EEXIST)$/ });
+
+    unlinkArchiveProducts(build);
+    fs.mkdirSync(contents, { recursive: true });
+    fs.writeFileSync(library, 'rebuilt');
+    unlinkArchiveProducts(build);
+    assert.ok(fs.statSync(contents).isDirectory());
+    assert.ok(fs.lstatSync(unrelated).isSymbolicLink());
+    assert.equal(fs.readFileSync(original, 'utf8'), 'archived');
+    assert.equal(fs.readFileSync(library, 'utf8'), 'rebuilt');
+});
+
+test('MusicKit test modes cannot be mixed or shipped', () => {
+    for (const [script, flags, message] of [
+        ['build-ios.cjs', { USE_MUSICKIT_MOCK: '1', USE_MUSICKIT_LOCAL: '1' }, /Choose one local/],
+        ['build-ios.cjs', { USE_MUSICKIT_LOCAL: '1', RHINE_VERSION: '1.0.0' }, /Choose one local/],
+        ['build-ios.cjs', { USE_MUSICKIT_MOCK: '1', RHINE_VERSION: '1.0.0' }, /Choose one local/],
+        ['build-macos-appstore.cjs', { USE_MUSICKIT_MOCK: '1' }, /Live MusicKit only/],
+        ['build-macos-appstore.cjs', { USE_MUSICKIT_LOCAL: '1' }, /Live MusicKit only/],
+        ['build-macos-appstore.cjs', { RHINE_ECHO_SIREN_TEST: '1' }, /Live MusicKit only/],
+        ['archive-appstore.cjs', { USE_MUSICKIT_MOCK: '1' }, /Live MusicKit only/],
+        ['archive-appstore.cjs', { USE_MUSICKIT_LOCAL: '1' }, /Live MusicKit only/],
+    ]) {
+        const result = spawnSync(process.execPath, [path.join(__dirname, script)], {
+            encoding: 'utf8',
+            env: { ...process.env, RHINE_DISTRIBUTION: 'appstore', ...flags },
+        });
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, message);
+    }
+});
+
+test('App Store default privacy policy URL is valid HTTPS', () => {
+    const expected = 'https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md';
+    const musicCmake = fs.readFileSync(path.resolve(__dirname, '../Qt/MusicKit.cmake'), 'utf8');
+    const urlMatch = musicCmake.match(/set\(RHINE_PRIVACY_URL "([^"]+)" CACHE STRING/);
+    assert.ok(urlMatch, 'Qt/MusicKit.cmake must define default RHINE_PRIVACY_URL');
+    assert.equal(urlMatch[1], expected);
+    assert.match(urlMatch[1], /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_/%.~-]*$/);
+    const example = fs.readFileSync(path.resolve(__dirname, '../.appstore.local.example'), 'utf8');
+    assert.ok(example.includes(`RHINE_PRIVACY_URL=${expected}`));
 });

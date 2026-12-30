@@ -119,10 +119,36 @@ bool NativeHud::playSearchResult(const QJsonObject &selected, bool play) {
 }
 
 /** 将音乐界面动作交给原生资料库；写入确认捕获账号代数，避免切换后修改另一个账号。 */
+void NativeHud::setPlaylistImportVisible(bool visible) {
+    if (m_playlistImportVisible == visible) {
+        return;
+    }
+    m_playlistImportVisible = visible;
+    if (m_host) {
+        m_host->invalidate();
+    }
+}
+
 void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     auto &music = *m_music;
     const auto name = parts.value(1);
     const auto last = parts.constLast().toInt();
+#ifdef RHINE_MUSICKIT
+    if (music.isAppleMusic() && (name == "apple-settings" || name == "apple-offer"
+#if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+                                 || name == "apple-import-netease"
+#endif
+                                 )) {
+        if (name == "apple-settings") {
+            m_host->mediaControl("settings");
+        } else if (name == "apple-offer") {
+            m_host->mediaControl("offer");
+        } else {
+            setPlaylistImportVisible(true);
+        }
+        return;
+    }
+#endif
     if (name == "login" && parts.size() > 2) {
         const auto target = parts.value(2);
         if (!m_host->pluginSupportsLogin(target)) {
@@ -148,9 +174,33 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     if (music.isLocal() && (name == "source" || name == "official")) {
         return;
     }
+    if (name == "saved-open" || name == "saved-detail") {
+        if (!m_responsive.compact() || modal != "saved" || closing || !m_responsive.savedOverview()) {
+            return;
+        }
+        const bool details = name == "saved-detail";
+        if (!music.openSavedColumn(decode(parts.value(2)), details)) {
+            return;
+        }
+        m_savedDetail.reset();
+        if (details) {
+            m_savedDetail = music.directory;
+        }
+        lyricsMode = commentsMode = playlistSearchActive = false;
+        music.followPlaybackForLyrics = false;
+        m_lyricsBrowse.reset();
+        detailQuery.clear();
+        tab = "overview";
+        resetTrackOffset();
+        bodyOffset = 0;
+        closeModal();
+        return;
+    }
     if (name == "hide-playlist") {
         const int lane = parts.value(2).toInt();
-        if (modal != "saved" || lane != musicCollection || (lane != 2 && lane != 3)) {
+        const bool overview = m_responsive.compact() && m_responsive.savedOverview();
+        if (modal != "saved" || closing || (lane != 2 && lane != 3) ||
+            (overview ? m_savedAlbums : lane != musicCollection)) {
             return;
         }
         const auto id = QUrl::fromPercentEncoding(parts.value(3).toUtf8());
@@ -190,7 +240,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         return;
     }
     if (name == "playlist-search" || name == "playlist-search-close" || name == "playlist-search-clear") {
-        if (music.current["kind"] != "playlist" || frame["mode"] != "detail") {
+        if (!MusicData::isTrackCollection(music.current["kind"].toString()) || frame["mode"] != "detail") {
             return;
         }
         if (name == "playlist-search") {
@@ -202,10 +252,10 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             }
         }
         m_detailSearchCursor = -1;
-        trackOffset = 0;
+        resetTrackOffset();
         m_host->invalidate();
     } else if (name == "sort-menu") {
-        if ((music.current["kind"] == "playlist" || music.current["kind"] == "album") && frame["mode"] == "detail") {
+        if (MusicData::isTrackCollection(music.current["kind"].toString()) && frame["mode"] == "detail") {
             openModal("detail-sort");
         }
     } else if (name == "sort") {
@@ -220,14 +270,15 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         } else if (parts.value(4) == "forward") {
             descending = false;
         }
-        if (!MusicData::trackSortFields().contains(field)) {
+        if (!MusicData::trackSortFields().contains(field) &&
+            !(field == "manual" && music.directory && !music.directory->manualOrder.isEmpty())) {
             return;
         }
         const auto kind = music.directory ? music.directory->item["kind"] : music.current["kind"];
-        const bool sortable = kind == "playlist" || kind == "album";
+        const bool sortable = MusicData::isTrackCollection(kind.toString());
         if (parts.value(2) == "detail" && (frame["mode"] == "detail" || frame["mode"] == "archive") &&
             sortable) {
-            // 先收起菜单再补页，排序请求才能绑定仍然打开的歌单详情。
+            // 先收起菜单再补页，排序请求才能绑定仍然打开的曲目目录。
             if (modal == "detail-sort") {
                 playSurfaceSound(false);
                 modal.clear();
@@ -236,7 +287,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             }
             detailSort = field;
             detailSortDescending = descending;
-            trackOffset = 0;
+            resetTrackOffset();
             music.setDirectorySort(field, descending);
             beginSort();
         }
@@ -290,7 +341,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             m_lyricsBrowse.reset();
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
         closeModal();
     } else if (name == "result" || name == "search-play") {
@@ -330,7 +381,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             music.selectResult(index, lane);
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
         closeModal();
     } else if (name == "album-track") {
@@ -340,19 +391,24 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             music.choose(music.tracks.at(last).toObject());
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
     } else if (name == "track") {
         playlistSearchActive = false;
         if (music.directory && last >= 0 && last < music.directory->songs.size()) {
-            music.selectDirectory(last, "detail");
+            if (savedDetailActive()) {
+                m_savedDetail.reset();
+                music.selectDirectory(last, "archive");
+            } else {
+                music.selectDirectory(last, "detail");
+            }
         } else if (last >= 0 && last < music.tracks.size()) {
             // 详情页曲目列表就是当前单曲所在的歌曲列表。
             music.playContext = music.tracks;
             music.choose(music.tracks.at(last).toObject());
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
     } else if (name == "parent") {
         playlistSearchActive = false;
@@ -368,7 +424,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         }
     } else if (name == "directory-info") {
         music.showDirectoryInfo();
-        trackOffset = 0;
+        resetTrackOffset();
     } else if (name == "directory") {
         playlistSearchActive = false;
         detailQuery.clear();
@@ -383,7 +439,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             music.choose(music.tracks.at(trackOffset).toObject());
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
     } else if (name == "hint") {
         query = decode(value.mid(11));
@@ -440,7 +496,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         playlistSearchActive = false;
         detailQuery.clear();
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
         music.openSongAlbum();
     } else if (name == "artist") {
@@ -452,7 +508,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         playlistSearchActive = false;
         detailQuery.clear();
         artistTab = parts.value(2);
-        trackOffset = 0;
+        resetTrackOffset();
         if (artistTab == "albums") {
             music.loadArtistAlbums();
         }
@@ -503,6 +559,13 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         const bool next = name == "play-next";
         showQueueFeedback(next, music.player.enqueue(music.current, next));
     } else if (name == "play-loaded") {
+        if (savedDetailActive()) {
+            if (music.directory->songs.isEmpty()) {
+                return;
+            }
+            m_savedDetail.reset();
+            music.selectDirectory(0, "archive");
+        }
         music.playDirectory();
     } else if (name == "remove-track") {
         const auto context = openedPlaylistContext();
@@ -545,7 +608,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             const auto songs = folder->orderedSongs();
             // 下一首
             owner->tab = "overview";
-            owner->trackOffset = 0;
+            owner->resetTrackOffset();
             owner->bodyOffset = 0;
             if (songs.isEmpty()) {
                 // 删除最后一首后没有下一首，回到歌单详情。
@@ -560,6 +623,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         });
     } else if (name == "picker-prev" || name == "picker-next") {
         const auto maximum = std::max(0, int(music.lists[2].size()) - 7);
+        m_pickerRowScroll.reset();
         listOffset = std::clamp(listOffset + (name == "picker-prev" ? -7 : 7), 0, maximum);
     } else if (name == "official") {
         music.playOfficial();
@@ -582,7 +646,8 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             {"project-rhine", "https://github.com/LBEILC/RhineLabUI"},
             {"project-lyricsx", "https://github.com/MxIris-LyricsX-Project/LyricsX"},
             {"project-lyricskit", "https://github.com/MxIris-LyricsX-Project/LyricsKit"},
-            {"project-lyrimuse", "https://github.com/Yudaotor/lyrimuse"}};
+            {"project-lyrimuse", "https://github.com/Yudaotor/lyrimuse"},
+            {"project-playlistout", "https://github.com/LengxiQwQ/playlistout"}};
         if (links.contains(name)) {
             m_host->open(links[name]);
         }
@@ -596,7 +661,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             if (inlineOnboarding) {
                 m_onboardingLogin = true;
             } else {
+#ifndef RHINE_MUSICKIT
                 openModal("login");
+#endif
             }
             music.switchProvider(target, QString(), [owner, token, inlineOnboarding](bool ok) {
                 if (!owner || owner->m_searchGeneration != token) {
@@ -622,7 +689,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         if (inlineOnboarding) {
             m_onboardingLogin = true;
         } else {
+#ifndef RHINE_MUSICKIT
             openModal("login");
+#endif
         }
         startAccountLogin();
     } else if (name == "variant") {
@@ -646,6 +715,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             return;
         }
         music.cancelLogin();
+        listOffset = 0;
         music.loginMethod = method;
         music.loginStatus.clear();
         if (descriptor["type"].toString() == "qr") {
@@ -657,7 +727,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         music.like(name == "like" ? QJsonObject() : music.player.current);
     } else if (name == "subscribe") {
         music.subscribe();
-    } else if (name == "create-playlist") {
+    } else if (name == "create-playlist" && music.canCreatePlaylist()) {
         formKind = "create";
         formPID.clear();
         openModal("playlist-form");
@@ -692,7 +762,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         confirmLabel.clear();
         openModal("confirm");
     } else if (name == "rename-playlist") {
-        if (music.directory && music.canEditPlaylist(music.directory->item)) {
+        if (music.directory && music.canRenamePlaylist(music.directory->item)) {
             formKind = "rename";
             formPID = music.directory->item["id"].toString();
             openModal("playlist-form");

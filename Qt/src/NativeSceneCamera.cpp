@@ -66,14 +66,18 @@ void NativeScene::updateCamera(double seconds, std::optional<Cinema> cinema, con
     }
     const bool compact = !portrait && m_width < 1100;
     const auto baseSpan = lerp(span, 5.9, m_detail);
+    // iPhone Duo 展开后右侧留给系统状态栏和标签栏，播放页的唱片在剩余内容列内居中并按列宽取景。
+    // 没有右侧占用时列宽等于窗口宽，结果与原来逐项相同。
+    const double columnWidth = std::max(m_width * .6, m_width - m_trailingInset);
+    const double columnAspect = columnWidth / m_height;
     const auto portraitDetail =
-        std::max(6.3 / aspect, 3.7 * m_height / std::max(100.0, 0.54 * m_height - 156));
+        std::max(6.3 / columnAspect, 3.7 * m_height / std::max(100.0, 0.54 * m_height - 156));
     double viewSpan = std::max(baseSpan, baseSpan * (16.0 / 9) / aspect);
     double anchorX = 550.0 / 1920;
     double anchorY = 560.0 / 1080;
     if (portrait) {
         viewSpan = std::max(baseSpan, lerp(8.4 / aspect, portraitDetail, m_detail));
-        anchorX = 0.5;
+        anchorX = 0.5 * columnWidth / m_width;
         anchorY = 0.27 + 34 / m_height;
     } else if (compact) {
         anchorX = 0.27;

@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 
+struct StepOtherTimings;
 class Glyphs;
 class Host;
 class QImage;
@@ -27,9 +28,12 @@ class AppleHudGlass {
     bool prepare(QWindow *window);
     void clear();
     std::optional<double> bottomBarInset() const;
+#ifdef Q_OS_IOS
+    void setPress(QRectF bounds, bool reduced);
+#endif
     void update(const HudGlassSurface &page, const HudGlassSurface &player, const HudGlassSurface &feedback,
                 const QVector<HudGlassSurface> &surfaces, const QJsonObject &state, const QRectF &performancePanelBounds, Glyphs &glyphs,
-                Host &host);
+                Host &host, StepOtherTimings *timings = nullptr);
 
   private:
     struct State;
