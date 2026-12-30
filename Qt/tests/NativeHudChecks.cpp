@@ -17142,6 +17142,89 @@ static bool checkCollectionManualOrderSession(const QString &root, const QJsonOb
     return restore(previous, session) && previous.directory->orderedSongs() == manual;
 }
 
+static bool checkPartialManualOrder(const QString &root, const QJsonObject &content, const QString &kind) {
+    Host host(root, true);
+    const QString provider = "partial-order";
+    SearchProviderFixture fixture(root, {{"id", provider}, {"display", QJsonObject{}},
+                                         {"operations", QJsonObject{{"songs", true}, {"detail", true}}}});
+    const auto track = [&](QString id) {
+        return MusicData::item("song", id, id, {}, provider);
+    };
+    const auto setup = [&](MusicLibrary &music) {
+        music.provider = music.api.provider = provider;
+        music.uid = "listener";
+        music.frame["mode"] = "archive";
+        music.hasMore.fill(false);
+    };
+    QJsonArray songs;
+    QJsonArray ids;
+    for (int i = 1; i <= 602; ++i) {
+        ids.append(QString::number(i));
+        songs.append(track(QString::number(i)));
+    }
+    MusicLibrary original(&host, content);
+    setup(original);
+    auto collection = MusicData::item(kind, "long", "长列表", {}, provider);
+    collection["trackCount"] = 602;
+    original.lists[kind == "album" ? 3 : 2] = {collection};
+    const auto key = collection["key"].toString();
+    auto session = original.sessionState();
+    const QJsonObject snapshot{{"fetchedMs", QDateTime::currentMSecsSinceEpoch()}, {"trackCount", 602},
+                               {"detail", collection}, {"songs", MusicData::slice(songs, 0, 600)}, {"ids", ids}};
+    session["archiveCollections"] = QJsonObject{{key, snapshot}};
+    const auto restore = [&](MusicLibrary &music, const QJsonObject &saved) {
+        setup(music);
+        if (!music.restoreSessionState(saved)) {
+            return false;
+        }
+        music.refreshArchive();
+        return music.openArchiveCollection(collection, false) && music.directory &&
+               music.directory->songs.size() == 600;
+    };
+    if (!restore(original, session)) {
+        qCritical() << "Missing partially cached collection";
+        return false;
+    }
+    original.directory->updateSongs(songs, "none");
+    original.directory->cursor = 602;
+    auto manual = songs;
+    manual.prepend(manual.takeAt(601));
+    manual.insert(2, manual.takeAt(601));
+    original.setManualOrder(manual);
+    const auto saved = original.sessionState();
+    MusicLibrary editor(&host, content);
+    if (!restore(editor, saved)) {
+        return false;
+    }
+    host.fixture = [&](QString route, QJsonObject params) -> QJsonObject {
+        if (!route.endsWith("/songs")) {
+            return {{"body", QJsonObject{{"code", 404}}}};
+        }
+        const auto requested = params["args"].toArray().first().toArray();
+        const auto result = MusicData::ordered(requested, songs);
+        return {{"body", QJsonObject{{"code", 200}, {"value", result}}}};
+    };
+    const auto clear = qScopeGuard([&] { host.fixture = {}; });
+    auto visible = editor.directory->orderedSongs();
+    visible.prepend(visible.takeAt(1));
+    editor.setManualOrder(visible);
+    manual.replace(1, track("2"));
+    manual.replace(3, track("1"));
+    editor.loadDirectoryPage();
+    QElapsedTimer timer;
+    timer.start();
+    while (editor.directoryLoading && timer.elapsed() < 2500) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    if (visible.size() != 600 || editor.directory->orderedSongs() != manual || editor.directory->ids != ids) {
+        qCritical() << "Editing the visible rows dropped unloaded manual positions"
+                    << visible.size() << editor.directory->songs.size()
+                    << MusicData::slice(editor.directory->manualOrder, 0, 5);
+        return false;
+    }
+    return true;
+}
+
 static bool checkManualOrderDuplicates() {
     const auto a = MusicData::item("song", "a", "A");
     const auto second = MusicData::item("song", "a", "A (second)");
@@ -18953,6 +19036,8 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("playlist manual order session", checkCollectionManualOrderSession(root, content, "playlist"));
     ok &= record("album manual order session", checkCollectionManualOrderSession(root, content, "album"));
     ok &= record("manual order duplicates", checkManualOrderDuplicates());
+    ok &= record("partial playlist manual order", checkPartialManualOrder(root, content, "playlist"));
+    ok &= record("partial album manual order", checkPartialManualOrder(root, content, "album"));
     ok &= record("playlist order sync", checkPlaylistOrderSync(root, glyphs, content));
     ok &= record("mobile playlist name", checkMobilePlaylistName(root, glyphs, content));
     ok &= record("mobile playlist actions", checkMobilePlaylistActions(root, glyphs, content));

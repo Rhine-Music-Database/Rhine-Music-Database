@@ -7,6 +7,48 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+// 元数据和完整 ID 清单使用相同的收录次数和倒序规则，补页游标始终按来源原序推进。
+QJsonArray applyManualOrder(const QJsonArray &values, const QJsonArray &manualOrder, bool descending,
+                            const auto &idOf) {
+    // 每次收录只能匹配一次。倒序建索引，按来源先后取出同 ID 的各行。
+    QHash<QString, QList<qsizetype>> positions;
+    for (auto i = values.size(); i > 0; --i) {
+        positions[idOf(values.at(i - 1))].append(i - 1);
+    }
+    QBitArray used(values.size());
+    QJsonArray sorted;
+    for (const auto &id : manualOrder) {
+        auto rows = positions.find(id.toString());
+        if (rows != positions.end() && !rows->isEmpty()) {
+            const auto row = rows->takeLast();
+            sorted.append(values.at(row));
+            used.setBit(row);
+        }
+    }
+    // 未被本机顺序覆盖的新收录（包括重复曲目）按来源顺序追加。
+    for (qsizetype i = 0; i < values.size(); ++i) {
+        if (!used.testBit(i)) {
+            sorted.append(values.at(i));
+        }
+    }
+    if (descending) {
+        QJsonArray reversed;
+        for (auto index = sorted.size(); index > 0; --index) {
+            reversed.append(sorted.at(index - 1));
+        }
+        sorted = reversed;
+    }
+    return sorted;
+}
+}
+
+QJsonArray MusicDirectory::manualPlaybackIds() const {
+    return applyManualOrder(ids, manualOrder, sortDescending, [](const QJsonValue &id) {
+        return id.toString();
+    });
+}
+
 /** 详情与唱片资料库共享同一显示顺序，原始曲目和分页 ID 保持来源原序。 */
 QJsonArray MusicDirectory::orderedSongs() const {
     if (sortField == "none" && !sortDescending) {
@@ -17,34 +59,9 @@ QJsonArray MusicDirectory::orderedSongs() const {
         cachedSortField = sortField;
         cachedSortDescending = sortDescending;
         if (sortField == "manual") {
-            // 每次收录只能匹配一次。倒序建索引，按来源先后取出同 ID 的各行。
-            QHash<QString, QList<qsizetype>> positions;
-            for (auto i = songs.size(); i > 0; --i) {
-                positions[songs.at(i - 1).toObject()["id"].toString()].append(i - 1);
-            }
-            QBitArray used(songs.size());
-            sortedSongs = {};
-            for (const auto &id : manualOrder) {
-                auto rows = positions.find(id.toString());
-                if (rows != positions.end() && !rows->isEmpty()) {
-                    const auto row = rows->takeLast();
-                    sortedSongs.append(songs.at(row));
-                    used.setBit(row);
-                }
-            }
-            // 未被本机顺序覆盖的新收录（包括重复曲目）按来源顺序追加。
-            for (qsizetype i = 0; i < songs.size(); ++i) {
-                if (!used.testBit(i)) {
-                    sortedSongs.append(songs.at(i));
-                }
-            }
-            if (sortDescending) {
-                QJsonArray reversed;
-                for (auto index = sortedSongs.size(); index > 0; --index) {
-                    reversed.append(sortedSongs.at(index - 1));
-                }
-                sortedSongs = reversed;
-            }
+            sortedSongs = applyManualOrder(songs, manualOrder, sortDescending, [](const QJsonValue &song) {
+                return song.toObject()["id"].toString();
+            });
             return sortedSongs;
         }
         sortedSongs = {};
@@ -90,6 +107,28 @@ void MusicLibrary::setManualOrder(const QJsonArray &ordered) {
     QJsonArray ids;
     for (const auto &value : ordered) {
         ids.append(value.toObject()["id"]);
+    }
+    const int lane = archiveTrackLane();
+    const bool partialSource = lane > 0 && hasMore[lane];
+    if (!directory->manualOrder.isEmpty() && (partialSource || ids.size() < directory->ids.size())) {
+        // 只替换已加载收录占用的槽位，保留其余曲目。分段返回 ID 的来源还要保留后续页。
+        QHash<QString, int> loaded;
+        for (const auto &id : ids) {
+            ++loaded[id.toString()];
+        }
+        auto merged = partialSource ? directory->manualOrder : directory->manualPlaybackIds();
+        qsizetype next = 0;
+        for (qsizetype row = 0; row < merged.size(); ++row) {
+            auto &count = loaded[merged.at(row).toString()];
+            if (count > 0) {
+                --count;
+                merged.replace(row, ids.at(next++));
+            }
+        }
+        while (next < ids.size()) {
+            merged.append(ids.at(next++));
+        }
+        ids = merged;
     }
     directory->updateSongs(directory->songs, "manual", false, ids);
     rememberArchiveOrder();
