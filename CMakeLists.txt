@@ -2045,8 +2045,11 @@ if(RHINE_FFX_VK_AVAILABLE AND TARGET FidelityFX::SDK AND TARGET Qt6::GuiPrivate 
     target_include_directories(RhineIssue271R2FaultRegression PRIVATE Qt/src)
     target_compile_definitions(RhineIssue271R2FaultRegression PRIVATE RHINE_FSR3_VULKAN=1)
     target_link_libraries(RhineIssue271R2FaultRegression PRIVATE Qt6::Gui Qt6::GuiPrivate FidelityFX::SDK)
+    # FidelityFX::SDK 的 Vulkan 依赖 PUBLIC 传播，使 vulkan-1.dll 成为加载期依赖；无 Vulkan 运行库时会在 main() 的 return 77 跳过逻辑前以 0xc0000135 退出，故改为延迟加载。
     if(MSVC)
         target_compile_options(RhineIssue271R2FaultRegression PRIVATE /utf-8)
+        target_link_options(RhineIssue271R2FaultRegression PRIVATE "/DELAYLOAD:vulkan-1.dll")
+        target_link_libraries(RhineIssue271R2FaultRegression PRIVATE delayimp)
     endif()
     rhine_add_test(qt_fg_backend_idle_regression render.vulkan.fg_backend_idle integration
                    "FgBackend 空闲探针与延迟释放" REQUIRES vulkan
