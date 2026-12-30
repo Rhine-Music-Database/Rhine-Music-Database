@@ -596,12 +596,16 @@ void MusicPlayer::publishAppleQueue() {
     const auto generation = m_generation;
     const auto single = pauseAfterCurrentTrack;
     const auto queueMode = single ? QStringLiteral("off") : mode;
-    auto encoded = QtConcurrent::run([items = queue.items(), single, id = current.value("id")] {
+    auto encoded = QtConcurrent::run([items = queue.items(), single, selected = queue.index()] {
         QJsonArray tracks;
-        for (const auto &value : items) {
-            const auto song = value.toObject();
-            if (song["provider"] == "apple" && song["kind"] == "song" && (!single || song["id"] == id)) {
-                tracks.append(QJsonObject{{"id", song["id"]}, {"libraryId", song["libraryId"]}});
+        for (int row = 0; row < items.size(); ++row) {
+            const auto song = items.at(row).toObject();
+            if (song["provider"] == "apple" && song["kind"] == "song" && (!single || row == selected)) {
+                QJsonObject entry{{"id", song["id"]}, {"libraryId", song["libraryId"]}, {"row", row}};
+                if (row == selected) {
+                    entry["current"] = true;
+                }
+                tracks.append(entry);
             }
         }
         return QJsonDocument(tracks).toJson(QJsonDocument::Compact);
@@ -1259,15 +1263,13 @@ void MusicPlayer::applyMediaState(const QJsonObject &update) {
     const auto previous = state;
 #ifdef RHINE_MUSICKIT
     m_lyricSampleAge.start();
-    // MusicKit already started this entry. Adopt it without issuing play() or
-    // treating the outgoing song as a second end-of-track event.
     const auto nativeID = update["musicKitTrack"].toString();
-    if (!loading && !failed && !current.isEmpty() && !nativeID.isEmpty() && nativeID != current["id"].toString()) {
-        // A mode or queue edit may have invalidated the staged index between
-        // MusicKit changing entries and the next Qt poll.
-        if (queue.at(m_appleNextIndex)["id"].toString() != nativeID) {
-            m_appleNextIndex = queue.indexOfId(nativeID);
-        }
+    const bool changedEntry = previous.contains("musicKitAdvance") &&
+                              update["musicKitAdvance"].toInteger() > previous["musicKitAdvance"].toInteger();
+    if (!loading && !failed && !current.isEmpty() && !nativeID.isEmpty() &&
+        (nativeID != current["id"].toString() || changedEntry)) {
+        // MusicKit 已起播。相邻两行可指向同一首歌，优先按当前顺序接管，不再次调用 play()。
+        m_appleNextIndex = queue.nativePlaybackIndex(nativeID, mode, update["musicKitQueueIndex"].toInt(-1));
         if (m_appleNextIndex >= 0) {
             commitAppleTransition();
         } else if (pauseAfterCurrentTrack || !next(1, true)) {
@@ -1502,10 +1504,24 @@ bool MusicPlayer::next(int direction, bool ended, bool paused) {
 }
 
 void MusicPlayer::remove(int selected) {
-    if (remoteCommand("remove", {{"index", selected}})) {
+    if (remoteCommand("remove",
+                      {{"index", selected}, {"trackKey", PlaybackQueue::identity(queue.at(selected))}})) {
         return;
     }
     queue.remove(selected);
+}
+
+bool MusicPlayer::moveUpcoming(int from, int to) {
+    QJsonObject result;
+    if (remoteCommand("moveUpcoming",
+                      {{"from", from},
+                       {"to", to},
+                       {"fromKey", PlaybackQueue::identity(queue.at(from))},
+                       {"toKey", PlaybackQueue::identity(queue.at(to))}},
+                      &result)) {
+        return result["moved"].toBool();
+    }
+    return queue.moveUpcoming(from, to);
 }
 
 void MusicPlayer::clearUpcoming() {
@@ -1554,7 +1570,7 @@ void MusicPlayer::stop() {
 }
 
 /** GUI 播放操作统一交给服务；服务不可用时明确报错，不能回退到第二个本地播放器。 */
-bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments) {
+bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments, QJsonObject *result) {
     auto connection = m_host->playbackConnection();
     if (!connection) {
         return false;
@@ -1566,7 +1582,10 @@ bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments) {
     if (startsPlayback) {
         emit playbackStarting();
     }
-    connection->call("player." + method, arguments);
+    const auto response = connection->call("player." + method, arguments);
+    if (result) {
+        *result = response;
+    }
     applyPlaybackSnapshot();
     if (!connection->error().isEmpty()) {
         failed = true;
@@ -1695,6 +1714,7 @@ QJsonObject MusicPlayer::playbackSnapshot() const {
             {"mixManifest", mixManifest},
 #endif
             {"queue", queue.toJson()},
+            {"queueLoading", queue.isLoading()},
             {"collectionKey", queue.collectionKey()},
             {"collectionTemporary", queue.collectionTemporary()},
             {"history", history},
@@ -1731,7 +1751,8 @@ void MusicPlayer::applyPlaybackSnapshot() {
     const auto previousTrack = current;
     current = snapshot["current"].toObject();
     queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1),
-                       snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool());
+                       snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool(),
+                       snapshot["queueLoading"].toBool());
     history = snapshot["history"].toArray();
     mode = snapshot["mode"].toString("all");
 #if RHINE_REHEARSAL

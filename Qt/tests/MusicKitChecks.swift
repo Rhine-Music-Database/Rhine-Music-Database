@@ -606,6 +606,31 @@ struct MusicKitChecks {
         }
         let service = MockMusicKitService(fixture: url)
         _ = try await service.perform("loginBegin", [])
+        // 两个连续的同曲条目要推进一次队列，真正的单曲循环则不推进。
+        let copies = MockMusicKitService(fixture: url, clock: { now })
+        _ = try await copies.perform("loginBegin", [])
+        _ = try await copies.perform("playback", [ref, 0.0, false, false])
+        let repeated = try JSONDecoder().decode([QueueTrack].self,
+            from: Data(#"[{"id":"101","row":0},{"id":"101","current":true,"row":1},{"id":"102","row":2}]"#.utf8))
+        let start = copies.state()["musicKitAdvance"] as! Int
+        copies.setQueue(repeated, mode: "one")
+        for _ in 0..<2 {
+            now += 12001
+            let looped = copies.state()
+            precondition(looped.text("musicKitTrack") == "101" && looped["playing"] as? Bool == true)
+            precondition(looped["musicKitAdvance"] as? Int == start && looped["ended"] as? Int == 0)
+            precondition(looped["musicKitQueueIndex"] as? Int == 1)
+        }
+        copies.setQueue([repeated[0], repeated[0], repeated[2]], mode: "off")
+        now += 12001
+        let second = copies.state()
+        precondition(second.text("musicKitTrack") == "101" && second["musicKitAdvance"] as? Int == start + 1,
+                     "The second copy must advance the queue even though the song ID stayed the same")
+        copies.setQueue(repeated, mode: "off")
+        now += 12001
+        precondition(copies.state().text("musicKitTrack") == "102", "Playback must leave the second copy")
+        precondition(copies.state()["musicKitQueueIndex"] as? Int == 2)
+        copies.control("stop", 0)
         let link = try await service.perform("resolveLink", ["https://music.apple.com/us/album/example/201?i=101"]) as! Object
         precondition(link.text("id") == "101" && link.text("kind") == "song")
         precondition((try? Resources.resolveLink("https://example.org/us/song/101")) == nil)
@@ -683,6 +708,44 @@ struct MusicKitChecks {
         precondition(QueueTrack.upcoming(small, from: "2", wrap: false).map(\.id) == ["2", "3"])
         precondition(QueueTrack.upcoming(small, from: "2", wrap: true).map(\.id) == ["2", "3", "0", "1"])
         precondition(QueueTrack.upcoming(small, from: "missing", wrap: true).isEmpty)
+        let copies = try! JSONDecoder().decode([QueueTrack].self,
+            from: Data(#"[{"id":"A"},{"id":"A","current":true},{"id":"B"}]"#.utf8))
+        precondition(QueueTrack.upcoming(copies, from: "A", wrap: false).map(\.id) == ["A", "B"],
+                     "The current row, not the first matching ID, anchors the MusicKit queue")
+        precondition(QueueTrack.upcoming(copies, from: "A", wrap: true).map(\.id) == ["A", "B", "A"])
+        let installedCopies = QueueTrack.upcoming(copies, from: "A", wrap: false, currentIndex: 1)
+        precondition(QueueTrack.appendableTail(installedCopies, installed: ["A", "A"], currentIndex: 1) ==
+                     [copies[2]])
+        precondition(QueueTrack.upcoming(copies, from: "B", wrap: true, currentIndex: 2).map(\.id) == ["B", "A", "A"])
+        precondition(QueueTrack.upcoming(copies, from: "B", wrap: false, currentIndex: 2).isEmpty)
+        var repeatedPlayback = PlaybackState()
+        let firstA = PlaybackState.Upcoming(entryID: "a1", trackID: "A", duration: 60)
+        let secondA = PlaybackState.Upcoming(entryID: "a2", trackID: "A", duration: 60)
+        repeatedPlayback.install([firstA, secondA], current: firstA.entryID)
+        precondition(repeatedPlayback.advance(to: secondA.entryID)?.trackID == "A")
+        precondition(repeatedPlayback.currentIndex == 1 && repeatedPlayback.advances == 1)
+        precondition(repeatedPlayback.advance(to: secondA.entryID) == nil && repeatedPlayback.advances == 1)
+        _ = repeatedPlayback.replaceUpcoming(current: secondA, entryID: "updated", tail: [])
+        precondition(repeatedPlayback.advances == 1)
+        // 从队列中段起播，跨过 B 后只观察到第二个 A，系统索引与客户端行号不同。
+        let rows = try! JSONDecoder().decode([QueueTrack].self,
+            from: Data(#"[{"id":"A","row":0},{"id":"C","row":1},{"id":"A","current":true,"row":2},{"id":"B","row":3}]"#.utf8))
+        let desired = QueueTrack.upcoming(rows, from: "A", wrap: true)
+        let between = PlaybackState.Upcoming(entryID: "b", trackID: "B", duration: 60)
+        repeatedPlayback.install([firstA, between], current: firstA.entryID)
+        repeatedPlayback.mapQueueRows(desired)
+        precondition(repeatedPlayback.currentQueueRow == 2)
+        repeatedPlayback.append([secondA])
+        repeatedPlayback.mapQueueRows(desired)
+        precondition(repeatedPlayback.advance(to: secondA.entryID)?.trackID == "A")
+        precondition(repeatedPlayback.currentIndex == 2 && repeatedPlayback.currentQueueRow == 0)
+        _ = repeatedPlayback.replaceUpcoming(current: secondA, entryID: "retained", tail: [between])
+        precondition(repeatedPlayback.currentQueueRow == nil)
+        repeatedPlayback.mapQueueRows([rows[0], rows[3]])
+        precondition(repeatedPlayback.advance(to: between.entryID)?.trackID == "B")
+        precondition(repeatedPlayback.currentQueueRow == 3)
+        repeatedPlayback.reset()
+        precondition(repeatedPlayback.currentQueueRow == nil)
         precondition(QueueTrack.appendableTail(small, installed: ["1", "0"], currentIndex: 0) == nil)
         precondition(QueueTrack.appendableTail(small, installed: [], currentIndex: 0) == nil)
 

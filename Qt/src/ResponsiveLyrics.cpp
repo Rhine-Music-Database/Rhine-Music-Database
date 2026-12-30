@@ -1,5 +1,6 @@
 #include "ResponsiveHudLayout.h"
 #include "MusicData.h"
+#include "PlatformFeatures.h"
 #include "LyricsController.h"
 #include <algorithm>
 #include <cmath>
@@ -187,38 +188,230 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
     return viewTop + m_lyricContentHeight + 80;
 }
 
-/** 右上“更多”面板：歌曲页沿用原歌曲卡片动作，歌词页只保留歌词相关操作。 */
-void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source) {
-    c.fields.remove("seek");
-    c.fields.remove("volume");
-    const bool timed = m_lyricsPage && !source["lyricDocument"].toObject()["lines"].toArray().isEmpty();
-    const bool cantonese = m_lyricsPage && source["canSetCantonese"].toBool();
-    const auto provider = source["playingProvider"].toString(source["provider"].toString());
-    const bool canSelect = m_lyricsPage && m_player.hasTrack && LyricsController::canSelectSource(provider);
-    const bool apple = canSelect && provider == "apple";
-    const auto &sources = LyricsController::appleSources();
-    const auto rows = (sources.size() + 1) / 2;
-    double sheetHeight = 416.;
-    if (m_lyricsPage) {
-        sheetHeight = 56. + (timed ? 92. : 0.) + (cantonese ? 60. : 0.);
-        if (canSelect) {
-            sheetHeight += apple ? 36. + rows * 52. : 60.;
+int ResponsiveHudLayout::modeIndex(const QString &mode) {
+    for (int i = 0; i < int(std::size(PlaybackModes)); ++i) {
+        if (mode == PlaybackModes[i].key) {
+            return i;
         }
-        sheetHeight = std::max(116., sheetHeight);
     }
-    const double sheetTop = std::max(m_lyricsPage ? 0. : 118., m_height - BottomGestureInset - sheetHeight);
-    const double dismissTop = std::min(118., sheetTop);
-    c.hit({0, dismissTop, m_pageWidth, m_height - dismissTop}, "mobile:song-options", "收起操作");
-    if (c.glass()) {
-        c.roundedFill({0, sheetTop, m_pageWidth, m_height - sheetTop + 24}, 24, c.surface);
-        c.roundedFill({178, sheetTop + 6, 37, 4}, 2, c.muted);
+    return 0;
+}
+
+QString ResponsiveHudLayout::modeLabel(const QString &mode) {
+    return QString::fromUtf8(PlaybackModes[modeIndex(mode)].title);
+}
+
+void ResponsiveHudLayout::setMenu(Menu menu) {
+    if (menu == Menu::None && (m_menu == Menu::None || m_menuClosing)) {
+        return;
+    }
+    stopFlick();
+    // 空闲页面的上一帧时间可能已经过期，从下一次实际绘制开始计时。
+    m_menuStart = -1.;
+    m_menuClosing = !m_reduced && menu == Menu::None;
+    if (!m_menuClosing) {
+        m_menu = menu;
+        m_menuPage = 0;
+    }
+}
+
+// 弹层接管命中，避免背景进度条、歌词滚动、队列侧滑抢走同一次触摸。
+void ResponsiveHudLayout::drawMenu(ResponsiveHudCanvas &c, const QJsonObject &source, bool queuePage) {
+    if (m_menuStart < 0.) {
+        m_menuStart = m_time;
+    }
+    const double t = m_reduced ? 1. : std::clamp((m_time - m_menuStart) / MenuDuration, 0., 1.);
+    const double visible = m_menuClosing ? 1. - t * t : 1. - std::pow(1. - t, 3.);
+    if (!blockingMenu()) {
+        // 系统管理的音质只有说明。复用时间行与播控之间的留白，不遮住进度条和按钮。
+        const auto &layout = m_songLayout;
+        const bool shortPage = layout.compact && !c.glass();
+        const double top = shortPage ? layout.compactProgressTop : layout.progressTop;
+        const double opacity = m_lyricsPage ? source["lyricsControlsOpacity"].toDouble(1.) : 1.;
+        c.save();
+        c.alpha(visible * opacity);
+        c.translate(0., (m_lyricsPage ? source["lyricsControlsOffset"].toDouble() : 0.) -
+                            (m_reduced ? 0. : 4. * (1. - visible)));
+        const double baseline = top + (shortPage ? 48. : c.glass() && !layout.compact ? 63. : 58.);
+        c.centered("音质由系统管理，可在「音乐」设置中调整", 196.5, baseline, 13., "regular", c.ink);
+        c.restore();
+        // 放在所有实际操作之后响应空白区域，避免挡住进度、播放或翻页。
+        if (!m_menuClosing) {
+            c.hit({0., TopSafeInset, 393., m_height - TopSafeInset}, "mobile:menu-close", "收起音质说明");
+            c.hits.prepend(c.hits.takeAt(c.hits.size() - 1));
+        }
+        return;
+    }
+    c.hits = {};
+    for (const auto *field : {"seek", "volume", "compactScrollRect"}) {
+        c.fields.remove(field);
+    }
+    c.hit({0., TopSafeInset, 393., m_height - TopSafeInset}, "mobile:menu-close", "收起菜单");
+    c.save();
+    c.alpha(visible);
+    c.fill({0., 0., m_pageWidth, m_height}, {0., 0., 0., .17});
+    const double offset = (m_menu == Menu::Quality ? 8. : -8.) * (1. - visible);
+    c.translate(0., offset);
+    actionMenu(c, queuePage, source);
+    c.restore();
+    if (c.appleGlass()) {
+        // 原生材质单独合成，跟随菜单的位移与透明度，避免图标先于底板出现。
+        auto &menu = c.glassSurfaces.last();
+        menu.fadeAsGroup = true;
+        menu.opacity = visible;
+        menu.offsetY = offset * c.unit;
+        menu.acceptsInput = !m_menuClosing && visible >= .5;
+    }
+    if (m_menuClosing || visible < .5) {
+        c.hits = {};
+    }
+}
+
+void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, const QJsonObject &source) {
+    const bool inlineQueue = source["queueMode"].toBool();
+    const bool localSummary = m_menu == Menu::Song && m_song && m_song->local;
+    const bool lyrics = m_menu == Menu::Lyrics;
+    const bool currentTrack = m_lyricsPage || source["selectedSongIsCurrent"].toBool();
+    const bool timed = currentTrack && !source["lyricDocument"].toObject()["lines"].toArray().isEmpty();
+    const bool cantonese = currentTrack && source["canSetCantonese"].toBool();
+    const auto provider = source["playingProvider"].toString(source["provider"].toString());
+    const bool canSelect = currentTrack && m_player.hasTrack && LyricsController::canSelectSource(provider);
+    const bool sourceHeading = lyrics && canSelect && provider == "apple";
+    struct Entry {
+        QString title;
+        QString route;
+        bool selected = false;
+        QString symbol = {};
+    };
+    QVector<Entry> entries;
+    QString heading;
+    QString explanation;
+    double width = 244.;
+    double left = 373. - width;
+    if (m_menu == Menu::Mode) {
+        const int active = modeIndex(queuePage ? m_queue.mode : m_player.mode);
+        for (int i = 0; i < int(std::size(PlaybackModes)); ++i) {
+            const auto &mode = PlaybackModes[i];
+            entries.append(
+                Entry{mode.title, QStringLiteral("player:mode:") + mode.key, i == active, mode.symbol});
+        }
+    } else if (lyrics) {
+        width = 332.;
+        left = 373. - width;
+        if (sourceHeading) {
+            const auto selected = source["appleLyricSource"].toString("auto");
+            for (const auto &[id, name] : LyricsController::appleSources()) {
+                entries.append(Entry{name, "player:lyrics-source:" + id, selected == id});
+            }
+        } else if (canSelect) {
+            entries.append(Entry{"歌词来源", "player:lyrics-sources", false, "text.magnifyingglass"});
+        }
+        if (cantonese) {
+            entries.append(
+                Entry{source["cantoneseOverride"].toBool() ? "恢复本曲语言自动识别" : "本曲按粤语注音",
+                      "player:lyrics-cantonese"});
+        }
+    } else if (m_menu == Menu::Queue) {
+        width = 303.;
+        left = 373. - width;
+        entries.append(Entry{m_queue.current.isEmpty() ? "清空队列" : "清空队列，保留当前歌曲",
+                             "player:clear", false, "trash"});
+    } else if (m_menu == Menu::Quality) {
+        width = 268.;
+        left = (393. - width) * .5;
+        heading = "音质偏好";
+        explanation = QStringLiteral("当前播放 · ") + m_quality.actual;
+        for (const auto &option : m_quality.options) {
+            entries.append(Entry{option.title, "quality:set:" + option.id, option.id == m_quality.selected});
+        }
+    } else if (m_menu == Menu::Song) {
+        entries.append(Entry{"播放模式", "mobile:queue-modes"});
+        if (timed || canSelect || cantonese) {
+            entries.append(Entry{"歌词设置", "mobile:lyrics-options"});
+        }
+    }
+    if (m_menu == Menu::Song && m_song) {
+        if (inlineQueue && m_currentOffscreen) {
+            entries.append(Entry{"定位当前播放位置", "mobile:locate-current", false, "scope"});
+        }
+        const auto &actions = m_song->actions;
+        auto add = [&](const SongDetailCard::Action &action, const QString &symbol) {
+            if (action.route.isEmpty() || action.route == "music:comments") {
+                return;
+            }
+            // 共用的横屏标签自带文本图标，竖屏菜单将图标放在统一的尾列。
+            auto label = action.label;
+            if (label.startsWith("＋ ") || label.startsWith("▷ ") || label.startsWith("↗ ")) {
+                label.remove(0, 2);
+            }
+            entries.append(Entry{label, action.route, false, symbol});
+        };
+        add(actions.playlist, "text.badge.plus");
+        for (const auto &action : actions.extra) {
+            add(action, action.route == "music:play-next" ? "text.insert" : "text.append");
+        }
+        add(actions.artist, "person");
+        add(actions.album, "square.stack");
+        entries.append(Entry{"查看封面", "viewer", false, "photo"});
+        if (!m_song->local && source["officialPlayback"].toBool()) {
+            entries.append(Entry{"官方客户端", "music:official", false, "arrow.up.right"});
+        }
+        if (inlineQueue && m_queue.tracks.size() > 1) {
+            width = 276.;
+            left = 373. - width;
+            entries.append(Entry{"清空队列，保留当前歌曲", "player:clear", false, "trash"});
+        }
+        if (localSummary) {
+            // 保留本地音频的四行文件摘要，避免操作菜单变窄后截掉采样率、日期或版权。
+            width = 353.;
+            left = 20.;
+            heading = "歌曲操作";
+            explanation = source["detailBody"].toString();
+        }
+    }
+    // 由内容确定菜单高度。矮窗口和档位较多的音源仍能到达每一项。
+    const double row = std::max(46., m_settingsTouchSize);
+    const double detailSize = localSummary ? 12. : 13.;
+    const int lines =
+        heading.isEmpty() ? 0 : int(c.wrap(explanation, width - 32., detailSize, "regular").size());
+    double header = 0.;
+    if (lyrics) {
+        header = 48. + (timed ? 86. : 0.) + (sourceHeading ? 30. : 0.);
+    } else if (!heading.isEmpty()) {
+        header = 41. + 18. * (localSummary ? std::min(4, lines) : lines);
+    }
+    const double room = m_height - BottomGestureInset - TopSafeInset;
+    const int capacity = std::max(2, int((room - header - 12.) / row));
+    const bool paged = entries.size() > capacity;
+    const int perPage = paged ? capacity - 1 : capacity;
+    const int pages = std::max(1, (int(entries.size()) + perPage - 1) / perPage);
+    const int first = (m_menuPage % pages) * perPage;
+    const int count = std::min(perPage, int(entries.size()) - first);
+    const double height = 12. + header + (count + (paged ? 1 : 0)) * row;
+    // 播放模式与歌曲操作共用右上角“更多”的锚点，音质选择靠近对应徽标。
+    const double anchor = m_menu == Menu::Quality ? m_menuAnchorY - height - 42. : TopSafeInset + 52.;
+    const double top =
+        std::clamp(anchor, TopSafeInset, std::max(TopSafeInset, m_height - BottomGestureInset - height));
+    const QRectF panel(left, top, width, height);
+    if (c.appleGlass()) {
+        c.beginGlassSurface(panel, 24.);
     } else {
-        c.fill({0, sheetTop, m_pageWidth, m_height - sheetTop}, c.surface);
-        c.fill({20, sheetTop, 353, 1}, c.line);
+        auto surface = c.surface;
+        surface[3] = 1.;
+        if (c.glass()) {
+            surface = {.12, .16, .21, .99};
+        }
+        c.roundedFill(panel.adjusted(-.75, -.75, .75, .75), 19., c.line);
+        c.roundedFill(panel, 18., surface);
     }
-    c.text(m_lyricsPage ? "歌词操作" : "歌曲操作", 20, sheetTop + 18, 18, 300, "demibold");
-    double y = sheetTop + 56;
-    if (m_lyricsPage) {
+    if (lyrics) {
+        if (c.appleGlass()) {
+            c.symbol("chevron.left", left + 22., top + 27., 14., "semibold", c.ink);
+        } else {
+            c.icon("back", left + 13., top + 18., 20.);
+        }
+        c.text("歌词设置", left + 39., top + 18., 16., width - 55., "demibold");
+        c.hit({left, top + 4., width, 46.}, "mobile:song-options", "返回歌曲操作");
         if (timed) {
             const double offset = source["lyricOffsetMs"].toDouble();
             QString value = QStringLiteral("0.0 s");
@@ -226,64 +419,73 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
                 value = (offset > 0. ? QStringLiteral("已提前 ") : QStringLiteral("已延后 ")) +
                         QString::number(std::abs(offset) / 1000., 'f', 1) + " s";
             }
-            c.text("歌词偏移", 20, y, 14, 180, "demibold");
-            c.rightText(value, 373, y, 13, "regular", c.muted);
-            c.button({20, y + 28, 124, 44}, "提前 0.2 s", "player:lyrics-earlier");
-            c.button({153, y + 28, 124, 44}, "延后 0.2 s", "player:lyrics-later");
-            c.button({286, y + 28, 87, 44}, "重置", "player:lyrics-reset");
-            y += 92;
-        }
-        if (apple) {
-            c.text("歌词来源", 20, y, 14, 353, "demibold");
-            const auto selected = source["appleLyricSource"].toString("auto");
-            for (int index = 0; index < sources.size(); ++index) {
-                const auto &[id, name] = sources.at(index);
-                const bool active = selected == id;
-                c.button({20 + (index % 2) * 181., y + 28 + (index / 2) * 52., 172, 44},
-                         active ? QStringLiteral("✓ ") + name : name, "player:lyrics-source:" + id, false, active);
+            const double y = top + 54.;
+            c.text("歌词偏移", left + 16., y, 14., 140., "demibold");
+            c.rightText(value, panel.right() - 16., y, 13., "regular", c.muted);
+            if (c.appleGlass()) {
+                c.fill({left + 126., y + 38., .6, 20.}, c.line);
+                c.fill({left + 245., y + 38., .6, 20.}, c.line);
             }
-            y += 36 + rows * 52;
-        } else if (canSelect) {
-            c.button({20, y, 353, 44}, "歌词来源", "player:lyrics-sources");
-            y += 60;
+            c.button({left + 10., y + 26., 113., 44.}, "提前 0.2 s", "player:lyrics-earlier");
+            c.button({left + 129., y + 26., 113., 44.}, "延后 0.2 s", "player:lyrics-later");
+            c.button({left + 248., y + 26., 74., 44.}, "重置", "player:lyrics-reset");
         }
-        if (cantonese) {
-            c.button({20, y, 353, 44}, source["cantoneseOverride"].toBool() ? "恢复本曲语言自动识别" : "本曲按粤语注音",
-                     "player:lyrics-cantonese");
-        } else if (!timed && !canSelect) {
-            c.text("暂无可用的歌词操作", 20, y, 14, 353, "regular", c.muted);
+        if (sourceHeading) {
+            c.text("歌词来源", left + 16., top + header - 22., 14., width - 32., "demibold");
         }
-        return;
     }
-
-    QVector<SongDetailCard::Action> actions;
-    if (m_song) {
-        const auto &m = *m_song;
-        if (!m.actions.playlist.route.isEmpty()) {
-            actions.append(m.actions.playlist);
+    if (!heading.isEmpty()) {
+        c.text(heading, left + 16., top + 14., 15., width - 32., "demibold");
+        c.paragraph(explanation, left + 16., top + 38., detailSize, width - 32., c.muted, "regular",
+                    localSummary ? 4 : 0, 18. / detailSize);
+    }
+    for (int i = 0; i < count + (paged ? 1 : 0); ++i) {
+        const auto item = i < count
+                              ? entries[first + i]
+                              : Entry{QStringLiteral("更多选项  %1 / %2").arg(first / perPage + 1).arg(pages),
+                                      "mobile:menu-next"};
+        const double y = top + 6. + header + i * row;
+        if (i || header > 0.) {
+            c.fill({left + 16., y, width - 32., .6}, c.line);
         }
-        actions += m.actions.extra;
-        for (const auto &action : {m.actions.artist, m.actions.album}) {
-            if (!action.route.isEmpty()) {
-                actions.append(action);
+        const auto color = item.route == "player:clear" ? c.likedColor() : c.ink;
+        const bool mode = m_menu == Menu::Mode && i < count;
+        const double center = y + row * .5;
+        if (mode) {
+            if (c.appleGlass()) {
+                c.symbol(item.symbol, left + 26., center, 15., "medium", color);
+            } else {
+                c.icon(QStringLiteral("mode-") + PlaybackModes[first + i].key, left + 16., center - 10., 20.,
+                       color);
             }
         }
-        // 竖屏没有横屏详情页那个「查看封面」按钮，入口放进歌曲操作面板。
-        actions.append(SongDetailCard::Action{"查看封面 ↗", "viewer"});
-        if (!m.local && source["officialPlayback"].toBool()) {
-            actions.append(SongDetailCard::Action{"官方客户端 ↗", "music:official"});
+        c.text(item.title, left + (mode ? 48. : 16.), center - 9., 16., width - (mode ? 90. : 58.),
+               item.selected ? "demibold" : "regular", color);
+        auto label = item.title;
+        if (item.route == "mobile:queue-modes") {
+            const auto current = modeLabel(m_player.mode);
+            c.rightText(current, panel.right() - 36., center - 8., 14., "regular", c.muted);
+            label += "，" + current;
         }
-        if (source["commentsAvailable"].toBool()) {
-            actions.append(SongDetailCard::Action{"查看评论", "music:comments"});
+        if (item.route == "mobile:queue-modes" || item.route == "mobile:lyrics-options") {
+            if (c.appleGlass()) {
+                c.symbol("chevron.right", panel.right() - 22., center, 12., "semibold", c.muted);
+            } else {
+                c.icon("chevron-right", panel.right() - 30., center - 8., 16., c.muted);
+            }
+        } else if (item.selected) {
+            if (c.appleGlass()) {
+                c.symbol("checkmark", panel.right() - 25., center, 15., "semibold", c.ink);
+            } else {
+                c.centered("✓", panel.right() - 25., center, 17., "demibold");
+            }
+            label += "，已选择";
+        } else if (!mode && c.appleGlass() && !item.symbol.isEmpty()) {
+            c.symbol(item.symbol, panel.right() - 26., center, 16., "regular", color);
         }
+        c.hit({left, y, width, row}, item.route, label);
     }
-    for (int index = 0; index < actions.size(); ++index) {
-        c.button({20 + (index % 2) * 181., y + (index / 2) * 52., 172, 44}, actions[index].label,
-                 actions[index].route);
-    }
-    y += ((actions.size() + 1) / 2) * 52 + 12;
-    if (m_song) {
-        c.text(m_song->album + " / " + m_song->duration, 20, y, 12, 353, "regular", c.muted);
-        c.paragraph(source["detailBody"].toString(), 20, y + 25, 12, 353, c.muted, "regular", 4);
+    if (c.appleGlass()) {
+        c.endGlassSurface();
     }
 }

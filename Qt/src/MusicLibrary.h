@@ -22,6 +22,7 @@ struct MusicDirectory {
     QString sortField = "none";
     bool sortDescending = false;
     QJsonArray orderedSongs() const;
+    QJsonArray manualPlaybackIds() const;
     int movementToSlot(int lane, int row) const;
     void updateSongs(QJsonArray values, QString field, std::optional<bool> descending = std::nullopt,
                      std::optional<QJsonArray> order = std::nullopt);

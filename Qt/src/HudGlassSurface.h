@@ -59,6 +59,7 @@ struct HudGlassSurface {
     bool departing = false;
     bool collectionControl = false;
     bool fadeAsGroup = false;
+    double offsetX = 0.;
 };
 
 struct HudGlassTab {
