@@ -241,7 +241,7 @@ int main(int argc, char **argv) {
     //    -> 连续 seek 防抖 -> 切模式 state -> 自然播完 finish -> 二次 finish 幂等去重
     const auto track1 = makeTrack(QStringLiteral("alpha"), QStringLiteral("101"), 200000);
     reporter.beginTrack(track1, makeAudio(), QStringLiteral("alpha:playlist:555"), false,
-                        QStringLiteral("all"), false, false, false);
+                        QStringLiteral("all"), false, false);
     const QRegularExpression sessionPattern(QStringLiteral("^[A-Z0-9]{12}$"));
     check(sessionPattern.match(reporter.currentSessionId()).hasMatch(),
           "sessionId matches 12-char uppercase alphanumeric contract");
@@ -348,8 +348,7 @@ int main(int argc, char **argv) {
     // 3. 快速切歌 (<3s) 零上报，极短曲目 (2s) 自然播完仍正常上报 finish
     const int beforeQuickSkip = reports.size();
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("102"), 180000), makeAudio(),
-                        QStringLiteral("archive:source:1"), false, QStringLiteral("shuffle"), false, false,
-                        false);
+                        QStringLiteral("archive:source:1"), false, QStringLiteral("shuffle"), false, false);
     check(reporter.currentSessionId() == session1 && reporter.currentPlayId() != playId1,
           "switching tracks preserves sessionId and rotates playId");
     advance(1500);
@@ -359,8 +358,7 @@ int main(int argc, char **argv) {
     check(reports.size() == beforeQuickSkip, "quick skip under 3s sends zero network reports");
 
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("103"), 2000), makeAudio(),
-                        QStringLiteral("archive:source:1"), false, QStringLiteral("one"), false, false,
-                        false);
+                        QStringLiteral("archive:source:1"), false, QStringLiteral("one"), false, false);
     advance(1000);
     reporter.onTick(tickState(true, 1000.0, 2000.0), false, false, QStringLiteral("one"));
     advance(1000);
@@ -377,7 +375,7 @@ int main(int argc, char **argv) {
     const int beforeReload = reports.size();
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("104"), 180000),
                         makeAudio(QStringLiteral("standard"), 128000), QString(), false,
-                        QStringLiteral("all"), false, false, false);
+                        QStringLiteral("all"), false, false);
     const auto playId104 = reporter.currentPlayId();
     for (int i = 1; i <= 3; ++i) {
         advance(1000);
@@ -386,7 +384,7 @@ int main(int argc, char **argv) {
     check(waitFor([&] { return reports.size() == beforeReload + 1; }), "track 104 reports start");
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("104"), 180000),
                         makeAudio(QStringLiteral("lossless"), 999000), QString(), false,
-                        QStringLiteral("all"), false, true, false, true);
+                        QStringLiteral("all"), false, true, true);
     check(reporter.currentPlayId() == playId104 && reporter.listenedMs() == 3000,
           "reload preserves playId and accumulated listened time");
     advance(1000);
@@ -406,7 +404,7 @@ int main(int argc, char **argv) {
     // 5. 门控隔离：试听、本地、离线、未登录、未声明 playbackReport 的插件均不上报
     const int beforeGating = reports.size();
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("105"), 180000), makeAudio(),
-                        QString(), false, QStringLiteral("all"), true, false, false);
+                        QString(), false, QStringLiteral("all"), true, false);
     for (int i = 1; i <= 4; ++i) {
         advance(1000);
         reporter.onTick(tickState(true, double(i * 1000), 180000.0), false, false, QStringLiteral("all"));
@@ -414,7 +412,7 @@ int main(int argc, char **argv) {
     reporter.onTrackFinished(QStringLiteral("ended"), 4000.0);
 
     reporter.beginTrack(makeTrack(QStringLiteral("local"), QStringLiteral("106"), 180000), makeAudio(),
-                        QString(), false, QStringLiteral("all"), false, false, false);
+                        QString(), false, QStringLiteral("all"), false, false);
     for (int i = 1; i <= 4; ++i) {
         advance(1000);
         reporter.onTick(tickState(true, double(i * 1000), 180000.0), false, false, QStringLiteral("all"));
@@ -423,7 +421,7 @@ int main(int argc, char **argv) {
 
     host.offline = true;
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("107"), 180000), makeAudio(),
-                        QString(), false, QStringLiteral("all"), false, false, false);
+                        QString(), false, QStringLiteral("all"), false, false);
     for (int i = 1; i <= 4; ++i) {
         advance(1000);
         reporter.onTick(tickState(true, double(i * 1000), 180000.0), false, false, QStringLiteral("all"));
@@ -435,7 +433,7 @@ int main(int argc, char **argv) {
     api.provider = QStringLiteral("beta");
     host.acceptCookies(QStringLiteral("[\"SESSION=token-b\"]"), host.epoch, {}, QStringLiteral("beta"));
     reporter.beginTrack(makeTrack(QStringLiteral("beta"), QStringLiteral("108"), 180000), makeAudio(),
-                        QString(), false, QStringLiteral("all"), false, false, false);
+                        QString(), false, QStringLiteral("all"), false, false);
     for (int i = 1; i <= 4; ++i) {
         advance(1000);
         reporter.onTick(tickState(true, double(i * 1000), 180000.0), false, false, QStringLiteral("all"));
@@ -450,7 +448,7 @@ int main(int argc, char **argv) {
     api.provider = QStringLiteral("alpha");
     host.logout();
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("109"), 180000), makeAudio(),
-                        QString(), false, QStringLiteral("all"), false, false, false);
+                        QString(), false, QStringLiteral("all"), false, false);
     for (int i = 1; i <= 4; ++i) {
         advance(1000);
         reporter.onTick(tickState(true, double(i * 1000), 180000.0), false, false, QStringLiteral("all"));
@@ -464,8 +462,7 @@ int main(int argc, char **argv) {
     nextReplyReason = QStringLiteral("rate-limited");
     const int beforeCooldown = reports.size();
     reporter.beginTrack(makeTrack(QStringLiteral("alpha"), QStringLiteral("110"), 180000), makeAudio(),
-                        QStringLiteral("alpha:album:888"), false, QStringLiteral("all"), false, false,
-                        false);
+                        QStringLiteral("alpha:album:888"), false, QStringLiteral("all"), false, false);
     for (int i = 1; i <= 3; ++i) {
         advance(1000);
         reporter.onTick(tickState(true, double(i * 1000), 180000.0), false, false, QStringLiteral("all"));
@@ -497,7 +494,7 @@ int main(int argc, char **argv) {
     const auto scopedTrack = makeTrack(QStringLiteral("alpha"), QStringLiteral("111"), 180000);
     const auto beginScopedTrack = [&](bool trial = false, bool reload = false) {
         reporter.beginTrack(scopedTrack, makeAudio(), QStringLiteral("alpha:playlist:555"), false,
-                            QStringLiteral("all"), trial, false, false, reload);
+                            QStringLiteral("all"), trial, false, reload);
     };
     const auto listen = [&](int seconds, int position = 0) {
         for (int second = 1; second <= seconds; ++second) {

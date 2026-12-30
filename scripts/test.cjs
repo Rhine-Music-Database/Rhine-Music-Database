@@ -1,6 +1,6 @@
 ﻿const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { discover, execute, runStages } = require('./testing/stages.cjs');
 const { app, resourceDirectory } = require('./app-layout.cjs');
 process.chdir(path.resolve(__dirname, '..'));
 const mac = process.platform === 'darwin';
@@ -8,80 +8,78 @@ const win = process.platform === 'win32';
 const resources = path.join(app, resourceDirectory);
 const bridgeRoot = path.join(resources, 'MusicBridge');
 const pluginRoot = path.join(bridgeRoot, 'local-plugins');
-const installedPlugins = fs.existsSync(pluginRoot)
-    ? fs
-          .readdirSync(pluginRoot, { withFileTypes: true })
-          .filter(
-              (entry) =>
-                  entry.isDirectory() &&
-                  !entry.name.startsWith('.') &&
-                  fs.existsSync(path.join(pluginRoot, entry.name, 'manifest.json')),
-          )
-          .map((entry) => entry.name)
-    : [];
-const fullPlugins = installedPlugins.length > 0;
-const coreOnly = installedPlugins.length === 0;
 // 统一使用 python3：多数发行版不再提供 python 命令。
 const python = process.env.PYTHON || (win ? 'python' : 'python3');
-function run(command, args, env = {}) {
-    const result = spawnSync(command, args, {
-        stdio: 'inherit',
-        env: {
-            ...process.env,
-            ...env,
-        },
-    });
-    if (result.error) {
-        throw result.error;
+const { runCTest } = require('./testing/ctest.cjs');
+const required = (process.env.RHINE_REQUIRED_DEVICES || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+const args = process.argv.slice(2);
+if (args.length) {
+    if (args.length !== 2 || args[0] !== '--case' || !args[1]) {
+        throw new Error('用法 npm test [-- --case <id>]');
     }
-    if (result.status !== 0) {
-        process.exit(result.status || 1);
-    }
+    runCTest(python, args[1], 'output/qt-build', 'output/test-case', required);
+    process.exit(0);
 }
-run(python, ['scripts/check-qt-project.py']);
-run(process.execPath, ['scripts/check-music-upstream.cjs']);
-run(process.execPath, ['--test', 'scripts/test-distribution.cjs']);
-run(process.execPath, ['--test', 'scripts/test-startup-voice-loudness.cjs']);
-run(process.execPath, ['--test', 'scripts/test-ffmpeg-decoders.cjs']);
-run(process.execPath, ['--test', 'scripts/test-ios-bridge-plugin.cjs']);
-run(process.execPath, ['--test', 'scripts/test-plugin-registry.cjs']);
-run(process.execPath, ['--test', 'scripts/test-system-proxy.cjs']);
-run(process.execPath, ['--test', 'scripts/test-plugin-package.cjs']);
-run(process.execPath, ['--test', 'scripts/issue266-regression.cjs']);
+const { tests, hardware } = discover();
+const stages = [];
+function command(title, binary, ...args) {
+    stages.push({ title, run: () => execute(binary, args) });
+}
 
-run(
-    'ctest',
-    coreOnly || !fullPlugins
-        ? [
-              '--test-dir',
-              'output/qt-build',
-              '--output-on-failure',
-              '-R',
-              `^qt_(${win ? 'audio_output_regression|' : ''}offline|rehearsal_(entry|audio|session|controls|engine)|mv_regression|onboarding_regression|login_input_regression|provider_regression|failure_diagnostics_regression|plugin_market_regression|plugin_initialization_regression|plugin_install_deferral_regression|platform_regression|updater_regression|distribution_settings_regression|playback_settings_(ffmpeg|fallback)|storage_regression|playback_queue_regression|playback_follow_guard_regression|playback_report_regression|archive_playback_source_regression|archive_double_click_regression|archive_disc_actions_regression|archive_track_list_regression|archive_swipe_regression|native_hud_regression|personal_liked_collection_regression|transition_analysis_regression|dsp_regression|apple_dsp_regression|apple_transition_regression|windows_transition_regression|windows_playback_transition_regression|windows_bridge_proxy_regression|global_shortcut_regression|mac_menu_bar_regression|render_policy_regression|disc_label_cache_regression|hud_glass_regression|modern_player_bar_regression|spotlight_search_regression|siren_spotlight_search_regression|song_detail_themes_regression|archive_overview_detail_regression|tuning_input_regression|search_caret_regression|settings_category_highlight_regression|portrait_quality_regression|portrait_cover_viewer_regression|portrait_frost_blur_regression|discovery_single_play_queue_regression|detail_autoplay_queue_regression|panel_scroll_regression|result_list_input_regression|hud_scroll_rails_regression|album_scroll_rail_regression)$`,
-          ]
-        : ['--test-dir', 'output/qt-build', '--output-on-failure'],
+command('项目结构', python, 'scripts/check-qt-project.py');
+command('音源依赖锁定', process.execPath, 'scripts/check-music-upstream.cjs');
+fs.mkdirSync('output/test-results', { recursive: true });
+command(
+    'Node 离线回归',
+    process.execPath,
+    '--test',
+    '--test-concurrency=1',
+    '--test-reporter=spec',
+    '--test-reporter-destination=stdout',
+    '--test-reporter=junit',
+    '--test-reporter-destination=output/test-results/node.xml',
+    ...tests,
 );
+for (const file of fs
+    .readdirSync('scripts')
+    .filter((name) => /^test-.+\.py$/.test(name))
+    .sort()) {
+    command(file, python, 'scripts/' + file, '-v');
+}
+const nativeDevices = required.filter((name) => !hardware.some((item) => item.requires === name));
+stages.push({
+    title: 'Qt 桌面测试',
+    run: () => runCTest(python, undefined, 'output/qt-build', 'output/test-results', nativeDevices),
+});
+for (const { script, requires } of hardware) {
+    if (required.includes(requires)) {
+        command(script, process.execPath, script, '--require');
+    } else {
+        stages.push({ title: script, skip: '专用设备任务需要 ' + requires });
+    }
+}
 if (win) {
-    run(process.execPath, ['scripts/check-dxc-cache.cjs']);
+    command('DXC 缓存', process.execPath, 'scripts/check-dxc-cache.cjs');
 }
-// 验证最终应用包
-const bridgeTests = ['Qt/tests/local-lyrics.cjs', 'Qt/tests/local-lyrics-enhanced.cjs', 'Qt/tests/ios-bridge.cjs'];
-if (fullPlugins) {
-    run(process.execPath, ['scripts/check-packaged-bridge.cjs', bridgeRoot]);
-} else if (installedPlugins.length) {
-    run(process.execPath, ['scripts/check-packaged-flavor.cjs', bridgeRoot]);
-    console.log('Per-provider package; full provider bridge regressions skipped.');
+if (fs.existsSync(pluginRoot)) {
+    command('插件清单与描述文件', process.execPath, 'scripts/check-packaged-flavor.cjs', bridgeRoot);
+    command('插件包与桥接路由', process.execPath, 'scripts/check-packaged-bridge.cjs', bridgeRoot);
 } else {
-    run(process.execPath, ['scripts/check-packaged-core.cjs', bridgeRoot]);
-    console.log('Core-only package; provider bridge regressions skipped.');
+    command('纯核心包边界', process.execPath, 'scripts/check-packaged-core.cjs', bridgeRoot);
 }
-for (const script of bridgeTests) {
-    run(process.execPath, [script, bridgeRoot]);
+for (const file of fs
+    .readdirSync('Qt/tests')
+    .filter((name) => name.endsWith('.bridge.cjs'))
+    .sort()) {
+    command(file, process.execPath, 'Qt/tests/' + file, bridgeRoot);
 }
 if (mac) {
-    run('codesign', ['--verify', '--deep', '--strict', app]);
+    command('macOS 应用签名', 'codesign', '--verify', '--deep', '--strict', app);
 }
-run(python, ['scripts/audit-qt.py', app]);
-run(process.execPath, ['scripts/check-distribution.cjs']);
-run(process.execPath, ['scripts/check-packaged-app.cjs', app]);
-console.log('Cross-platform offline regressions and application package audit passed');
+command('Qt 依赖审计', python, 'scripts/audit-qt.py', app);
+command('发行渠道验证', process.execPath, 'scripts/check-distribution.cjs');
+command('成品启动与离线自检', process.execPath, 'scripts/check-packaged-app.cjs', app);
+runStages(stages);

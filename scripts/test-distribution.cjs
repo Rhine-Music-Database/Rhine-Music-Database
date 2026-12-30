@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { distributionArgs, readDistribution } = require('./distribution.cjs');
+const { unlinkArchiveProducts } = require('./xcode-products.cjs');
 
 function check(system, expected, env = {}, error) {
     const args = [
@@ -81,6 +82,38 @@ include("${config}")
         sentry: false,
     });
     assert.deepEqual(configure({}), community);
+});
+
+test('Xcode build after archive detaches only this scheme’s product links', {
+    skip: process.platform === 'win32',
+}, (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-xcode-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const build = path.join(root, 'mac-xcode');
+    const release = path.join(build, 'Release');
+    const app = path.join(release, 'RhineMusicDatabase.app');
+    const contents = path.join(app, 'Contents');
+    const library = path.join(build, 'build', 'Core.build', 'Release', 'libRhineCore.a');
+    const archive = path.join(root, 'ArchiveIntermediates', 'RhineMusicDatabase');
+    const original = path.join(archive, 'UninstalledProducts', 'libRhineCore.a');
+    fs.mkdirSync(release, { recursive: true });
+    fs.mkdirSync(path.dirname(library), { recursive: true });
+    fs.mkdirSync(path.dirname(original), { recursive: true });
+    fs.writeFileSync(original, 'archived');
+    fs.symlinkSync(path.relative(release, path.join(archive, 'Applications', 'RhineMusicDatabase.app')), app);
+    fs.symlinkSync(original, library);
+    const unrelated = path.join(release, 'Other.app');
+    fs.symlinkSync('../../ArchiveIntermediates/Other/Applications/Other.app', unrelated);
+    assert.throws(() => fs.mkdirSync(contents, { recursive: true }), { code: /^(ENOENT|EEXIST)$/ });
+
+    unlinkArchiveProducts(build);
+    fs.mkdirSync(contents, { recursive: true });
+    fs.writeFileSync(library, 'rebuilt');
+    unlinkArchiveProducts(build);
+    assert.ok(fs.statSync(contents).isDirectory());
+    assert.ok(fs.lstatSync(unrelated).isSymbolicLink());
+    assert.equal(fs.readFileSync(original, 'utf8'), 'archived');
+    assert.equal(fs.readFileSync(library, 'utf8'), 'rebuilt');
 });
 
 test('MusicKit test modes cannot be mixed or shipped', () => {

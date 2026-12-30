@@ -2092,10 +2092,6 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
         action("close-behavior");
         return;
     }
-    if (id == "alternative") {
-        action("alternative");
-        return;
-    }
     if (id == "official-player") {
         action("music:activate");
         return;

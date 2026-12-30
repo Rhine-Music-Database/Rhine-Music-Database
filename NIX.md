@@ -34,7 +34,7 @@ Both npm lockfiles are fetched with fixed hashes, then installed offline inside
 the Nix build. The package uses Nix Qt and FFmpeg libraries rather than producing
 an AppImage. Node is linked from the Nix store into the bridge resource directory.
 
-The build runs upstream's core offline CTest selection, the packaged-core layout
+The build runs the full configured desktop CTest suite, the packaged-core layout
 check, and local lyrics IPC checks. To repeat the installed application's self-test:
 
 ```sh

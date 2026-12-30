@@ -74,13 +74,13 @@ const pluginEntry = `module.exports = {
 };`;
 
 async function startWorker(t) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-266-'));
-    const plugins = path.join(root, 'issue266');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-playback-diagnostics-'));
+    const plugins = path.join(root, 'playback-diagnostics');
     fs.mkdirSync(plugins);
     fs.writeFileSync(path.join(plugins, 'manifest.json'), JSON.stringify({
         schemaVersion: 2,
         apiVersion: '2.0',
-        id: 'issue266',
+        id: 'playback-diagnostics',
         version: '1.0.0',
         entry: { file: 'entry.cjs' },
         operations: { playback: true },
@@ -127,7 +127,7 @@ async function startWorker(t) {
             });
             child.stdin.write(`${JSON.stringify({
                 id,
-                route: '/native/issue266/playback',
+                route: '/native/playback-diagnostics/playback',
                 params: { args: [mode] },
                 env: {},
             })}\n`);
@@ -155,7 +155,7 @@ function assertExplicitUnknown(body, label) {
     assert.equal(body.errorKey, undefined, `${label}: unknown must not masquerade as a known key`);
 }
 
-test('issue #266 worker diagnostic contract', async (t) => {
+test('worker preserves playback failure diagnostics', async (t) => {
     const request = await startWorker(t);
 
     await t.test('structured reasons and recovery metadata survive unchanged', async () => {
@@ -228,7 +228,7 @@ test('issue #266 worker diagnostic contract', async (t) => {
     });
 });
 
-test('issue #266 upstream failures keep normalized protocol and transport categories', async (t) => {
+test('upstream failures keep normalized protocol and transport categories', async (t) => {
     const { SirenAPI } = await import(pathToFileURL(
         path.join(__dirname, '..', 'MusicBridge', 'client', 'siren.mjs')).href);
     const originalFetch = globalThis.fetch;
@@ -237,7 +237,7 @@ test('issue #266 upstream failures keep normalized protocol and transport catego
     async function classify(mock) {
         globalThis.fetch = mock;
         try {
-            await api.request('/issue266-probe');
+            await api.request('/playback-diagnostics-probe');
             assert.fail('the mocked upstream failure did not reach the provider boundary');
         } catch (error) {
             if (error?.code === 'ERR_ASSERTION') {
@@ -266,7 +266,7 @@ test('issue #266 upstream failures keep normalized protocol and transport catego
         JSON.stringify({ code: 405, msg: 'raw upstream body secret' }), { status: 200 }));
     check(businessLimit, 'rate.limited');
     assert.equal(businessLimit.body.upstreamCode, 405);
-    const malformed = await classify(async () => new Response('{raw-secret-266', { status: 200 }));
+    const malformed = await classify(async () => new Response('{raw-secret-diagnostics', { status: 200 }));
     check(malformed, 'upstream.invalid-response');
     const dns = await classify(async () => {
         throw Object.assign(new TypeError('getaddrinfo ENOTFOUND private.invalid'), {
@@ -289,7 +289,7 @@ test('issue #266 upstream failures keep normalized protocol and transport catego
     }
 });
 
-test('issue #266 BaseAPI stays self-contained and error.body reasons survive errorBody', async () => {
+test('BaseAPI stays self-contained and error.body reasons survive errorBody', async () => {
     const { BaseAPI } = await import(pathToFileURL(
         path.join(__dirname, '..', 'MusicBridge', 'plugins', 'sdk', 'base-api.mjs')).href);
     const api = new BaseAPI(

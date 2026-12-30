@@ -1,3 +1,4 @@
+// @rhine-test qt_panel_scroll_regression ui.panel.scroll_content | 面板滚动交互
 import QtQuick
 import QtTest
 import QtQuick.Controls.Basic

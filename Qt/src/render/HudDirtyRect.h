@@ -288,7 +288,7 @@ inline bool bounds(const QJsonArray &command, const Scope &scope, QRectF *out) {
         *out = mapToStage(scope, QRectF(n(1) - r, n(2) - r, r * 2.0, r * 2.0));
         return true;
     }
-    if (op == QLatin1String("fill-path")) {
+    if (op == QLatin1String("fill-path") || op == QLatin1String("clear-path")) {
         QRectF local;
         if (svgPathBounds(command.at(1).toString(), &local)) {
             *out = mapToStage(scope, local.adjusted(-1.0, -1.0, 1.0, 1.0));

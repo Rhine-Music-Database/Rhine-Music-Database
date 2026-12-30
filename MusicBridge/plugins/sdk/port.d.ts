@@ -219,7 +219,6 @@ export interface ProviderCapabilities {
     likedAlbums?: boolean;
     mv?: boolean;
     officialPlayback?: boolean;
-    alternativeSource?: boolean;
     mutations?: Record<string, boolean>;
     playlistManagement?: Record<string, boolean>;
 }
@@ -235,7 +234,6 @@ export interface ProviderLyrics {
 
 export interface ProviderMedia {
     hosts: string[];
-    alternativeHosts?: string[];
     coverHosts?: string[];
     allowHttp?: boolean;
     schemePolicy?: 'https' | 'http-or-https';
@@ -661,7 +659,6 @@ export interface PlaybackReportAudio {
     br?: number;
     format?: string;
     cached?: boolean;
-    alternative?: boolean;
 }
 
 export interface PlaybackReportPayload {
@@ -706,8 +703,9 @@ export interface ProviderAdapter {
     trackPage?(ref: EntityRef, offset?: number): Promise<Page<Track>>;
     catalog?(): Promise<Page<MusicEntity>>;
 
-    playback?(ref: Track, qualityId: string, alternative: boolean): Promise<PlaybackSource>;
-    preview?(ref: Track, qualityId: string, alternative: boolean): Promise<PlaybackSource>;
+    /** 2.x 的第三个参数仅保留调用位置。新实现可只接收前两项。 */
+    playback?(ref: Track, qualityId: string, reserved: false): Promise<PlaybackSource>;
+    preview?(ref: Track, qualityId: string, reserved: false): Promise<PlaybackSource>;
     lyrics?(ref: Track): Promise<LyricsDocument | null>;
 
     account?(): Promise<Account | null>;

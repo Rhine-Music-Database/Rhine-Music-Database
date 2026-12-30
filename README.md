@@ -176,7 +176,7 @@ Apple 平台可在设置的播放页调整均衡器、前级增益、耳机串�
 - [x] 播放队列、删除待播曲目、循环与随机播放
 - [x] 搜索历史、播放历史与本机偏好保存
 - [x] 亮色、暗色、跟随系统与减少动效
-- [x] 音质选择、试听提示与可选替代音源
+- [x] 音质选择与试听提示
 - [x] Windows 任务栏歌曲信息、专辑封面与缩略图播放控制
 - [x] macOS 系统媒体按钮
 - [x] macOS Apple Silicon、Linux x86_64 与 Windows x64 构建和打包
@@ -303,6 +303,8 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 ```
 
 `npm test` 覆盖播放状态、账号隔离、输入法交互、窗口行为、依赖锁定及打包资源等核心功能，但**无法替代真实账号、在线音源及跨平台实机测试**。
+
+运行 `npm run test:list` 查看业务 ID 和中文描述。用 `npm test -- --case library.favorites.keeps_state_when_write_fails` 复现单项。详见[自动化测试](docs/自动化测试.md)。
 
 桌面构建后可单独运行 `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"`，检查来源注册与移除、账号隔离、市场解析、安装事务及登录后的初始化交互。完整的本地导入和升级回归见[插件系统](docs/插件系统.md)。
 

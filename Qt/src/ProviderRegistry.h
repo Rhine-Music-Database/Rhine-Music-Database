@@ -59,7 +59,6 @@ class ProviderRegistry {
     int diagnosticsOrdinal(const QString &id, int fallback = 0) const;
     QStringList coverHosts() const;
     QStringList playbackHosts() const;
-    QStringList alternativeHosts() const;
 
   private:
     void loadDirectory(const QString &directory, bool overwrite = true);

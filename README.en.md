@@ -176,7 +176,7 @@ Checked items are implemented; unchecked items are not currently implemented and
 - [x] Playback queue, removing upcoming tracks, repeat, and shuffle modes
 - [x] Search history, playback history, and local preference persistence
 - [x] Light mode, dark mode, follow system, and reduced motion
-- [x] Audio quality selection, preview indicators, and optional alternate sources
+- [x] Audio quality selection and preview indicators
 - [x] Windows taskbar track info, album artwork, and thumbnail playback controls
 - [x] macOS system media keys
 - [x] Builds and packaging for macOS Apple Silicon, Linux x86_64, and Windows x64
@@ -303,6 +303,8 @@ npm run preview   # Live QML preview (requires the corresponding Qt tools)
 ```
 
 `npm test` covers core functionality including playback state, account isolation, IME interaction, window behavior, dependency locking, and packaged resources, but **cannot replace real-account, live audio source, and cross-platform on-device testing**.
+
+Use `npm run test:list` to browse test IDs and `npm test -- --case library.favorites.keeps_state_when_write_fails` to reproduce a case. See the [test guide](docs/自动化测试.md).
 
 After a desktop build, you can run `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"` separately to verify source registration and removal, account isolation, marketplace resolution, installation transactions, and post-login initialization flows. For complete local import and upgrade regression details, see [Plugin System](docs/插件系统.md).
 

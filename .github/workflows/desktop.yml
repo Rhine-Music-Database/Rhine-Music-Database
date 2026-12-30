@@ -340,10 +340,7 @@ jobs:
           RHINE_SENTRY_ENVIRONMENT: ${{ inputs.release_version != '' && (vars.RHINE_SENTRY_ENVIRONMENT || 'production') || 'development' }}
       # 仅在正式发布时导入签名证书与公证 API Key，避免普通推送或 PR 访问敏感凭据。
       - name: Import macOS signing and notarization credentials
-        if: >-
-          runner.os == 'macOS' &&
-          inputs.release_version != '' &&
-          secrets.APPLE_DEVELOPER_ID_P12_BASE64 != ''
+        if: runner.os == 'macOS' && inputs.release_version != ''
         shell: bash
         env:
           APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
@@ -353,6 +350,10 @@ jobs:
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
+          if [[ -z "$APPLE_DEVELOPER_ID_P12_BASE64" ]]; then
+            echo "::notice::APPLE_DEVELOPER_ID_P12_BASE64 is not configured; skipping macOS signing and notarization"
+            exit 0
+          fi
           for var in APPLE_DEVELOPER_ID_P12_PASSWORD APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
             if [[ -z "${!var}" ]]; then
               echo "::error::Missing required macOS signing or notarization secret: $var"
@@ -402,6 +403,17 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: npm run check:contract-freeze
+      - name: Restore test timings and recent results
+        id: test-history
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            output/test-history/
+            output/qt-build/Testing/Temporary/CTestCostData.txt
+          key: test-history-v1-${{ matrix.artifact }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-history-v1-${{ matrix.artifact }}-
       - name: Test and verify distribution
         shell: bash
         run: |
@@ -412,6 +424,22 @@ jobs:
           else
             npm test
           fi
+      - name: Save timings including failed tests
+        if: always() && !cancelled() && steps.test-history.outputs.cache-primary-key != '' && hashFiles('output/test-results/ctest.json') != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          key: ${{ steps.test-history.outputs.cache-primary-key }}
+          path: |
+            output/test-history/
+            output/qt-build/Testing/Temporary/CTestCostData.txt
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.artifact }}
+          path: output/test-results/
+          if-no-files-found: warn
       - name: Build and verify Mac App Store distribution
         if: runner.os == 'macOS'
         shell: bash
@@ -482,10 +510,17 @@ jobs:
       - name: Check MusicKit creation records, mock, lyrics and playback
         shell: bash
         run: |
-          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
-          "$RUNNER_TEMP/MusicKitChecks"
-          swiftc Qt/appstore/MusicKit/{Resources,MusicService,LyricFormats,LyricSources,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitResourceChecks"
-          "$RUNNER_TEMP/MusicKitResourceChecks"
+          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
+          python3 scripts/testing/run-suite.py "MusicKit 模拟服务" "$RUNNER_TEMP/MusicKitChecks"
+          swiftc Qt/appstore/MusicKit/{Resources,MusicService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitResourceChecks"
+          python3 scripts/testing/run-suite.py "MusicKit 资源与播放" "$RUNNER_TEMP/MusicKitResourceChecks"
+      - name: Upload Swift test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-ios
+          path: output/test-results/
+          if-no-files-found: warn
       - name: Prepare iOS DSP compiler
         run: rustup target add aarch64-apple-ios
       - name: Build and audit unsigned IPA

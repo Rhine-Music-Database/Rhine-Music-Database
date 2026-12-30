@@ -49,9 +49,10 @@ class ResponsiveHudLayout {
     void setPlayer(const PlayerBar::State &v) {
         m_player = v;
     }
-    void setQueue(const PlaybackQueueCard::Model &v) {
-        m_queue = v;
-    }
+    void setQueue(const PlaybackQueueCard::Model &model);
+    bool queueMatches(quint64 revision, const QJsonArray &tracks, int current) const;
+    void previewQueueMove(int from, int to, double centerY);
+    void finishQueueMove(bool commit);
     struct QualityOption {
         QString id;
         QString title;
@@ -165,6 +166,9 @@ class ResponsiveHudLayout {
         m_reduced = reduced;
     }
     bool handleAction(const QString &action);
+    bool qualityMenuVisible() const {
+        return m_compact && m_menu == Menu::Quality;
+    }
 
   private:
     static constexpr double MiniPlayerNavigationHeight = 110.;
@@ -182,9 +186,49 @@ class ResponsiveHudLayout {
     double m_settingsTouchSize = 44.;
     bool m_compact = false;
     bool m_appleGlass = false;
-    bool m_queueModesExpanded = false;
+    enum class Menu { None, Song, Lyrics, Mode, Quality, Queue };
+    static constexpr double MenuDuration = .16;
+    static constexpr double PlaybackListTop = 120.;
+    static constexpr double QueueRow = 68.;
+    static constexpr double MinInlineQueueHeight = 112.;
+    bool m_locateCurrent = false;
+    bool m_currentOffscreen = false;
+    Menu m_menu = Menu::None;
+    bool m_menuClosing = false;
+    double m_menuStart = -1.;
+    int m_menuPage = 0;
+    double m_menuAnchorY = 0.;
+    bool blockingMenu() const {
+        return m_menu != Menu::None && !(m_menu == Menu::Quality && m_quality.systemManaged);
+    }
+    void setMenu(Menu menu);
+    void drawMenu(ResponsiveHudCanvas &c, const QJsonObject &source, bool queuePage);
+    void actionMenu(ResponsiveHudCanvas &c, bool queuePage, const QJsonObject &source);
+    struct PlaybackMode {
+        const char *key;
+        const char *title;
+        const char *symbol;
+    };
+    static constexpr PlaybackMode PlaybackModes[] = {
+        {"off", "顺序播放", "list.number"},
+        {"all", "列表循环", "repeat"},
+        {"one", "单曲循环", "repeat.1"},
+        {"shuffle", "随机播放", "shuffle"},
+    };
+    static int modeIndex(const QString &mode);
+    static QString modeLabel(const QString &mode);
+    static constexpr double SavedCompactTop = 174.;
+    static constexpr double SavedHeaderTravel = 80.;
+    static constexpr double SavedRowHeight = 76.;
+    double savedListTop() const;
+    double savedViewportTop() const;
     bool m_savedOverview = true;
-    bool m_songOptionsExpanded = false;
+    // 一级页和暂时被评论覆盖的队列只保存最近的滚动位置，切换来源或查询后不复用旧位置。
+    struct PageOffset {
+        QString scope;
+        double scroll = 0.;
+    };
+    QHash<QString, PageOffset> m_pageOffsets;
     bool m_lyricsPage = false;
     bool m_followLyrics = true;
     // 主界面 tab 槽：选中项固定在第二行，滚动时整列带阻尼移动。
@@ -214,6 +258,7 @@ class ResponsiveHudLayout {
     double m_pageWidth = 393.;
     double m_height = 852;
     double m_scroll = 0;
+    double m_previousListScroll = 0;
     double m_maximum = 0;
     double archiveScrollMaximum() const;
     void scrollDiscoverRail(const QString &group, double designDistance);
@@ -267,6 +312,8 @@ class ResponsiveHudLayout {
     std::optional<UiMotion::ReelCurve> m_scrollCurve;
     PlayerBar::State m_player;
     PlaybackQueueCard::Model m_queue;
+    quint64 m_queueRevision = 0;
+    CollectionDetailCard::Reorder m_queueDrag;
     QualityModel m_quality;
     AudioCacheCard::Model m_audioCache;
     std::optional<SongDetailCard::Model> m_song;
@@ -285,8 +332,7 @@ class ResponsiveHudLayout {
         double infoTop = 116;
         double lyricsTop = 172;
         double progressTop = 382;
-        double transportTop = 458;
-        double utilityTop = 570;
+        double footerTop = 0;
         double bodyOffset = 0;
         int titleLines = 1;
         bool compact = false;
@@ -299,27 +345,36 @@ class ResponsiveHudLayout {
         double compactArtistSize = 12;
         double compactProgressTop = 0;
         double compactTransportCenter = 0;
-        double compactUtilityTop = 0;
     };
     SongLayout songLayout(Glyphs &glyphs) const;
     SongLayout m_songLayout;
     void player(ResponsiveHudCanvas &c, bool immersive, const QString &active, double seekFocus,
                 bool nativeTabs, bool discoverAvailable = true);
-    void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
+    static QString trackCounter(int index, int total);
     double archiveListTop(bool appleGlass = false) const;
     double song(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source);
-    double collection(ResponsiveHudCanvas &c);
+    void collectionHeader(ResponsiveHudCanvas &c, const QString &title);
+    double collectionSummary(ResponsiveHudCanvas &c);
+    double profileSummary(ResponsiveHudCanvas &c);
+    double collectionRows(ResponsiveHudCanvas &c, double y);
+    double m_collectionSummaryHeight = 0.;
+    bool m_collectionSelecting = false;
+    double m_collectionScroll = 0.;
     double discover(ResponsiveHudCanvas &c);
     double queue(ResponsiveHudCanvas &c, bool newScope, const QJsonObject &source);
+    double queueModes(ResponsiveHudCanvas &c, const QJsonObject &source, double bottom);
+    double upcomingQueue(ResponsiveHudCanvas &c, const QJsonObject &source);
     double qualityPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double audioCachePage(ResponsiveHudCanvas &c);
     void settings(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginsPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginDetailPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginInstallPage(ResponsiveHudCanvas &c, const QJsonObject &source);
+    void savedHeader(ResponsiveHudCanvas &c, const QJsonObject &s);
     double library(ResponsiveHudCanvas &c, const QJsonObject &source);
     double lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source, double viewTop,
                   double viewBottom);
+    double commentsHeader(ResponsiveHudCanvas &c, const QJsonObject &source);
     double commentsPage(ResponsiveHudCanvas &c, const QJsonObject &source);
 };

@@ -1,3 +1,4 @@
+// @rhine-test qt_tuning_input_regression ui.tuning.edit_values DSP | 调音参数输入
 import QtQuick
 import QtTest
 import "../../qml"

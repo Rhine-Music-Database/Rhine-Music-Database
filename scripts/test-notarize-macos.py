@@ -41,26 +41,28 @@ class NotarizationTests(unittest.TestCase):
                 release["notary_credentials"]("test-profile")
 
     def test_submission_status(self):
-        for status in ("Accepted", "Invalid", "In Progress"):
-            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
-                work = Path(directory)
+        # 隔离宿主环境中的公证凭据变量，避免 CI 残留半套 API Key 变量触发误报退出。
+        with patch.dict(os.environ, {}, clear=True):
+            for status in ("Accepted", "Invalid", "In Progress"):
+                with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                    work = Path(directory)
 
-                def notarytool(args, **kwargs):
-                    if args[2] == "submit":
-                        json.dump({"id": "example", "status": status}, kwargs["stdout"])
-                    return subprocess.CompletedProcess(args, 0)
+                    def notarytool(args, **kwargs):
+                        if args[2] == "submit":
+                            json.dump({"id": "example", "status": status}, kwargs["stdout"])
+                        return subprocess.CompletedProcess(args, 0)
 
-                with patch("subprocess.run", side_effect=notarytool) as calls:
-                    if status == "Accepted":
-                        release["submit"](work, "test-profile")
-                    else:
-                        with self.assertRaises(SystemExit):
+                    with patch("subprocess.run", side_effect=notarytool) as calls:
+                        if status == "Accepted":
                             release["submit"](work, "test-profile")
-                    self.assertEqual(calls.call_count, 2 if status == "Invalid" else 1)
-                    if status == "Invalid":
-                        args = calls.call_args.args[0]
-                        self.assertEqual(args[:4], ("xcrun", "notarytool", "log", "example"))
-                        self.assertEqual(args[-1], work / "notary-log.json")
+                        else:
+                            with self.assertRaises(SystemExit):
+                                release["submit"](work, "test-profile")
+                        self.assertEqual(calls.call_count, 2 if status == "Invalid" else 1)
+                        if status == "Invalid":
+                            args = calls.call_args.args[0]
+                            self.assertEqual(args[:4], ("xcrun", "notarytool", "log", "example"))
+                            self.assertEqual(args[-1], work / "notary-log.json")
 
     def test_gatekeeper_failure_preserves_previous_archive(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -10,7 +10,14 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
+#if RHINE_SQL_CACHE
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#endif
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -157,9 +164,9 @@ void testAnalysisCache() {
     }
     auto store = std::make_shared<AudioCacheStore>(temp.path());
     expect(store->open(), "open isolated analysis cache");
-    const auto save = [&](const QString &id, bool blocked) {
+    const auto save = [&](const QString &id, bool blocked, const QString &provider = "fixture") {
         AudioCacheMeta meta;
-        meta.provider = "fixture";
+        meta.provider = provider;
         meta.trackId = id;
         meta.quality = "standard";
         meta.analysisBlocked = blocked;
@@ -172,21 +179,88 @@ void testAnalysisCache() {
     };
     save("allowed", false);
     save("blocked", true);
+    save("legacy", false);
+    save("ambiguous", false, "rymusic");
+    const auto legacy = store->lookup("fixture", "legacy", "standard");
     store.reset();
+
+    // 在旧索引上标记一条不能再播放的记录，验证升级清理不影响普通缓存。
+#if RHINE_SQL_CACHE
+    if (QFile::exists(temp.filePath("index.sqlite"))) {
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "cache-upgrade");
+            db.setDatabaseName(temp.filePath("index.sqlite"));
+            expect(db.open(), "open legacy SQL cache");
+            QSqlQuery query(db);
+            // 模拟旧客户端在新版新建的索引上读取直连缓存，再写入旧版记录。
+            expect(query.exec("SELECT cache_key,provider,track_id,title,artist,album,cover,duration_ms,"
+                              "quality,format,bitrate,alternative,blob_name,size_bytes,created_at,accessed_at,"
+                              "analysis_blocked FROM audio_cache_entry WHERE track_id='allowed'") &&
+                       query.next() && !query.value(11).isNull() && query.value(11).toInt() == 0,
+                   "previous client reads new direct cache with legacy flag disabled");
+            query.finish();
+            expect(query.exec("UPDATE audio_cache_entry SET alternative=1 WHERE track_id='legacy'") &&
+                       query.exec("PRAGMA user_version=1"),
+                   "seed legacy SQL cache");
+        }
+        QSqlDatabase::removeDatabase("cache-upgrade");
+    } else
+#endif
+    {
+        QFile file(temp.filePath("index.json"));
+        expect(file.open(QIODevice::ReadOnly), "read JSON cache");
+        auto entries = QJsonDocument::fromJson(file.readAll()).array();
+        file.close();
+        for (int index = 0; index < entries.size(); ++index) {
+            auto entry = entries.at(index).toObject();
+            entry["alternative"] = entry["trackId"] == "legacy";
+            entries[index] = entry;
+        }
+        expect(file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(entries).toJson()) > 0,
+               "seed legacy JSON cache");
+    }
     store = std::make_shared<AudioCacheStore>(temp.path());
     expect(store->open(), "reopen analysis cache");
-    expect(store->lookup("fixture", "blocked", "standard", false).has_value() &&
-               !store->pinForAnalysis("fixture", "blocked", "auto", false),
+    expect(legacy && !QFile::exists(legacy->blobPath) && !store->lookup("fixture", "legacy", "standard") &&
+               !store->lookupBest("fixture", "legacy") && !store->pinForAnalysis("fixture", "legacy", "auto"),
+           "legacy recording cannot be played or reused for analysis");
+    expect(!store->lookupBest("rymusic", "ambiguous"), "discard ambiguous old recordings");
+    save("current", false, "rymusic");
+    store.reset();
+    store = std::make_shared<AudioCacheStore>(temp.path());
+    expect(store->open() && store->lookupBest("rymusic", "current").has_value(),
+           "retain new direct recordings across launches");
+    expect(store->lookup("fixture", "blocked", "standard").has_value() &&
+               !store->pinForAnalysis("fixture", "blocked", "auto"),
            "single-track restriction survives reopening without disabling playback");
-    if (auto pin = store->pinForAnalysis("fixture", "allowed", "auto", false)) {
+    if (auto pin = store->pinForAnalysis("fixture", "allowed", "auto")) {
         const auto path = pin->filePath();
         pin.reset();
         expect(QFile::resize(path, 1024), "truncate test recording");
-        expect(!store->pinForAnalysis("fixture", "allowed", "standard", false),
+        expect(!store->pinForAnalysis("fixture", "allowed", "standard"),
                "partial content is not a complete recording");
     } else {
         expect(false, "allowed recording survives reopening");
     }
+}
+
+void testUnreadableSqlIndexPreservesAudio() {
+    QTemporaryDir temp;
+    if (!temp.isValid()) {
+        expect(false, "create temporary cache directory");
+        return;
+    }
+    expect(QDir(temp.path()).mkdir("blobs"), "create blob directory");
+    QFile blob(temp.filePath("blobs/track.flac"));
+    expect(blob.open(QIODevice::WriteOnly) && blob.write("fLaC") == 4, "seed complete blob");
+    blob.close();
+    QFile index(temp.filePath("index.sqlite"));
+    expect(index.open(QIODevice::WriteOnly) && index.write("invalid sqlite") == 14, "seed unreadable index");
+    index.close();
+    AudioCacheStore store(temp.path());
+    expect(!store.open() && !store.isAvailable(), "do not open empty fallback over existing SQLite index");
+    expect(blob.exists() && blob.size() == 4 && !QFile::exists(temp.filePath("index.json")),
+           "preserve audio until the index can be read");
 }
 
 void testStoreLruAndPin() {
@@ -227,13 +301,12 @@ void testStoreLruAndPin() {
     QThread::msleep(15);
     const auto third = commitTrack(store, QStringLiteral("1003"), QStringLiteral("lossless"), 900 * 1024);
     expect(third.has_value(), "third track commits");
-    expect(store->lookup(QStringLiteral("netease"), QStringLiteral("1001"), QStringLiteral("lossless"), false)
+    expect(store->lookup(QStringLiteral("netease"), QStringLiteral("1001"), QStringLiteral("lossless"))
                .has_value(),
            "pinned first track survives LRU eviction");
-    expect(
-        !store->lookup(QStringLiteral("netease"), QStringLiteral("1002"), QStringLiteral("lossless"), false)
-             .has_value(),
-        "unpinned second track evicted by LRU");
+    expect(!store->lookup(QStringLiteral("netease"), QStringLiteral("1002"), QStringLiteral("lossless"))
+                .has_value(),
+           "unpinned second track evicted by LRU");
 
     // 删除被钉住的条目：索引立即移除，物理文件延后到 pin 释放时删除。
     const auto removal = store->removeKeys({first->cacheKey});
@@ -253,16 +326,15 @@ void testStoreLruAndPin() {
     auto reopened = std::make_shared<AudioCacheStore>(root, 2);
     expect(reopened->open(), "reopened AudioCacheStore succeeds");
     expect(!QFile::exists(root + QStringLiteral("/blobs/orphan.flac")), "orphan blob cleaned on open");
-    expect(
-        reopened->lookup(QStringLiteral("netease"), QStringLiteral("1003"), QStringLiteral("lossless"), false)
-            .has_value(),
-        "committed track persists across reopen");
+    expect(reopened->lookup(QStringLiteral("netease"), QStringLiteral("1003"), QStringLiteral("lossless"))
+               .has_value(),
+           "committed track persists across reopen");
 
     // 批量删除 >= 2 条记录后重开仓库，验证 SQLite 批量 DELETE 绑定正常且无幽灵记录残留。
     const auto fourth = commitTrack(reopened, QStringLiteral("1004"), QStringLiteral("lossless"), 500 * 1024);
     expect(fourth.has_value(), "fourth track commits");
-    const auto thirdEntry = reopened->lookup(QStringLiteral("netease"), QStringLiteral("1003"),
-                                             QStringLiteral("lossless"), false);
+    const auto thirdEntry =
+        reopened->lookup(QStringLiteral("netease"), QStringLiteral("1003"), QStringLiteral("lossless"));
     expect(thirdEntry.has_value(), "third track present before batch delete");
     const auto batchRemoval = reopened->removeKeys({thirdEntry->cacheKey, fourth->cacheKey});
     expect(batchRemoval.removedCount == 2, "batch removeKeys removes both entries");
@@ -502,6 +574,7 @@ void testUserAgentHeader() {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testAnalysisCache();
+    testUnreadableSqlIndexPreservesAudio();
     testStoreLruAndPin();
     testFailedReplacementPreservesOldAudio();
     testCacheBypass();

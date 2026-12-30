@@ -375,12 +375,13 @@ void NativeHud::hit(double x, double y, double width, double height, QString act
         m_contentSink->action(label.isNull() ? action : label, action);
         return;
     }
-    hits.append(QJsonObject{{"x", x},
-                            {"y", y},
-                            {"width", width},
-                            {"height", height},
-                            {"action", action},
-                            {"label", label.isNull() ? action : label}});
+    QJsonObject target{{"x", x},           {"y", y},           {"width", width},
+                       {"height", height}, {"action", action}, {"label", label.isNull() ? action : label}};
+    // 紧凑搜索直接使用舞台坐标，QML 无需再次叠加桌面弹窗的纵向位移。
+    if (m_responsive.compact()) {
+        target["fixed"] = true;
+    }
+    hits.append(target);
 }
 void NativeHud::button(QString label, double x, double y, double width, double height, QString action,
                        double size, QString weight) {
@@ -523,7 +524,8 @@ QRectF NativeHud::modalBounds(double width) const {
     }
     if (modal == "detail-sort") {
         const auto layout = containerLayout(width);
-        return {layout.x + 195, 391, 240, 16. + 42. * MusicData::trackSortFields().size()};
+        const bool manual = m_music->directory && !m_music->directory->manualOrder.isEmpty();
+        return {layout.x + 195, 391, 240, 16. + 42. * (MusicData::trackSortFields().size() + int(manual))};
     }
     if (modal == "lyrics-source") {
         // 来源菜单
@@ -581,7 +583,20 @@ QRectF NativeHud::detailBounds(double width) const {
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
+    if (m_responsive.compact() && modal == "playlist-form") {
+        auto result = sourceState();
+        result["compactLayout"] = true;
+        result["formOriginalName"] = formOriginalName;
+        result["formMaximum"] = m_music->playlistNameMaxLength();
+        result["formBusy"] = m_music->writeLoading;
+        result["formError"] = formError;
+        result["formNativeGlass"] = m_glassBackend == GlassBackend::Apple && !glassSurfaces.isEmpty();
+        return result;
+    }
     auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+#ifdef Q_OS_IOS
+    result["seekGeneration"] = qint64(m_music->player.playbackGeneration());
+#endif
     if (m_responsive.compact() && !desktopSettingsOpen() && !spotlightSearchOpen()) {
         if (m_responsive.showsSongPage()) {
             result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
@@ -622,7 +637,8 @@ QJsonObject NativeHud::sourceState() const {
         inputWidth = input.width();
         inputHeight = input.height();
     }
-    if (playlistSearchActive && frame["mode"] == "detail" && m_music->current["kind"] == "playlist") {
+    if (playlistSearchActive && frame["mode"] == "detail" &&
+        MusicData::isTrackCollection(m_music->current["kind"].toString())) {
         const auto layout = containerLayout(width);
         const auto search = CollectionDetailCard::searchBounds(layout.x, layout.width);
         inputX = search.x();
@@ -655,12 +671,15 @@ QJsonObject NativeHud::sourceState() const {
     const auto list = searchViewport(bounds);
     return {
         {"lyricsMode", lyricsMode},
-        {"playerModeProgress", m_playerModeMotion.opacity},
+        {"playerModeProgress", frame["viewer"].toBool() ? 0. : m_playerModeMotion.opacity},
+        {"queueMode", inlineQueue() && !commentsMode && modal.isEmpty()},
+        {"queueBlend", m_queueBlend.opacity},
+        {"commentsBlend", m_commentsBlend.opacity},
         {"lyricsColors", m_lyricsColors},
         {"lyricsControlsVisible", lyricsControlsVisible},
         {"canSetCantonese", m_lyricDisplay.canSetCantonese()},
         {"cantoneseOverride", m_lyricDisplay.cantoneseOverride()},
-        {"lyricsControlsOpacity", m_lyricsControlsMotion.opacity},
+        {"lyricsControlsOpacity", (inlineQueue() || m_commentsTarget) ? 1. : m_lyricsControlsMotion.opacity},
         {"lyricsBlur", !lyricsMode || m_host->preference("lyrics-blur") != "off"},
         {"lyricsFontScale", lyricsMode ? lyricsFontScale() : 1.},
         {"lyricsControlsOffset", m_lyricsControlsMotion.offset},
@@ -690,6 +709,8 @@ QJsonObject NativeHud::sourceState() const {
         {"spotlightSearch", spotlight},
         {"aggregateSearch", aggregateSearchOpen()},
         {"compactAggregateSearch", compactSearchOpen()},
+        {"searchBrowseDetail", searchDetailOpen()},
+        {"searchBrowseEditing", compactSearchOpen() && searchEditing},
         {"compactLayout", false},
         {"playerBounds", rect(playerBounds)},
         {"songDetailBounds", rect(songDetailBounds(width))},
@@ -727,6 +748,7 @@ QJsonObject NativeHud::sourceState() const {
         {"archiveMaskStrength", archiveMaskStrength},
         {"trackListMode", trackListMode},
         {"archiveTrackList", archiveTrackListActive() && m_music->archiveViewing() && supportsTrackList()},
+        {"playlistSelecting", m_collectionEdit.selecting && modal.isEmpty()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
         {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
@@ -735,6 +757,7 @@ QJsonObject NativeHud::sourceState() const {
         {"playlistSearchActive", playlistSearchActive},
         {"playlistSearchScoped", isPlaylistSearchScoped()},
         {"playlistSearchTitle", m_playlistSearchScope ? m_playlistSearchScope->title : QString()},
+        {"playlistSearchSubject", m_playlistSearchScope ? m_playlistSearchScope->subject : QString()},
         {"playlistSearchStatus", m_playlistSearchStatus},
         {"playlistSearchLoading", m_playlistSearchLoading},
         {"playlistSearchComplete", m_playlistSearchComplete},
@@ -946,8 +969,14 @@ bool NativeHud::drawRail(HudRail::Id id, const QRectF &track, double maximum, do
         return false;
     }
     auto color = frame["glassCase"].toBool() ? QJsonArray{1., 1., 1., 1.} : ink();
-    color[3] = .12;
-    fill(track.x(), track.y(), track.width(), track.height(), color);
+    // 透明主题的曲目详情只显示滚动位置，仍保留完整轨道的拖动热区。
+    const bool thumbOnly = id == HudRail::Compact && frame["glassCase"].toBool() &&
+                           frame["mode"] == "detail" && modal.isEmpty() &&
+                           MusicData::isTrackCollection(m_music->current["kind"].toString());
+    if (!thumbOnly) {
+        color[3] = .12;
+        fill(track.x(), track.y(), track.width(), track.height(), color);
+    }
     color[3] = .48;
     fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), color);
 
@@ -1004,6 +1033,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     // 轨道矩形每帧重建：只有当前真正绘制出来的面板才有命中区，否则上一个页面留下的
     // 旧矩形会把点击抢走（同专辑曲目/专辑信息都曾被残留的评论轨道吞掉）。
     clearRails();
+    if (!m_collectionEdit.key.isEmpty() && (next["mode"] != "detail" || !sameCollection())) {
+        resetCollectionEdit();
+    }
     m_drawingModal = false;
     if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
         musicCollection = 2;
@@ -1035,6 +1067,19 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_responsive.resize(stageWidth, windowWidth, trailingInset);
     if (wasCompact && (!m_responsive.compact() || next["mode"] == "boot")) {
         // 离开手机布局后不会调用 drawMobile，必须同时丢弃转场快照、拖动和保留的玻璃面板。
+        m_savedDetail.reset();
+        m_queueReturnPage.clear();
+        m_songReturnPage.clear();
+        m_queueOrigin = QueueOrigin::None;
+        m_queueBlend = {};
+        m_queueTarget = false;
+        m_commentsBlend = {};
+        m_commentsTarget = false;
+        m_playerModeMotion = {};
+        m_playerModeTarget = false;
+        m_songPressAction.clear();
+        m_songPressMotion = {};
+        m_commentsFromLyrics = false;
         m_mobileTransition = {};
     }
     if (settingsLayoutChanged) {
@@ -1043,6 +1088,13 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
                              : 0.;
     }
     const bool compactLayout = m_responsive.compact();
+    if (!wasCompact && compactLayout && (playlistSearchActive || !detailQuery.isEmpty())) {
+        // 竖屏使用独立的曲目搜索页，不能留下不可见、无法清空的横屏行内筛选。
+        playlistSearchActive = false;
+        detailQuery.clear();
+        m_detailSearchCursor = -1;
+        resetTrackOffset();
+    }
     const auto appliedScale = compactLayout || next["mode"] == "boot" ? 1. : m_interfaceScale;
     if (appliedScale != textScale()) {
         m_appliedInterfaceScale = appliedScale;
@@ -1060,9 +1112,33 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
     }
     m_discoverCompactLayout = compactLayout;
-    if (lyricsMode != m_playerModeTarget) {
-        m_playerModeTarget = lyricsMode;
-        m_playerModeMotion.set(lyricsMode, time, reduced, .36, .32);
+    if (inlineQueue() && (next["mode"] != "detail" || m_music->current["kind"] != "song" ||
+                          !m_music->isCurrentPlaybackTrack(m_music->current) || lyricsMode)) {
+        m_queueOrigin = QueueOrigin::None;
+    }
+    if (compactLayout && commentsMode &&
+        (!m_music->commentsAvailable() ||
+         CommentsController::trackKey(m_music->current) != commentsTrackKey)) {
+        commentsMode = false;
+        m_commentsFromLyrics = false;
+    }
+    const bool inlineComments =
+        compactLayout && commentsMode && next["mode"] == "detail" && m_music->current["kind"] == "song";
+    const bool expandedPlayer = lyricsMode || inlineQueue() || inlineComments;
+    // 收起时保留正在淡出的内容。从唱片直接进入队列时不经过歌词帧。
+    if (inlineQueue() != m_queueTarget && (expandedPlayer || m_playerModeMotion.opacity <= .001)) {
+        m_queueTarget = inlineQueue();
+        m_queueBlend.set(m_queueTarget, time,
+                         reduced || !m_playerModeTarget || !expandedPlayer || m_commentsTarget, .2, .2);
+    }
+    if (inlineComments != m_commentsTarget && (expandedPlayer || m_playerModeMotion.opacity <= .001)) {
+        m_commentsTarget = inlineComments;
+        m_commentsBlend.set(inlineComments, time, reduced || !m_playerModeTarget || !expandedPlayer, .24,
+                            .22);
+    }
+    if (expandedPlayer != m_playerModeTarget) {
+        m_playerModeTarget = expandedPlayer;
+        m_playerModeMotion.set(expandedPlayer, time, reduced, .36, .32);
         if (lyricsMode) {
             // 进入歌词模式时共享控制区已经是页面的一部分，
             // 不额外做一次入场动画。
@@ -1087,7 +1163,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_lyricsControlsTimer.start(LyricsControlsHideMs);
     }
     m_music->followPlaybackDetails = !m_responsive.compact();
-    m_music->followPlaybackForLyrics = lyricsMode;
+    m_music->followPlaybackForLyrics = lyricsMode || inlineQueue();
     const double actualStageWidth = stageWidth;
     stageWidth = m_responsive.sourceWidth(stageWidth);
     frame = next;
@@ -1163,6 +1239,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_trackListScope.clear();
     }
     m_playerModeMotion.sample(time);
+    m_queueBlend.sample(time);
+    m_commentsBlend.sample(time);
     m_lyricsControlsMotion.sample(time);
     if (spotlightSearchOpen()) {
         width = actualStageWidth;
@@ -1181,27 +1259,61 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         return;
     }
     if (m_responsive.compact() && frame["mode"] != "boot") {
+        // QML 保留编辑、焦点和命中。只为悬浮操作提供原生玻璃，来源页停在原滚动位置。
+        if (modal == "playlist-form") {
+            if (m_glassBackend == GlassBackend::Apple && windowWidth > 0.) {
+                drawPlaylistNameBar(actualStageWidth / windowWidth);
+            }
+            return;
+        }
         // 紧凑布局的面板直接绘制（不像桌面模态那样经 modalDraw）；模态面板期间同步标记层级。
         QScopedValueRollback<bool> modalLayer(m_drawingModal, !modal.isEmpty());
         const auto searchViewScope = m_playlistSearchScope
                                          ? QStringLiteral("playlist:") + m_playlistSearchScope->key
                                          : QStringLiteral("global");
-        const auto discoverScope =
-            m_music->provider + ":" + QString::number(m_music->accountGeneration()) + ":sections";
-        const auto scope =
-            modal + ":" + frame["mode"].toString() + ":" + m_music->current.value("kind").toString() + ":" +
-            m_music->current.value("id").toString() + ":" + tab + ":" +
-            (commentsMode
-                 ? QStringLiteral("comments:") + m_music->comments.sort + ":" + m_music->comments.status
-                 : QStringLiteral("info")) +
-            ":" + discoverScope + ":" + QString::number(musicCollection) + ":" + artistTab + ":" + query +
-            ":" + searchViewScope;
+        const auto accountScope = m_music->provider + ":" + QString::number(m_music->accountGeneration());
+        // 队列和一级列表的滚动位置属于列表本身，不跟随当前曲目或唱片的变化。
+        QString scope;
+        if (modal == "player" || (inlineQueue() && modal.isEmpty() && !commentsMode)) {
+            scope = "player:" + accountScope;
+        } else if (modal == "saved" && m_responsive.savedOverview()) {
+            scope = "mine:" + accountScope + (m_savedAlbums ? ":albums" : ":playlists");
+        } else if (modal == "discover") {
+            scope = "discover:" + accountScope;
+        } else if (modal == "saved") {
+            scope = "saved:" + accountScope + ":" + QString::number(musicCollection) + ":" + activeGroup +
+                    ":" + query;
+        } else if (modal == "search") {
+            scope = "search:" + accountScope + ":" + searchViewScope + ":" + m_music->searchKind + ":" +
+                    m_searchTag + ":" + (m_playlistSearchScope ? m_playlistSearchQuery : query);
+            if (searchDetailOpen()) {
+                scope += ":category:" + QString::number(m_music->searchBrowse.selected);
+            }
+        } else {
+            scope =
+                modal + ":" + frame["mode"].toString() + ":" + m_music->current.value("kind").toString() +
+                ":" + m_music->current.value("id").toString() + ":" + tab + ":" +
+                (commentsMode
+                     ? QStringLiteral("comments:") + m_music->comments.sort + ":" + m_music->comments.status
+                     : QStringLiteral("info")) +
+                ":" + accountScope + ":" + QString::number(musicCollection) + ":" + artistTab + ":" + query;
+            if (modal.isEmpty() && inlineQueue() && commentsMode) {
+                scope.prepend("queue-comments");
+            }
+        }
         const bool home = modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
                           !lyricsMode && !commentsMode;
         m_glassSeekMotion.sample(time);
         m_responsive.prepare(scope, home, m_glassBackend == GlassBackend::Apple,
                              nativeBottomBarInset.value_or(0.));
         if (compactSearchOpen()) {
+            if (query.trimmed().isEmpty() && !closing) {
+                if (!m_music->searchBrowse.current()) {
+                    m_browseFocus = -1;
+                    m_browseGridOffset = 0.;
+                }
+                m_music->searchBrowse.ensure();
+            }
             updateSpotlightLayout(actualStageWidth, time);
         }
         if (!frame["viewer"].toBool()) {
@@ -1221,9 +1333,15 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             } else if (!modal.isEmpty() && modal != "search" && modal != "saved" && modal != "plugins" &&
                        modal != "plugin-detail") {
                 m_responsive.setAuxiliary(auxiliaryContent());
-            } else if (modal.isEmpty() && frame["mode"] == "detail" && !commentsMode &&
+            } else if (modal.isEmpty() && frame["mode"] == "detail" && (!commentsMode || inlineComments) &&
                        !m_music->current.isEmpty()) {
                 detail(width, frame["detail"].toDouble());
+                if (m_commentsBlend.opacity <= .5 && (inlineQueue() || m_queueBlend.opacity > .001)) {
+                    playerPanel(0, 0, width);
+                }
+                if (m_responsive.qualityMenuVisible()) {
+                    qualityPanel(0, 0, width);
+                }
             }
         }
         playerBar(width);
@@ -1313,7 +1431,7 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     const auto target = std::find_if(
         first, end, [](const auto &entry) { return entry.toObject().value("action") == "player:open"; });
     const bool compact = m_responsive.compact();
-    // 竖屏资料库的迷你播放条没有队列入口，操作提示改为锚定播放条上缘。
+    // 兼容未绘制队列入口的窄播放条，提示锚定在播放条上缘。
     if (target == end && (!compact || frame["mode"] != "archive")) return;
     const auto queue = target == end ? m_responsive.state(sourceState())["playerBounds"].toObject()
                                      : (*target).toObject();
@@ -1401,10 +1519,6 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
 }
 /** 移动端只消费展示模型，不先生成再丢弃横屏 HUD。 */
 void NativeHud::drawMobile(double time, const QString &scope, double stageWidth) {
-    if (commentsMode && ((!m_music->commentsAvailable()) ||
-                         CommentsController::trackKey(m_music->current) != commentsTrackKey)) {
-        commentsMode = false;
-    }
     auto mobile = sourceState();
     // 透明主题只提供深色界面：竖屏各页统一按深色取色，避免浅色主题残留时深灰字压深蓝场景。
     mobile["dark"] = dark || mobile["glassCase"].toBool();
@@ -1419,12 +1533,25 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["nativeBottomBarInset"] = *nativeBottomBarInset;
     }
     mobile["glassSeekFocus"] = m_glassSeekMotion.opacity;
+    if (!m_songPressAction.isEmpty()) {
+        m_songPressMotion.sample(time);
+        if (!modal.isEmpty() || !m_responsive.showsSongPage() || !frame["glassCase"].toBool() ||
+            (m_songPressMotion.finished() && m_songPressMotion.opacity == 0.)) {
+            m_songPressAction.clear();
+            m_songPressMotion = {};
+        } else {
+            mobile["pressedSongAction"] = m_songPressAction;
+            mobile["songPress"] = m_songPressMotion.opacity;
+        }
+    }
     mobile["viewerFrosted"] = frame["viewerState"].toObject()["surface"] == "frosted";
     mobile["lyricsMode"] = lyricsMode;
     mobile["commentsMode"] = commentsMode;
-    if (commentsMode) {
+    if (commentsMode || (m_commentsBlend.opacity > .001 &&
+                         CommentsController::trackKey(m_music->current) == commentsTrackKey)) {
         mobile["comments"] = m_music->comments.state();
     }
+    mobile["selectedSongCover"] = m_music->coverImage;
     mobile["selectedSongIsCurrent"] =
         PlaybackQueue::identity(m_music->current) == PlaybackQueue::identity(m_music->player.current);
     const auto selectedLiked = m_music->songLiked(m_music->current);
@@ -1437,9 +1564,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["lyricControls"] = m_lyricDisplay.controls();
         mobile["lyricTranslationVisible"] = m_lyricDisplay.showTranslation();
     }
-#ifdef RHINE_MUSICKIT
     mobile["lyricOffsetMs"] = m_music->player.lyrics.offsetMs;
-#endif
     mobile["lyricIndex"] = m_music->player.lyrics.index;
 #ifdef RHINE_MUSICKIT
     if (m_music->player.lyrics.document()["timing"] == "word") {
@@ -1451,14 +1576,61 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
 #endif
     mobile["lyricMessage"] = m_music->player.lyrics.message;
     if (m_music->isAppleMusic()) {
+        mobile["qualitySystemManaged"] = true;
         mobile["playerAudioVariant"] = m_music->player.state["audioVariant"];
     }
-    mobile["playerQuality"] = m_music->player.actualQuality;
-    mobile["playerCachedPlayback"] = m_music->player.cachedPlayback;
-    mobile["playerQueueCount"] = m_music->player.queue.size();
+    const auto &player = m_music->player;
+    if (player.loading || player.failed || player.trial) {
+        // 切歌或试听过程中可能暂留上一次的规格，此时不能把它标成当前音质。
+        mobile.remove("playerAudioVariant");
+        mobile["playerQualityStatus"] = player.failed    ? "音源不可用"
+                                        : player.loading ? "正在载入"
+                                                         : "试听片段";
+    } else {
+        mobile["playerQuality"] = player.actualQuality;
+        mobile["playerCachedPlayback"] = player.cachedPlayback;
+    }
+    if (modal == "player" || inlineQueue()) {
+        mobile["swipeToken"] = m_archiveSwipeToken;
+        mobile["swipeDistance"] = m_archiveSwipeDistance;
+    }
+    if (m_commentsBlend.opacity <= .5 && (inlineQueue() || m_queueBlend.opacity > .001)) {
+        const auto folder = m_music->directory;
+        const auto origin =
+            folder && m_music->directoryIsPlaybackSource() ? folder->item["title"].toString() : QString();
+        mobile["queueSourceName"] = origin.isEmpty() ? m_music->providerName() : origin;
+        // 只给选中的模式胶囊取色，歌词和队列继续共用原有的封面背景。
+        if (m_glassBackend == GlassBackend::Apple && !player.coverImage.isEmpty()) {
+            if (m_queueModeCover != player.coverImage) {
+                const auto image = m_host->image(player.coverImage);
+                if (!image.isNull()) {
+                    const auto sample = averageBand(image, .04, .62);
+                    const auto hue = sample.hslHueF();
+                    const auto saturation = sample.hslSaturationF();
+                    const auto ink = QColor::fromHslF(hue, std::min(.54f, saturation),
+                                                      std::clamp(sample.lightnessF() * .72f, .24f, .34f));
+                    const auto fill = QColor::fromHslF(hue, std::min(.46f, saturation * 1.15f), .765f);
+                    m_queueModeColors = {{"ink", colorArray(ink)}, {"fill", colorArray(fill)}};
+                    m_queueModeCover = player.coverImage;
+                }
+            }
+            if (m_queueModeCover == player.coverImage) {
+                mobile["queueModeColors"] = m_queueModeColors;
+            }
+        }
+        mobile["queueCanReorder"] = !player.queue.isLoading() && currentQueueIndex() == player.queue.index();
+    }
+    mobile["playerQueueCount"] = player.queue.size();
+    if (frame["mode"] == "detail" || lyricsMode || inlineQueue()) {
+        mobile["playerQueueIndex"] = currentQueueIndex();
+    }
     mobile["providerName"] = m_music->providerName();
     mobile["loggedIn"] = !m_music->uid.isEmpty();
     mobile["userName"] = m_music->nickname;
+    if (!savedDetailActive()) {
+        m_savedDetail.reset();
+    }
+    mobile["savedDetail"] = !m_savedDetail.expired();
     mobile["musicCollection"] = musicCollection;
     mobile["searchKind"] = m_music->searchKind;
     QJsonArray collectionLabels;
@@ -1476,8 +1648,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         std::any_of(m_music->lists[musicCollection].cbegin(), m_music->lists[musicCollection].cend(),
                     [](const QJsonValue &value) { return value.toObject()["kind"].toString() == "song"; });
     mobile["provider"] = m_music->provider;
+    mobile["appleLyricSource"] = m_music->player.lyrics.appleSource;
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
-    mobile["canCreatePlaylist"] = m_music->editable();
+    mobile["canCreatePlaylist"] = m_music->canCreatePlaylist();
     mobile["officialPlayback"] = PlatformFeatures::OfficialPlayback;
     mobile["detailBody"] = mobileBody();
     // 目录中的物理唱片会跨列排列，栏目始终使用最外层目录的来源。
@@ -1620,6 +1793,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             });
         }
         mobile["resultRows"] = entries;
+    } else if (modal == "saved" && m_responsive.savedOverview()) {
+        prepareSavedIndex(mobile);
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+        mobile["canImportPlaylists"] = m_music->provider == "apple";
+#endif
     } else if ((modal == "search" && !compactSearchOpen()) || modal == "saved") {
         QJsonArray entries;
         const int lane = modal == "search" ? 0 : musicCollection;
@@ -1663,13 +1841,18 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
     if (compactSearchOpen()) {
+        if (m_restoreBrowseOffset) {
+            m_responsive.setSearchOffset(m_browseGridOffset * m_responsive.unit());
+            m_restoreBrowseOffset = false;
+        }
         drawCompactSearch();
     }
     if (const auto scroll = m_responsive.settingsScroll()) {
         settingsScroll = *scroll;
     }
-    // 竖屏发现页的卡片延伸至右侧，保留内容滑动，不叠加轨道。
-    if (modal != "discover" && !compactSearchOpen() && !frame["viewer"].toBool()) {
+    // 发现和播放页内嵌列表保留滑动，右侧不在内容上叠加轨道。
+    if (!((inlineQueue() || commentsMode) && modal.isEmpty()) && modal != "discover" &&
+        !compactSearchOpen() && !frame["viewer"].toBool()) {
         const bool settings = compactSettingsOpen();
         const auto viewport = m_responsive.scrollViewport();
         const double unit = m_responsive.unit();
@@ -1682,13 +1865,17 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         }
     }
     QString pageKey = modal + ":" + frame["mode"].toString();
-    if (modal == "quality" && m_qualityFromSettings) {
+    if (modal == "saved" && m_responsive.savedOverview()) {
+        pageKey = "mine";
+    } else if (modal.isEmpty() && mobile["savedDetail"].toBool()) {
+        pageKey = "mine-detail";
+    } else if (modal == "quality" && m_qualityFromSettings) {
         // 从设置页进入音质页时复用设置子页横向转场，避免触发全屏纵移过渡。
         pageKey = "quality-settings:" + frame["mode"].toString();
-    } else if (commentsMode && modal.isEmpty()) {
+    } else if (commentsMode && modal.isEmpty() && !m_responsive.showsSongPage()) {
         pageKey = "comments";
     } else if (modal.isEmpty() && frame["mode"] == "detail") {
-        // 歌曲详情与歌词是同一个播放器页面的两种模式；
+        // 歌曲详情、歌词、队列与评论共享同一个播放器页面。
         // 切歌只更新内容，不触发整页换页动画。
         const bool playerPage = m_music->current.value("kind").toString() == "song";
         pageKey += ":" + (playerPage ? QStringLiteral("player") : m_music->current["key"].toString());
@@ -1702,6 +1889,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     auto scenePage = ScenePage::Other;
     if (m_responsive.showsSongPage()) {
         scenePage = ScenePage::Song;
+    } else if (modal.isEmpty() && frame["mode"] == "detail" &&
+               MusicData::isTrackCollection(m_music->current["kind"].toString()) &&
+               !frame["viewer"].toBool() && !commentsMode && !lyricsMode) {
+        scenePage = ScenePage::Collection;
     } else if (frame["mode"] == "archive" && !frame["viewer"].toBool() && modal.isEmpty() && !lyricsMode &&
                !commentsMode) {
         scenePage = ScenePage::Archive;
@@ -1984,7 +2175,7 @@ void NativeHud::empty(double width) {
                      ? QStringLiteral("archive:retry-playlist") : QString();
     } else if (music.directory) {
         title = music.libraryName();
-        label = "查看歌单详情 →";
+        label = music.directory->item["kind"] == "album" ? "查看专辑详情 →" : "查看歌单详情 →";
         action = "music:directory-info";
     } else if (music.selectedLane > 0) {
         title = music.sourceLoading() ? QStringLiteral("正在同步音乐资料…") : music.libraryName();

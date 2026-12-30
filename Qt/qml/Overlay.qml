@@ -48,6 +48,11 @@ Item {
     readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
     readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
+    readonly property bool playlistForm: rhine.state.modal === "playlist-form"
+    readonly property bool playlistPage: compactLayout && playlistForm
+    // 旋转时两个布局交接草稿，只在退出这次编辑后清空。
+    property var playlistDraft: null
+    onPlaylistFormChanged: if (!playlistForm) playlistDraft = null
     readonly property bool phoneLogin: rhine.state.phoneLogin === true
     readonly property bool guideVisible: rhine.state.onboarding?.visible === true
     readonly property bool importPageVisible: rhine.state.playlistImportVisible === true
@@ -61,6 +66,10 @@ Item {
 
     // 原 Main.qml 直接引用组件内部的 id，拆层后改为函数调用，效果等价。
     function focusInputLayer() {
+        if (playlistLoader.item && playlistPage) {
+            playlistLoader.item.forceActiveFocus();
+            return;
+        }
         if (guideLoader.item && overlay.guideVisible) {
             guideLoader.item.forceActiveFocus();
             return;
@@ -73,6 +82,10 @@ Item {
     }
     // 离屏窗口失去焦点后按当前面板恢复，不能把输入框焦点一律交回快捷键层。
     function restoreInputFocus() {
+        if (playlistPage) {
+            focusInputLayer();
+            return;
+        }
         if (guideLoader.item && overlay.guideVisible) {
             guideLoader.item.forceActiveFocus();
             return;
@@ -388,7 +401,7 @@ Item {
                 }
                 Loader {
                     anchors.fill: parent
-                    active: hitItem.modelData.toolbar === true
+                    active: hitItem.modelData.toolbar === true || hitItem.modelData.action.startsWith("browse:")
                     sourceComponent: Rectangle {
                         radius: rhine.state.glassCase === true ? height / 2 : 9
                         color: rhine.state.dark ? "#ffffff" : "#131c18"
@@ -403,6 +416,16 @@ Item {
                     id: hitMouse
                     property string pressedAction: ""
                     property string pressedLabel: ""
+                    readonly property bool glassPressed: overlay.ios && overlay.compactLayout &&
+                        rhine.state.glassCase === true && pressed && containsMouse &&
+                        pressedAction === modelData.action && pressedAction !== "mobile:menu-close"
+                    onGlassPressedChanged: rhine.setCompactGlassPress(
+                        glassPressed ? hitItem.area : Qt.rect(0, 0, 0, 0),
+                        glassPressed && !rhine.state.compactMenu ? pressedAction : "")
+                    Component.onDestruction: {
+                        if (glassPressed)
+                            rhine.setCompactGlassPress(Qt.rect(0, 0, 0, 0), "");
+                    }
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true
@@ -423,7 +446,10 @@ Item {
                     onPressed: {
                         pressedAction = modelData.action;
                         pressedLabel = modelData.label ?? "";
-                        if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
+                        if (modelData.action.startsWith("browse:")) {
+                            inputLayer.forceActiveFocus();
+                            Qt.inputMethod.hide();
+                        } else if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
                             modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
                         } else {
@@ -456,7 +482,7 @@ Item {
         }
     }
     TouchInput {
-        enabled: !overlay.guideVisible
+        enabled: !overlay.guideVisible && !overlay.playlistPage
         stage: overlay
         backend: rhine
     }
@@ -529,14 +555,14 @@ Item {
     // 验证码只在输入组件和单次登录请求中短暂存在，提交后立即清空。
     Item {
         id: formFields
-        visible: rhine.state.modal === "playlist-form" || overlay.phoneLogin
+        visible: (overlay.playlistForm && !overlay.compactLayout) || overlay.phoneLogin
         x: (rhine.state.inputX || 0) * overlay.stageScale
         y: (rhine.state.modalOffset || 0) * overlay.stageScale
         width: (rhine.state.inputWidth || 0) * overlay.stageScale
         height: overlay.height
         opacity: rhine.state.modalOpacity || 0
         onVisibleChanged: {
-            accountField.text = "";
+            accountField.text = visible && overlay.playlistForm ? (overlay.playlistDraft ?? "") : "";
             captchaField.text = "";
             if (visible) {
                 accountField.forceActiveFocus();
@@ -582,6 +608,7 @@ Item {
         TextInput {
             id: accountField
             objectName: "accountField"
+            onTextEdited: if (overlay.playlistForm) overlay.playlistDraft = text
             visible: formFields.accountVisible
             anchors.fill: accountBackground
             leftPadding: 14 * overlay.stageScale
@@ -595,7 +622,11 @@ Item {
             }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
             cursorVisible: activeFocus
-            maximumLength: rhine.state.modal === "login" ? 11 : 100
+            // maximumLength 按 UTF-16 单元截断。歌单保留完整草稿，由 playlistForm 按码点校验。
+            Binding on maximumLength {
+                when: rhine.state.modal === "login"
+                value: 11
+            }
             readOnly: rhine.state.modal === "login" && rhine.state.loginBusy
             inputMethodHints: rhine.state.modal === "login" ? Qt.ImhDigitsOnly : Qt.ImhNone
             Accessible.name: rhine.state.modal === "playlist-form" ? "歌单名称" : "手机号码"
@@ -715,8 +746,13 @@ Item {
             property var region: rhine.state[modelData]
             readonly property bool glassSeek: modelData === "seek" && rhine.state.glassPlayer === true
             readonly property bool showGlassSeekFocus: glassSeek && enabled && (containsMouse || pressed)
+            // iOS 提供当前这次播放的序号。即使下一行是同一首歌，也不能沿用上一次拖动。
+            readonly property var seekGeneration: modelData === "seek" ? rhine.state.seekGeneration : undefined
+            readonly property bool deferSeek: seekGeneration !== undefined
+            property bool previewing: false
             visible: !!region
-            enabled: visible && !rhine.state.closing
+            enabled: visible && !rhine.state.closing && (!deferSeek || Qt.application.state === Qt.ApplicationActive)
+            preventStealing: deferSeek
             hoverEnabled: glassSeek
             x: region ? region.x * overlay.stageScale : 0
             // 播放栏固定在窗口下沿，不随弹窗入场偏移。
@@ -729,11 +765,32 @@ Item {
                     rhine.setGlassSeekExpanded(showGlassSeekFocus);
                 }
             }
+            function updatePosition(x) {
+                if (previewing && width > 0)
+                    rhine.previewSeek(Math.max(0, Math.min(1, x / width)));
+                else if (!deferSeek)
+                    rhine.adjustPlayer(modelData, x, width);
+            }
+            function cancelPreview() {
+                if (previewing) {
+                    previewing = false;
+                    rhine.previewSeek(-1);
+                }
+            }
+            onSeekGenerationChanged: cancelPreview()
+            onEnabledChanged: if (!enabled) cancelPreview()
+            onCanceled: cancelPreview()
             onPressed: function (mouse) {
-                rhine.adjustPlayer(modelData, mouse.x, width);
+                previewing = deferSeek;
+                updatePosition(mouse.x);
             }
             onPositionChanged: function (mouse) {
-                if (pressed) {
+                if (pressed)
+                    updatePosition(mouse.x);
+            }
+            onReleased: function (mouse) {
+                if (previewing) {
+                    cancelPreview();
                     rhine.adjustPlayer(modelData, mouse.x, width);
                 }
             }
@@ -769,6 +826,19 @@ Item {
         TextInput {
             id: searchInput
             objectName: "musicSearchInput"
+            readonly property string compactQuery: rhine.state.compactAggregateSearch ? (rhine.state.query || "") : ""
+            onCompactQueryChanged: {
+                if (visible && rhine.state.compactAggregateSearch && !inputMethodComposing && text !== compactQuery)
+                    text = compactQuery;
+            }
+            TapHandler {
+                enabled: rhine.state.compactAggregateSearch === true
+                onTapped: {
+                    searchInput.forceActiveFocus();
+                    rhine.action("browse:edit");
+                    Qt.inputMethod.show();
+                }
+            }
             readonly property bool playlistSearch: rhine.state.playlistSearchActive === true
             readonly property bool playlistPageSearch: rhine.state.playlistSearchScoped === true
             readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
@@ -788,10 +858,10 @@ Item {
             }
             readonly property string searchPlaceholder: {
                 if (playlistPageSearch) {
-                    return "搜索当前歌单中的歌曲、歌手或专辑";
+                    return "搜索当前列表中的歌曲、歌手或专辑";
                 }
                 if (playlistSearch) {
-                    return "搜索当前歌单内的歌曲";
+                    return "搜索曲目";
                 }
                 if (!overlay.compactLayout && rhine.state.modal === "saved") {
                     return "在当前列表中搜索名称、歌手或编号";
@@ -814,8 +884,11 @@ Item {
                 return rhine.state.dark ? "#ebebeb" : "#141613";
             }
             verticalAlignment: TextInput.AlignVCenter
-            leftPadding: overlay.compactLayout ? 0 : (playlistSearch ? 14 : 18) * overlay.stageScale
-            rightPadding: 14 * overlay.stageScale
+            // 整个竖屏搜索框接收点击，文字给放大镜留出空间。
+            readonly property real browseUnit: rhine.state.compactAggregateSearch
+                ? rhine.state.compactUnit * overlay.stageScale : 0
+            leftPadding: overlay.compactLayout ? 38 * browseUnit : (playlistSearch ? 14 : 18) * overlay.stageScale
+            rightPadding: 14 * overlay.stageScale + 11 * browseUnit
             renderType: Text.NativeRendering
             visible: searchSessionActive && (!overlay.compactLayout || rhine.state.compactInputVisible === true)
                 && width > 0 && height > 0
@@ -898,6 +971,9 @@ Item {
             Keys.onEscapePressed: {
                 if (playlistSearch) {
                     rhine.action("music:playlist-search-close");
+                } else if (rhine.state.compactAggregateSearch && (rhine.state.searchBrowseEditing || text.length)) {
+                    rhine.action("browse:cancel");
+                    Qt.inputMethod.hide();
                 } else {
                     rhine.action("close-modal");
                 }
@@ -950,8 +1026,10 @@ Item {
                 anchors.fill: parent
                 visible: !searchInput.playlistSearch && searchInput.text.length === 0 && !searchInput.preeditText
                 text: searchInput.searchPlaceholder
+                elide: Text.ElideRight
                 font: searchInput.font
                 leftPadding: searchInput.leftPadding
+                rightPadding: 11 * searchInput.browseUnit
                 verticalAlignment: Text.AlignVCenter
                 color: {
                     if (rhine.state.glassCase === true) {
@@ -1080,6 +1158,36 @@ Item {
             Keys.onReturnPressed: function (event) { submitSearch(event) }
             Keys.onEnterPressed: function (event) { submitSearch(event) }
             Keys.onEscapePressed: rhine.key("Escape", false)
+        }
+    }
+
+    Loader {
+        id: playlistLoader
+        anchors.fill: parent
+        z: 996
+        active: overlay.playlistPage
+        focus: active
+        readonly property var glassButtons: item ? item.glassButtons : []
+        onGlassButtonsChanged: rhine.setPlaylistNameBar(glassButtons)
+        onLoaded: item.start(overlay.playlistDraft ?? item.originalName)
+        onActiveChanged: {
+            if (!active && !overlay.playlistForm)
+                Qt.callLater(overlay.focusInputLayer)
+        }
+        sourceComponent: PlaylistNamePage {
+            rename: rhine.state.formKind === "rename"
+            originalName: rhine.state.formOriginalName ?? ""
+            fontName: rhineFontFamily
+            nativeGlass: glass && rhine.state.formNativeGlass === true
+            maximum: rhine.state.formMaximum ?? 100
+            busy: rhine.state.formBusy === true
+            errorMessage: rhine.state.formError ?? ""
+            dark: rhine.state.dark === true
+            glass: rhine.state.glassCase === true
+            textScale: rhine.state.interfaceScale || overlay.textScale
+            onEdited: name => overlay.playlistDraft = name
+            onSubmitted: name => rhine.submitForm(name, "")
+            onCancelled: rhine.action("close-modal")
         }
     }
 

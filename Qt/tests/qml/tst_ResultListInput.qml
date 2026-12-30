@@ -1,3 +1,4 @@
+// @rhine-test qt_result_list_input_regression ui.results.route_input | 结果列表输入事件分发
 import QtQuick
 import QtTest
 import "../../qml"

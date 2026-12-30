@@ -21,6 +21,7 @@ export default [
             'MusicBridge/core/**/*.cjs',
             'MusicBridge/plugins/sdk/**/*.mjs',
             'scripts/*.{cjs,mjs}',
+            'scripts/testing/**/*.cjs',
             'eslint.config.mjs',
         ],
         languageOptions: {

@@ -331,11 +331,17 @@ final class Playback {
         let originalID = trackID
         let mode = update.mode
         let wrap = mode == "all" || mode == "shuffle"
-        let ordered = QueueTrack.upcoming(update.tracks, from: installed.first?.trackID ?? originalID, wrap: wrap)
+        let ordered = QueueTrack.upcoming(update.tracks, from: installed.first?.trackID ?? originalID,
+                                          wrap: wrap, currentIndex: index)
         let tail = QueueTrack.appendableTail(ordered, installed: installed.map { $0.trackID }, currentIndex: index)
         let replacement = tail == nil
         let target = replacement ? QueueTrack.upcoming(update.tracks, from: originalID, wrap: wrap) : ordered
+        guard !target.isEmpty else { return }
         let batch = tail ?? Array(target.dropFirst().prefix(QueueTrack.lookahead))
+        if !replacement {
+            // 补页或移除历史歌曲也可能改变行号，即便无需写入新条目。
+            progress.mapQueueRows(target)
+        }
         applyRepeat(mode, complete: !replacement && installed.count == target.count)
         if !replacement && batch.isEmpty { return }
         lookup = Task {
@@ -364,6 +370,7 @@ final class Playback {
                 let appended = entries.map { $0.track }
                 installed.append(contentsOf: appended)
                 progress.append(appended)
+                progress.mapQueueRows(target)
                 syncEntry()
                 applyRepeat(mode, complete: installed.count == target.count)
                 return
@@ -372,6 +379,7 @@ final class Playback {
                 queuedUpdate = update
                 return
             }
+            progress.mapQueueRows(target)
             applyRepeat(mode, complete: installed.count == target.count)
         }
     }
@@ -483,7 +491,9 @@ final class Playback {
             }
         }
         var result: Object = [
-            "musicKitTrack": trackID, "requested": requested, "playing": status == .playing,
+            "musicKitTrack": trackID, "musicKitAdvance": progress.advances,
+            "musicKitQueueIndex": progress.currentQueueRow ?? -1,
+            "requested": requested, "playing": status == .playing,
             "buffering": preparing || status == .interrupted,
             "seekable": !preparing && duration > 0, "ended": progress.ended,
             "position": Int(position * 1000),

@@ -1,3 +1,4 @@
+// @rhine-test qt_onboarding_regression ui.onboarding.navigate_steps | 首次引导页面切换
 import QtQuick
 import QtTest
 import "../../qml"

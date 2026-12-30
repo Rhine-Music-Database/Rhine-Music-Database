@@ -4,6 +4,11 @@
 #include <QStringList>
 
 namespace MusicData {
+// 歌单和专辑共用曲目详情及本机排序。写入权限由来源单独判断。
+inline bool isTrackCollection(const QString &kind) {
+    return kind == "playlist" || kind == "album";
+}
+
 QJsonObject item(QString kind, QString id, QString title = "正在读取…", QString artist = "",
                  QString provider = {});
 QJsonObject parse(const QJsonObject &raw, const QString &kind);

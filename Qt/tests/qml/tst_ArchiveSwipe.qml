@@ -1,3 +1,4 @@
+// @rhine-test qt_archive_swipe_regression ui.archive.swipe_records | 档案唱片滑动手势
 import QtQuick
 import QtTest
 import "../../qml"

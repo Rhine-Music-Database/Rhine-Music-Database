@@ -71,10 +71,9 @@ stdenv.mkDerivation {
     export FONTCONFIG_FILE=${fontconfig.out}/etc/fonts/fonts.conf
     export QT_PLUGIN_PATH="${qt6.qtbase}/${qt6.qtbase.qtPluginPrefix}:${qt6.qtmultimedia}/${qt6.qtbase.qtPluginPrefix}"
     export QML2_IMPORT_PATH="${qt6.qtdeclarative}/${qt6.qtbase.qtQmlPrefix}:${qt6.qtmultimedia}/${qt6.qtbase.qtQmlPrefix}"
-    ctest --output-on-failure --timeout 120 \
-      -R '^qt_(offline|playback_queue_regression)$'
+    ctest --output-on-failure --no-tests=error --no-label-summary --timeout 180
     node ../scripts/check-packaged-core.cjs ../output/native-resources/MusicBridge
-    node ../Qt/tests/local-lyrics.cjs ../output/native-resources/MusicBridge
+    node ../Qt/tests/local-lyrics.bridge.cjs ../output/native-resources/MusicBridge
     runHook postCheck
   '';
 

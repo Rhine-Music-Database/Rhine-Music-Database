@@ -1420,14 +1420,13 @@ int main(int argc, char **argv) {
     if (!check(cache && cache->isEnabled(), "isolated playback cache available")) {
         return 1;
     }
-    const auto put = [&](const QString &provider, const QString &id, const QString &quality, int bitrate,
-                         bool alternative = false) -> QString {
+    const auto put = [&](const QString &provider, const QString &id, const QString &quality,
+                         int bitrate) -> QString {
         AudioCacheMeta meta;
         meta.provider = provider;
         meta.trackId = id;
         meta.quality = quality;
         meta.bitrate = bitrate;
-        meta.alternative = alternative;
         const auto path = cache->allocateStagingPath(QUuid::createUuid().toString(QUuid::Id128));
         if (!QFile::copy(wave, path)) {
             return {};
@@ -1480,7 +1479,7 @@ int main(int argc, char **argv) {
                QFile::exists(expected) != clear;
     };
     if (!check(!player.trial &&
-                   PlaybackSourcePolicy::allowsMediaEndpoint(QUrl(audio["url"].toString()), false,
+                   PlaybackSourcePolicy::allowsMediaEndpoint(QUrl(audio["url"].toString()),
                                                              registry.mediaPolicy("netease")) &&
                    cachedAnalysis(original),
                "use actual NetEase quality without a lookup")) {
@@ -1505,20 +1504,19 @@ int main(int argc, char **argv) {
         return 1;
     }
     room.selectModel(previousModel);
-    cache->removeKeys({AudioCacheStore::makeKey("netease", "123", "standard", false)});
+    cache->removeKeys({AudioCacheStore::makeKey("netease", "123", "standard")});
     if (!check(cachedAnalysis(best, true),
                "pin best available recording until cancelled during cache clear")) {
         return 1;
     }
     room.close();
-    // A different provider with the same track ID must not reuse a foreign or alternative recording.
+    // 不同平台的同 ID 曲目不能复用缓存。
     host.setProvider("fixture");
     api.provider = "fixture";
     player.current["provider"] = "fixture";
     room.open();
     const auto nextRecording = put("fixture", "456", "standard", 512000);
-    if (!check(!nextRecording.isEmpty() && !put("netease", "123", "standard", 512000).isEmpty() &&
-                   !put("fixture", "123", "standard", 512000, true).isEmpty(),
+    if (!check(!nextRecording.isEmpty() && !put("netease", "123", "standard", 512000).isEmpty(),
                "seed nonmatching cache entries")) {
         return 1;
     }
