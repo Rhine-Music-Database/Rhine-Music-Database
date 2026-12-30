@@ -1401,6 +1401,10 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
             run('codesign', ['--force', '--sign', '-', path.join(app, 'Contents/MacOS/sentry-crash')]);
         }
         // 先封装 helper 的资源签名，再签外层应用，避免沿用链接器留下的裸可执行文件签名。
+        const musicHost = path.join(app, 'Contents/Helpers/RhineMusicWebHost.app');
+        if (fs.existsSync(musicHost)) {
+            run('codesign', ['--force', '--sign', '-', musicHost]);
+        }
         run('codesign', [
             '--force',
             '--sign',

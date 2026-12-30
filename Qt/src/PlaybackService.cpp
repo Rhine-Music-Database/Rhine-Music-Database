@@ -1,5 +1,8 @@
 #include <QtGlobal>
 #include "PlaybackService.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #if RHINE_REHEARSAL
 #include "PlaybackSourcePolicy.h"
 #include "RehearsalFiles.h"
@@ -153,6 +156,14 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         if (key == QLatin1String(RhineSentry::ConsentKey) &&
             value == QLatin1String(RhineSentry::DisabledPreference)) {
             RhineSentry::revoke();
+        }
+    });
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 服务可以在没有任何界面连接时收到 Apple 撤权事件。
+    connect(&m_host, &Host::webAuthorizationRevoked, this, [this] {
+        if (m_api.provider == WebMusic::Id) {
+            clearWebPlayback();
         }
     });
 #endif
@@ -801,8 +812,16 @@ QJsonObject PlaybackService::hostCommand(const QString &method, const QJsonObjec
         m_host.reloadPlugins();
         result = m_host.pluginCatalog();
     } else if (method == "logout") {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (m_api.provider == WebMusic::Id) {
+            clearWebPlayback();
+        } else {
+#endif
         m_player.stop();
         m_player.clearHistory();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        }
+#endif
         m_host.logout();
     } else if (method == "setProvider") {
         const auto provider = arguments["provider"].toString();
@@ -954,6 +973,16 @@ void PlaybackService::restoreSession() {
     }
 }
 
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+void PlaybackService::clearWebPlayback() {
+    m_selectedTrack = {};
+    m_previousTrackIdentity.clear();
+    m_player.stop();
+    m_player.clearWebHistory();
+    saveSession();
+}
+
+#endif
 void PlaybackService::saveSession(bool includePlaybackState) {
     if (m_host.offline) {
         return;

@@ -1,4 +1,7 @@
 #include "CommentsController.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "LyricsController.h"
 #include "ProviderRegistry.h"
 #include <QDateTime>
@@ -285,6 +288,12 @@ void CommentsController::load(const QJsonObject &track, bool retry, const QStrin
 #ifdef RHINE_MUSICKIT
     sourceName = QStringLiteral("网易云音乐");
 #else
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (commentProvider == WebMusic::Id) {
+        m_webRefreshGeneration = retry ? m_generation : 0;
+        sourceName = QStringLiteral("网易云音乐");
+    } else
+#endif
     sourceName = ProviderRegistry::instance().name(commentProvider);
 #endif
     m_api.provider = commentProvider;
@@ -436,7 +445,11 @@ void CommentsController::fetchPage(quint64 generation, bool first) {
             }
             applyPage(reply.value.toObject(), first);
         },
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        valid(generation), first && m_commentProvider == WebMusic::Id && generation == m_webRefreshGeneration);
+#else
         valid(generation));
+#endif
 }
 
 void CommentsController::applyPage(const QJsonObject &body, bool first) {

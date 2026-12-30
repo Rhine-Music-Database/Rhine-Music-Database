@@ -1,4 +1,7 @@
 #include "MusicPlayer.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #if RHINE_REHEARSAL
 #include "RehearsalFiles.h"
 #endif
@@ -670,6 +673,12 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         }
         lyrics.load(current);
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_api->provider == WebMusic::Id || track["provider"] == WebMusic::Id) {
+        prepareWebMusic(track, generation, reload);
+        return;
+    }
+#endif
 #if RHINE_REHEARSAL
     // 必须早于本地原文件、在线缓存命中和网络取址，避免切歌或重试时漏播原声。
     if (continuousMix != "off") {
@@ -1023,6 +1032,11 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryA
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
 /** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
 void MusicPlayer::prepareAppleTransition() {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_api->provider == WebMusic::Id) {
+        return;
+    }
+#endif
 #if RHINE_REHEARSAL
     if (continuousMix != "off") {
         return;
@@ -1222,8 +1236,13 @@ void MusicPlayer::commitAppleTransition() {
 }
 #endif
 
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
 bool MusicPlayer::animatingWords() const {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (current["provider"] != WebMusic::Id || !m_lyricSampleAge.isValid() || m_lyricSampleAge.hasExpired(1250)) {
+        return false;
+    }
+#endif
     return lyrics.document()["timing"] == "word" && !loading && !failed && state["playing"].toBool() &&
            !state["buffering"].toBool() && m_lyricSampleAge.isValid();
 }
@@ -1261,6 +1280,12 @@ void MusicPlayer::tick(double time, bool force) {
 
 void MusicPlayer::applyMediaState(const QJsonObject &update) {
     const auto previous = state;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (current.value("provider") == WebMusic::Id && (update["position"] != previous["position"] ||
+        update["playing"] != previous["playing"] || update["buffering"] != previous["buffering"])) {
+        m_lyricSampleAge.start();
+    }
+#endif
 #ifdef RHINE_MUSICKIT
     m_lyricSampleAge.start();
     const auto nativeID = update["musicKitTrack"].toString();
@@ -1390,6 +1415,16 @@ void MusicPlayer::setPaused(bool paused, bool manual, bool toggleIntent) {
     if (!current.isEmpty()) {
         RhineSentry::playbackAction(paused ? RhineSentry::PlaybackAction::Pause
                                            : RhineSentry::PlaybackAction::Resume);
+    }
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 曲目结束后 JS 已销毁当前播放项，不能再对旧队列发 pause/resume。
+    if (!loading && m_api->provider == WebMusic::Id && current.value("provider") == WebMusic::Id &&
+        state.value("finished").toBool()) {
+        if (!paused) {
+            play(current, std::nullopt, queue.index());
+        }
+        return;
     }
 #endif
     if (paused && loading && !m_resumePosition) {
@@ -1650,6 +1685,21 @@ void MusicPlayer::setPauseAfterCurrentTrack(bool enabled) {
     emit changed();
 }
 
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+void MusicPlayer::clearWebHistory() {
+    QJsonArray retained;
+    for (const auto &entry : history) {
+        if (entry.toObject()["provider"] != WebMusic::Id) {
+            retained.append(entry);
+        }
+    }
+    history = retained;
+    m_host->setPreference("play-history",
+                          QString::fromUtf8(QJsonDocument(history).toJson(QJsonDocument::Compact)));
+    emit changed();
+}
+
+#endif
 void MusicPlayer::clearHistory() {
     if (remoteCommand("clearHistory")) {
         return;
@@ -1760,6 +1810,16 @@ void MusicPlayer::applyPlaybackSnapshot() {
     continuousMix = snapshot["continuousMix"].toString("off");
     mixTicket = quint64(snapshot["mixTicket"].toInteger());
     mixManifest = snapshot["mixManifest"].toString();
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 只有播放位置及运行状态发生变化时才更新时间基准。歌词、账号等快照不能重置动画。
+    if (current.value("provider") == WebMusic::Id) {
+        const auto sample = snapshot["state"].toObject();
+        if (current["id"] != previousTrack["id"] || sample["position"] != state["position"] ||
+            sample["playing"] != state["playing"] || sample["buffering"] != state["buffering"]) {
+            m_lyricSampleAge.start();
+        }
+    }
 #endif
     state = snapshot["state"].toObject();
     setLoading(snapshot["loading"].toBool());

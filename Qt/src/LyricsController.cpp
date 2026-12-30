@@ -1,4 +1,7 @@
 #include "LyricsController.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #ifdef RHINE_MUSICKIT
 #include "AppleMusic.h"
 #endif
@@ -138,6 +141,11 @@ void LyricsController::rebuildProviders() {
     m_apis.clear();
     const auto &registry = ProviderRegistry::instance();
     for (const auto &id : registry.ids()) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (id == WebMusic::Id) {
+            continue;
+        }
+#endif
         if (id == "local" || !registry.capability(id, "lyrics", false)) {
             continue;
         }
@@ -265,6 +273,9 @@ void LyricsController::clearCache(StorageCoordinator::Completion done) {
     m_host->appleResponses.clear();
     AppleMusic::control("clearLyricMatches", 0);
 #endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    m_host->clearWebSongInfo();
+#endif
     ++m_cacheGeneration;
     const auto entries = m_cache.size();
     m_cache = {};
@@ -353,6 +364,9 @@ void LyricsController::loadCandidateCover(const Pending &pending, const QJsonObj
 /** 仅正式 MusicKit 路径提供在线歌词来源，离线测试模式不发起第三方查询。 */
 const QList<QPair<QString, QString>> &LyricsController::appleSources() {
     static const QList<QPair<QString, QString>> sources{
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        {"auto", "自动"}, {"netease", "网络来源"}, {"amll", "AMLL"}, {"lrclib", "LRCLIB"}
+#endif
 #if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
         {"auto", "自动"}, {"netease", "网络来源"}, {"amll", "AMLL"}, {"lrclib", "LRCLIB"}
 #endif
@@ -361,7 +375,11 @@ const QList<QPair<QString, QString>> &LyricsController::appleSources() {
 }
 
 bool LyricsController::canSelectSource(const QString &provider) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    return provider == "local" || provider == "siren" || provider == WebMusic::Id;
+#else
     return provider == "local" || provider == "siren" || (provider == "apple" && !appleSources().isEmpty());
+#endif
 }
 
 void LyricsController::selectLocalSource(const QJsonObject &track, const QString &source) {
@@ -373,7 +391,11 @@ void LyricsController::selectLocalSource(const QJsonObject &track, const QString
     if (trackId.isEmpty()) {
         return;
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+#else
     if (provider == "apple") {
+#endif
         const auto &sources = appleSources();
         if (std::none_of(sources.begin(), sources.end(), [&](const auto &entry) { return entry.first == source; })) {
             return;
@@ -424,6 +446,12 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
     offsetMs = offset;
     currentKey = key;
     positionMs = position;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (track["provider"] == WebMusic::Id) {
+        loadWebSong(track, retry);
+        return;
+    }
+#endif
 #ifdef RHINE_MUSICKIT
     // No plugin search, legacy selection cache or other provider fallback for Apple Music.
     if (track["provider"] != "apple" || track["kind"] != "song") {
@@ -1069,6 +1097,9 @@ QJsonObject LyricsController::playbackSnapshot() const {
             {"offsetMs", offsetMs},
             {"positionMs", positionMs},
             {"globalOffsetMs", m_globalOffsetMs},
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            {"webLyricSource", appleSource},
+#endif
             {"localSource", localSource},
             {"sirenSource", sirenSource}};
 }
@@ -1082,6 +1113,9 @@ void LyricsController::applyPlaybackSnapshot(const QJsonObject &snapshot) {
     offsetMs = snapshot["offsetMs"].toDouble();
     positionMs = snapshot["positionMs"].toDouble();
     m_globalOffsetMs = snapshot["globalOffsetMs"].toDouble();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    appleSource = snapshot["webLyricSource"].toString("auto");
+#endif
     localSource = snapshot["localSource"].toString("auto");
     sirenSource = snapshot["sirenSource"].toString(
         hasNeteaseLyrics() ? QStringLiteral("netease") : QStringLiteral("siren"));

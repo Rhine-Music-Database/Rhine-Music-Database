@@ -1,4 +1,7 @@
 #include "SettingsSchema.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusicSettings.h"
+#endif
 #include "PlaybackCapabilities.h"
 #include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
@@ -1520,6 +1523,9 @@ const QVector<SettingDescriptor> &descriptors() {
                  .titleZh = project.label,
                  .actionLabel = project.label});
         }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        appendWebMusicSettings(list, onOffChoices());
+#endif
         return list;
     }();
     return values;
@@ -1826,6 +1832,13 @@ QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext 
 }
 
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (context.music && context.music->isAppleMusic() &&
+        (descriptor.id.startsWith("dsp-") || descriptor.id == "audio-exclusive" ||
+         descriptor.id == "apple-smart-transition" || descriptor.id == "official-player")) {
+        return false;
+    }
+#endif
     return descriptor.visible ? descriptor.visible(context) : true;
 }
 

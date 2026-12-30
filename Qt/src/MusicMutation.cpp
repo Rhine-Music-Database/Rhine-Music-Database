@@ -1,4 +1,7 @@
 #include "MusicLibrary.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "MusicData.h"
 #include "ProviderRegistry.h"
 #include <QDateTime>
@@ -186,6 +189,11 @@ bool MusicLibrary::canEditPlaylist(const QJsonObject &value) const {
 
 /** 按当前账号与选中条目读取三态收藏信息。 */
 void MusicLibrary::loadSubscriptionStatus(const QJsonObject &value) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id && WebMusic::favoriteId(value).toString().isEmpty()) {
+        return;
+    }
+#endif
     const auto kind = value["kind"].toString();
     const auto operations = ProviderRegistry::instance().descriptor(provider)["operations"].toObject();
     if (!operations["subscriptionStatus"].toBool() || uid.isEmpty() || value["virtual"].toBool() ||
@@ -197,7 +205,11 @@ void MusicLibrary::loadSubscriptionStatus(const QJsonObject &value) {
     const auto accountAlive = valid(m_accountGeneration, &m_accountGeneration);
     const auto selectionAlive = valid(token, &m_subscriptionGeneration);
     api.call(
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        "subscriptionStatus", {kind, provider == WebMusic::Id ? WebMusic::favoriteId(value) : value["id"]},
+#else
         "subscriptionStatus", {kind, value["id"]},
+#endif
         [this, key](MusicReply result) {
             if (current["key"] != key) {
                 return;
@@ -381,7 +393,12 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
         }
         return;
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    m_syncingFavoriteId =
+        (provider == "apple" || isAppleMusic()) && route == "/like" ? values["id"].toString() : QString{};
+#else
     m_syncingFavoriteId = provider == "apple" && route == "/like" ? values["id"].toString() : QString{};
+#endif
     writeLoading = true;
     ++m_playbackLikeGeneration;
     m_playbackLikeContext.clear();
@@ -565,7 +582,12 @@ void MusicLibrary::removeArchiveTrack(const QJsonObject &song) {
     }
 
     // 只暂存受影响的行和分页信息。写入期间可切换目录或排序。
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    const bool appleFavorites = provider == "apple" || isAppleMusic();
+    const bool generated = favorite && (!folder || folder->item["virtual"].toBool()) && !appleFavorites;
+#else
     const bool generated = favorite && (!folder || folder->item["virtual"].toBool()) && provider != "apple";
+#endif
     const int row = folder ? MusicData::indexOfId(folder->songs, id) : -1;
     const int pos = folder ? MusicData::indexOf(folder->ids, id) : -1;
     // 写入接口只能定位歌曲 ID，不能指定歌单中的第几次出现。
@@ -574,7 +596,11 @@ void MusicLibrary::removeArchiveTrack(const QJsonObject &song) {
                        return track.toObject()["id"] == id;
                    }) > 1)) {
         status = QStringLiteral("歌单中有多首相同歌曲，无法单独移除");
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (appleFavorites && favorite) emit favoriteAnnouncement(status);
+#else
         if (provider == "apple" && favorite) emit favoriteAnnouncement(status);
+#endif
         else emit favoriteFeedback(status);
         return;
     }
@@ -582,7 +608,11 @@ void MusicLibrary::removeArchiveTrack(const QJsonObject &song) {
     const bool consumed = folder && pos >= 0 && pos < folder->cursor;
     const auto count = folder ? folder->item.value("trackCount") : QJsonValue{};
     // 喜爱歌曲的同步指示器留在原行，其他来源继续先移除再校验。
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    const bool waitForFavorite = favorite && appleFavorites;
+#else
     const bool waitForFavorite = favorite && provider == "apple";
+#endif
     const auto eraseRow = [this, folder, pid, id] {
         if (!folder || folder->item["id"] != pid) return;
         const int row = MusicData::indexOfId(folder->songs, id);
@@ -849,9 +879,19 @@ void MusicLibrary::subscribe(QJsonObject value) {
     }
     const auto lane = kind == "album" ? 4 : 3;
     const auto key = value["key"].toString();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id && WebMusic::favoriteId(value).toString().isEmpty()) {
+        return;
+    }
+#endif
     const bool subscribed = isSubscribed(value);
     mutate(kind == "playlist" ? "/playlist/subscribe" : "/" + kind + "/sub",
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+           {{"id", provider == WebMusic::Id ? WebMusic::favoriteId(value) : value["id"]},
+            {"t", subscribed ? 2 : 1}},
+#else
            {{"id", value["id"]}, {"t", subscribed ? 2 : 1}},
+#endif
            [this, value, kind, lane, key](QJsonObject body) {
                const auto state = body["state"].toString();
                const auto enabled = state == "subscribed"

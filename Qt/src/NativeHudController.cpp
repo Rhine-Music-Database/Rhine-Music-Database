@@ -362,6 +362,11 @@ void NativeHud::confirmPluginInitialization(const QString &providerName, std::fu
 }
 
 void NativeHud::openModal(QString kind, bool returning) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (kind == "tuning" && m_music->isAppleMusic()) {
+        return;
+    }
+#endif
     if (!PlatformFeatures::ExternalPlugins && (kind == "plugins" || kind.startsWith("plugin-"))) {
         return;
     }
@@ -3145,7 +3150,7 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
     if (lyricsMode && modal.isEmpty() && m_music->player.animatingWords()) {
         return true;
     }

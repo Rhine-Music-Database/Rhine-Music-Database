@@ -14,11 +14,27 @@ const [build = 'output/qt-build', app = layout.app] = positionals;
 const config = readDistribution(build);
 const mac = process.platform === 'darwin';
 const win = process.platform === 'win32';
+if (mac) {
+    const flag = path.join(build, 'rhine-musickit-js.txt');
+    const host = path.join(app, 'Contents/Helpers/RhineMusicWebHost.app');
+    if (
+        config.profile === 'appstore' ||
+        (fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').trim() === 'OFF')
+    ) {
+        assert(!fs.existsSync(host), 'Unexpected community helper: RhineMusicWebHost.app');
+    }
+}
 // CI 的预期独立于生成清单，防止配置和产物一起回退到默认值。
 if (values.expect !== undefined) {
     assert(['default', 'trimmed'].includes(values.expect), 'Expected default or trimmed');
     const enabled = values.expect === 'default';
     assert.deepEqual(config, { profile: 'community', updater: enabled, sentry: enabled && (mac || win) });
+    if (mac && enabled) {
+        const host = path.join(app, 'Contents/Helpers/RhineMusicWebHost.app/Contents');
+        for (const file of ['MacOS/RhineMusicWebHost', 'Resources/player.html']) {
+            assert(fs.existsSync(path.join(host, file)), `Missing built-in Apple Music component: ${file}`);
+        }
+    }
 }
 const service = {
     darwin: 'Contents/Helpers/RhinePlaybackService.app/Contents/MacOS/RhinePlaybackService',

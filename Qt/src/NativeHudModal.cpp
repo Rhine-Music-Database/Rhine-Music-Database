@@ -1,4 +1,7 @@
 #include "AppBrand.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "PluginPackage.h"
 #include "MusicData.h"
 #include <QScopedValueRollback>
@@ -346,7 +349,11 @@ void NativeHud::paintModal(double width, bool glass) {
         hits = {};
         m_modalControls = true;
         const bool isSirenTrack = music.player.current.value("provider") == "siren";
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        const bool isAppleTrack = music.player.current.value("provider") == WebMusic::Id;
+#else
         const bool isAppleTrack = music.player.current.value("provider") == "apple";
+#endif
         QList<QPair<QString, QString>> sources;
         auto activeSource = music.player.lyrics.localSource;
         if (isAppleTrack) {
@@ -359,6 +366,11 @@ void NativeHud::paintModal(double width, bool glass) {
             sources = {{"auto", "自动（本地优先）"}, {"local", "本地歌词"}};
             const auto &registry = ProviderRegistry::instance();
             for (const auto &id : registry.ids()) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+                if (id == WebMusic::Id) {
+                    continue;
+                }
+#endif
                 if (id != "local" && registry.capability(id, "lyrics", false)) {
                     sources.append({id, registry.name(id)});
                 }
@@ -1023,18 +1035,27 @@ void NativeHud::qualityPanel(double x, double y, double width) {
         model.actual = actual;
         model.systemManaged = true;
         model.fromSettings = m_qualityFromSettings;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        model.caption = "由 Apple Music 控制";
+        model.options = {{"", "自动", "当前设备和订阅决定可用音质", "Apple Music"}};
+#else
         model.caption = "由 MusicKit 报告";
         model.options = {
             {"", "高质量", "AAC", "256 kbps"},
             {"", "无损", "ALAC", "最高 24 位 / 48 kHz"},
             {"", "高解析度无损", "ALAC", "最高 24 位 / 192 kHz"},
         };
+#endif
         if (m_responsive.compact()) {
             m_responsive.setQuality(std::move(model));
             return;
         }
         text("当前播放 · " + actual, left, y + 195, 18, "demibold");
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        text(model.caption, left, y + 239, 15, "demibold");
+#else
         text(PlatformFeatures::MusicQualityPath, left, y + 239, 15, "demibold");
+#endif
         double top = y + 280;
         for (const auto &option : model.options) {
             rule(left, top, usable, 0.25);

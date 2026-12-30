@@ -230,6 +230,9 @@ bool checkSettingsSchema() {
 #ifdef RHINE_MUSICKIT
              "apple-add-playlist-songs", "apple-add-favorite-songs",
 #endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+             "apple-add-playlist-songs", "apple-add-favorite-songs",
+#endif
          }},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
@@ -480,7 +483,7 @@ bool checkSettingsSchema() {
 // 测试使用已安装的第一个远程来源；core-only 时退回内置来源。
 QString hudTestProvider() {
     for (const auto &id : ProviderRegistry::instance().ids()) {
-        if (id != "local" && id != "siren") {
+        if (!ProviderRegistry::instance().manifest(id).isEmpty()) {
             return id;
         }
     }
@@ -19309,7 +19312,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
-        if (id != "local" && id != "siren") {
+        if (!ProviderRegistry::instance().manifest(id).isEmpty()) {
             providers.append(id);
         }
     }

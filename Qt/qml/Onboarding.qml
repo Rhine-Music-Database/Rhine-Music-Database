@@ -711,8 +711,15 @@ FocusScope {
                     iconName: modelData.builtin ? "disc" : "music"
                     text: modelData.name
                     selected: modelData.connected === true
-                    enabled: !root.guide.busy && !selected
+                    enabled: !selected && (modelData.builtin && modelData.login
+                        ? !root.guide.installing && !modelData.busy : !root.guide.busy)
                     detail: {
+                        if (modelData.builtin && modelData.login) {
+                            if (modelData.busy) {
+                                return "正在连接 Apple Music…"
+                            }
+                            return selected ? "已连接" : "内置 · 点击授权登录"
+                        }
                         if (modelData.builtin) {
                             return selected ? "已选择 · 无需登录" : "内置 · 无需登录，点击使用"
                         }

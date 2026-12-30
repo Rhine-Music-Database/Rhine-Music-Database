@@ -1043,6 +1043,11 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         listOffset = 0;
         resetResultViews();
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (modal == "tuning" && !closing && m_music->isAppleMusic()) {
+        closeModal();
+    }
+#endif
     if (stageWidth != m_settingsStageWidth) {
         stopCompactFlick();
     }
@@ -1556,8 +1561,12 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     mobile["lyricOffsetMs"] = m_music->player.lyrics.offsetMs;
     mobile["lyricIndex"] = m_music->player.lyrics.index;
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_music->isAppleMusic() && m_music->player.lyrics.document()["timing"] == "word") {
+#else
     if (m_music->player.lyrics.document()["timing"] == "word") {
+#endif
         const auto &lyrics = m_music->player.lyrics;
         const auto position = m_music->player.lyricFramePosition();
         mobile["lyricPositionMs"] = position;
@@ -2060,7 +2069,11 @@ void NativeHud::navigation(double width) {
     }
     items.append(
         {"saved", local ? "本地曲库" : (m_music->isSiren() ? "塞壬曲库" : "我的音乐"), ToolbarIcons::books});
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (PlaybackCapabilities::tuningAvailable() && !m_music->isAppleMusic()) {
+#else
     if (PlaybackCapabilities::tuningAvailable()) {
+#endif
         items.append({"tuning", "声学调音", ToolbarIcons::waveform});
     }
     items.append({"search", "音乐检索", ToolbarIcons::search, true});

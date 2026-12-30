@@ -866,6 +866,21 @@ if(NOT RHINE_IN_PROCESS_PLAYBACK)
         set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
         install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
     endif()
+    if(RHINE_DISTRIBUTION STREQUAL "community" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/rhine-musickit-js.txt"
+             CONTENT "$<IF:$<BOOL:${RHINE_ENABLE_MUSICKIT_JS}>,ON,OFF>")
+        if(RHINE_ENABLE_MUSICKIT_JS)
+            add_subdirectory(Qt/community/MusicKitJS)
+        else()
+            # 同一构建目录从开启切到关闭时，避免旧的 WebKit 宿主随主包再次发布。
+            add_custom_target(
+                RhineMusicWebHostCleanup
+                COMMAND "${CMAKE_COMMAND}" -E rm -rf
+                        "$<TARGET_BUNDLE_CONTENT_DIR:RhineMusicDatabase>/Helpers/RhineMusicWebHost.app"
+                VERBATIM)
+            add_dependencies(RhinePlaybackService RhineMusicWebHostCleanup)
+        endif()
+    endif()
     add_dependencies(RhineMusicDatabase RhinePlaybackService)
     if(WIN32 OR APPLE)
         include(cmake/SentryTelemetry.cmake)
