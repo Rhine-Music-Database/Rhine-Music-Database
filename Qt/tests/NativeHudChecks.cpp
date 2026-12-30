@@ -17070,6 +17070,29 @@ static bool checkCollectionManualOrderSession(const QString &root, const QJsonOb
         qCritical() << "Manual order leaked into another account" << kind;
         return false;
     }
+    reloaded.refreshArchive();
+    const auto otherSession = reloaded.sessionState();
+    MusicLibrary switchedAtStartup(&host, content);
+    setup(switchedAtStartup);
+    if (switchedAtStartup.restoreSessionState(otherSession) ||
+        !switchedAtStartup.sessionState()["archiveManualOrders"].toObject().contains(collection["key"].toString())) {
+        qCritical() << "Mismatched startup must preserve orders without restoring the other session";
+        return false;
+    }
+    MusicLibrary restarted(&host, content);
+    setup(restarted);
+    restarted.uid = "another-account";
+    if (!restarted.restoreSessionState(otherSession)) {
+        return false;
+    }
+    restarted.refreshArchive();
+    setup(restarted);
+    restarted.refreshArchive();
+    if (!restarted.openArchiveCollection(collection, false) || !restarted.directory ||
+        restarted.directory->manualOrder != QJsonArray{"b", "a", "c"}) {
+        qCritical() << "Manual order lost across account switch and restart" << kind;
+        return false;
+    }
     // 旧版本没有 sortField，存在手动顺序即表示它正在生效。
     auto legacy = snapshot;
     legacy["manualOrder"] = QJsonArray{"b", "a", "c"};
