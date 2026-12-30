@@ -1,5 +1,5 @@
 diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
-index fa6698b6..8d3cb2be 100644
+index 6acba414..6381ced5 100644
 --- a/rust/src/uac2/android_direct.rs
 +++ b/rust/src/uac2/android_direct.rs
 @@ -14,7 +14,7 @@ use crate::uac2::iso_transport_loss::{
@@ -11,7 +11,7 @@ index fa6698b6..8d3cb2be 100644
  };
  use crate::uac2::payload_audit_latch::PayloadAuditLatch;
  use crate::uac2::pcm_wire::{
-@@ -3567,6 +3567,33 @@ fn direct_path_is_bit_perfect(state: &AndroidDirectUsbState) -> bool {
+@@ -3619,6 +3619,33 @@ fn direct_path_is_bit_perfect(state: &AndroidDirectUsbState) -> bool {
      direct_usb_facts_for_active_payload(state, transport_unverified).is_healthy()
  }
  
@@ -45,7 +45,7 @@ index fa6698b6..8d3cb2be 100644
  fn set_effective_playback_format(mut playback_format: AndroidDirectUsbPlaybackFormat) {
      // Never store 0 Hz — buggy DACs (Fosi DS2 / Savitech) report 0 via
      // GET_CUR even after a successful SET_CUR. If the requested format has
-@@ -6388,6 +6415,14 @@ impl UsbPayloadControl {
+@@ -6470,6 +6497,14 @@ impl UsbPayloadControl {
              control.stopped.store(true, Ordering::Release);
          }
      }
@@ -60,7 +60,7 @@ index fa6698b6..8d3cb2be 100644
  }
  
  struct AppRouterControlState {
-@@ -6959,6 +6994,7 @@ fn prepare_iso_transfer_payload(
+@@ -7041,6 +7076,7 @@ fn prepare_iso_transfer_payload(
              candidate.channels,
          ));
      }

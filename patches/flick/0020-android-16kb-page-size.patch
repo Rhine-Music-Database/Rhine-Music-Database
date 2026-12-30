@@ -1,4 +1,5 @@
 diff --git a/rust/.cargo/config.toml b/rust/.cargo/config.toml
+index 2dba4472..e3e85ba8 100644
 --- a/rust/.cargo/config.toml
 +++ b/rust/.cargo/config.toml
 @@ -1,13 +1,14 @@

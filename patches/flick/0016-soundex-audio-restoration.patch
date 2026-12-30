@@ -1,5 +1,5 @@
 diff --git a/rust/Cargo.toml b/rust/Cargo.toml
-index 9568aefd..fb188f66 100644
+index 46774a32..36ea6312 100644
 --- a/rust/Cargo.toml
 +++ b/rust/Cargo.toml
 @@ -91,6 +91,12 @@ notify = "8.2"
@@ -16,10 +16,10 @@ index 9568aefd..fb188f66 100644
  # Android's packaging step strips the library, so keep the unstripped Rust
  # build output for native crash symbolication (see docs/RELEASING.md).
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index 3062098d..985f0701 100644
+index f4aa00af..30a051ee 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -177,6 +177,7 @@ pub(crate) struct PcmCallbackStats {
+@@ -178,6 +178,7 @@ pub(crate) struct PcmCallbackStats {
      pub skipped_fx: u64,
      pub skipped_convolver: u64,
      pub skipped_dynamics: u64,
@@ -27,7 +27,7 @@ index 3062098d..985f0701 100644
      pub peak: f32,
      pub clipped_samples: u64,
      pub non_finite_samples: u64,
-@@ -226,6 +227,7 @@ pub struct AudioCallbackData {
+@@ -227,6 +228,7 @@ pub struct AudioCallbackData {
      base_pipeline_mode: AtomicU8,
      /// Output channel count
      channels: usize,
@@ -35,7 +35,7 @@ index 3062098d..985f0701 100644
      /// Crossfader state
      crossfader: Mutex<Crossfader>,
      /// Source provider (provides samples from current/next track)
-@@ -254,6 +256,7 @@ pub struct AudioCallbackData {
+@@ -255,6 +257,7 @@ pub struct AudioCallbackData {
      convolver: Mutex<Convolver>,
      /// Lightweight compressor + limiter chain.
      dynamics: Mutex<DynamicsChain>,
@@ -43,7 +43,7 @@ index 3062098d..985f0701 100644
      /// Pitch shifter (semitone offset, tempo preserved). Runs at the head of
      /// the DSP chain. try_lock in callback to avoid blocking.
      pitch_shifter: Mutex<PitchShifter>,
-@@ -369,6 +372,7 @@ pub struct AudioCallbackData {
+@@ -370,6 +373,7 @@ pub struct AudioCallbackData {
      dsp_skipped_fx: AtomicU64,
      dsp_skipped_convolver: AtomicU64,
      dsp_skipped_dynamics: AtomicU64,
@@ -51,7 +51,7 @@ index 3062098d..985f0701 100644
      /// Telemetry: highest absolute output sample after the final volume stage
      /// (f32 bits), and the number of samples outside [-1, 1] or non-finite.
      output_peak_bits: AtomicU32,
-@@ -459,6 +463,7 @@ impl AudioCallbackData {
+@@ -460,6 +464,7 @@ impl AudioCallbackData {
              passthrough_allowed: AtomicBool::new(false),
              base_pipeline_mode: AtomicU8::new(pipeline_mode as u8),
              channels,
@@ -59,7 +59,7 @@ index 3062098d..985f0701 100644
              crossfader: Mutex::new(Crossfader::disabled(sample_rate)),
              sources: Mutex::new(SourceProvider::new(sample_rate, channels)),
              mix_buffer_a: Mutex::new(vec![0.0; buffer_size]),
-@@ -472,6 +477,9 @@ impl AudioCallbackData {
+@@ -473,6 +478,9 @@ impl AudioCallbackData {
              crossfeed: Mutex::new(Crossfeed::new(sample_rate)),
              convolver: Mutex::new(Convolver::new(sample_rate)),
              dynamics: Mutex::new(DynamicsChain::new(sample_rate)),
@@ -69,7 +69,7 @@ index 3062098d..985f0701 100644
              pitch_shifter: Mutex::new(PitchShifter::new(sample_rate, channels)),
              pitch_shift_forces_dsp: AtomicBool::new(false),
              eq_forces_dsp: AtomicBool::new(false),
-@@ -512,6 +520,7 @@ impl AudioCallbackData {
+@@ -513,6 +521,7 @@ impl AudioCallbackData {
              dsp_skipped_fx: AtomicU64::new(0),
              dsp_skipped_convolver: AtomicU64::new(0),
              dsp_skipped_dynamics: AtomicU64::new(0),
@@ -77,7 +77,7 @@ index 3062098d..985f0701 100644
              output_peak_bits: AtomicU32::new(0.0f32.to_bits()),
              output_clipped_samples: AtomicU64::new(0),
              output_nonfinite_samples: AtomicU64::new(0),
-@@ -737,6 +746,7 @@ impl AudioCallbackData {
+@@ -738,6 +747,7 @@ impl AudioCallbackData {
              skipped_fx: self.dsp_skipped_fx.load(Ordering::Relaxed),
              skipped_convolver: self.dsp_skipped_convolver.load(Ordering::Relaxed),
              skipped_dynamics: self.dsp_skipped_dynamics.load(Ordering::Relaxed),
@@ -85,7 +85,7 @@ index 3062098d..985f0701 100644
              peak: f32::from_bits(self.output_peak_bits.load(Ordering::Relaxed)),
              clipped_samples: self.output_clipped_samples.load(Ordering::Relaxed),
              non_finite_samples: self.output_nonfinite_samples.load(Ordering::Relaxed),
-@@ -917,6 +927,12 @@ impl AudioCallbackData {
+@@ -918,6 +928,12 @@ impl AudioCallbackData {
          self.dsp_burst_frames_cap.load(Ordering::Relaxed)
      }
  
@@ -98,7 +98,7 @@ index 3062098d..985f0701 100644
      /// Publish already prepared coefficients without touching the live EQ.
      /// Replacing an unconsumed update is intentional: the latest slider value wins.
      fn queue_equalizer_params(&self, params: EqParams) {
-@@ -1174,6 +1190,7 @@ impl AudioCallbackData {
+@@ -1192,6 +1208,7 @@ impl AudioCallbackData {
          } else {
              scratch_buffer_size(sample_rate, self.channels, self.engine_dsd_mode())
          };
@@ -106,7 +106,7 @@ index 3062098d..985f0701 100644
          let speed_buffer_size = buffer_size * 3;
  
          self.dsp_burst_frames_cap
-@@ -1193,6 +1210,8 @@ impl AudioCallbackData {
+@@ -1211,6 +1228,8 @@ impl AudioCallbackData {
          self.crossfeed.lock().rebind_sample_rate(sample_rate);
          self.convolver.lock().reconfigure_sample_rate(sample_rate);
          *self.dynamics.lock() = DynamicsChain::new(sample_rate);
@@ -115,7 +115,7 @@ index 3062098d..985f0701 100644
          self.compressor_enabled.store(false, Ordering::Relaxed);
          self.limiter_enabled.store(false, Ordering::Relaxed);
          let semitones = self.pitch_shifter.lock().semitones();
-@@ -4371,6 +4390,37 @@ fn volume_to_gain(volume: f32) -> f32 {
+@@ -4268,6 +4287,37 @@ fn volume_to_gain(volume: f32) -> f32 {
  /// is busy is counted as skipped instead of being silently bypassed.
  #[inline]
  fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: usize) {
@@ -153,7 +153,7 @@ index 3062098d..985f0701 100644
      if data.pitch_shift_forces_dsp.load(Ordering::Relaxed) {
          match data.pitch_shifter.try_lock() {
              Some(mut pitch) => pitch.process(output, channels),
-@@ -4838,7 +4888,8 @@ impl CallbackHealthSnapshot {
+@@ -4735,7 +4785,8 @@ impl CallbackHealthSnapshot {
                  + pcm.skipped_crossfeed
                  + pcm.skipped_fx
                  + pcm.skipped_convolver
@@ -163,7 +163,7 @@ index 3062098d..985f0701 100644
              callback_overruns: managed.callback_overruns,
              xrun_count: managed.xrun_count,
          }
-@@ -4965,6 +5016,7 @@ fn command_processing_loop(
+@@ -4862,6 +4913,7 @@ fn command_processing_loop(
                              &event_tx,
                              sample_rate,
                          );
@@ -171,7 +171,7 @@ index 3062098d..985f0701 100644
                      }
                      AudioCommand::PlayPrepared {
                          source,
-@@ -4980,6 +5032,7 @@ fn command_processing_loop(
+@@ -4877,6 +4929,7 @@ fn command_processing_loop(
                              &event_tx,
                              sample_rate,
                          );
@@ -179,7 +179,7 @@ index 3062098d..985f0701 100644
                          let _ = completed.try_send(());
                      }
                      AudioCommand::QueueNext { path } => {
-@@ -5009,6 +5062,7 @@ fn command_processing_loop(
+@@ -4906,6 +4959,7 @@ fn command_processing_loop(
                              if has_source {
                                  callback_data.set_paused(true);
                                  state.store(PlaybackState::Paused as u8, Ordering::Relaxed);
@@ -187,7 +187,7 @@ index 3062098d..985f0701 100644
                              }
                              has_source
                          };
-@@ -5022,6 +5076,7 @@ fn command_processing_loop(
+@@ -4919,6 +4973,7 @@ fn command_processing_loop(
                      AudioCommand::Resume { completed } => {
                          let has_source = callback_data.sources.lock().current().is_some();
                          if has_source {
@@ -195,7 +195,7 @@ index 3062098d..985f0701 100644
                              callback_data.set_paused(false);
                              state.store(PlaybackState::Playing as u8, Ordering::Relaxed);
                              update_managed_output(&mut supervisor, &callback_data, &shutdown);
-@@ -5039,6 +5094,7 @@ fn command_processing_loop(
+@@ -4936,6 +4991,7 @@ fn command_processing_loop(
                          }
                          callback_data.crossfader.lock().reset();
                          callback_data.pitch_shifter.lock().reset();
@@ -203,7 +203,7 @@ index 3062098d..985f0701 100644
                          callback_data.crossfade_active.store(false, Ordering::Relaxed);
                          state.store(PlaybackState::Stopped as u8, Ordering::Relaxed);
                          update_managed_output(&mut supervisor, &callback_data, &shutdown);
-@@ -5054,6 +5110,7 @@ fn command_processing_loop(
+@@ -4951,6 +5007,7 @@ fn command_processing_loop(
                              &event_tx,
                              sample_rate,
                          );
@@ -1595,7 +1595,7 @@ index 00000000..78718e12
 +    }
 +}
 diff --git a/rust/src/lib.rs b/rust/src/lib.rs
-index 631121f1..a8340a6f 100644
+index 4469ea14..cd75d716 100644
 --- a/rust/src/lib.rs
 +++ b/rust/src/lib.rs
 @@ -227,6 +227,43 @@ pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeInitRustAndroid
@@ -1643,10 +1643,10 @@ index 631121f1..a8340a6f 100644
  #[no_mangle]
  pub extern "system" fn Java_com_mossapps_flick_MainActivity_nativeRegisterRustDirectUsbDevice(
 diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
-index 6e416da7..25834be3 100644
+index 5d26eaa7..2560e407 100644
 --- a/rust/src/uac2/android_direct.rs
 +++ b/rust/src/uac2/android_direct.rs
-@@ -95,8 +95,12 @@ const UAC1_REQUEST_GET_RES: u8 = 0x84;
+@@ -107,8 +107,12 @@ const UAC1_REQUEST_GET_RES: u8 = 0x84;
  const UAC2_FEATURE_UNIT_MUTE_CONTROL: u16 = 0x0100;
  const UAC2_FEATURE_UNIT_VOLUME_CONTROL: u16 = 0x0200;
  const ISO_TRANSFER_TIMEOUT_MS: u32 = 1000;
@@ -1660,7 +1660,7 @@ index 6e416da7..25834be3 100644
  const ANDROID_USB_RENDER_CHUNK_MS: usize = 10;
  const ANDROID_USB_RENDER_POLL_MS: u64 = 2;
  // Later URBs may already be on the wire, so a lost PCM packet is never
-@@ -720,6 +724,7 @@ struct AndroidDirectUsbRuntimeStats {
+@@ -747,6 +751,7 @@ struct AndroidDirectUsbRuntimeStats {
      channels: usize,
      buffer_capacity_samples: usize,
      buffer_target_samples: usize,
@@ -1668,7 +1668,7 @@ index 6e416da7..25834be3 100644
      transfer_queue_depth: AtomicUsize,
      frames_per_packet: AtomicUsize,
      buffered_samples: AtomicUsize,
-@@ -1455,18 +1460,27 @@ fn pump_feedback_transfer(
+@@ -1494,18 +1499,27 @@ fn pump_feedback_transfer(
  }
  
  impl AndroidDirectUsbRuntimeStats {
@@ -1697,7 +1697,7 @@ index 6e416da7..25834be3 100644
              transfer_queue_depth: AtomicUsize::new(0),
              frames_per_packet: AtomicUsize::new(0),
              buffered_samples: AtomicUsize::new(0),
-@@ -1509,12 +1523,28 @@ impl AndroidDirectUsbRuntimeStats {
+@@ -1555,12 +1569,28 @@ impl AndroidDirectUsbRuntimeStats {
      }
  
      fn buffer_target_ms(&self) -> u32 {
@@ -1728,7 +1728,7 @@ index 6e416da7..25834be3 100644
          let sample_delta = buffered_samples - target_samples;
          if self.sample_rate == 0 || self.channels == 0 {
              return 0;
-@@ -6131,6 +6161,7 @@ fn create_android_usb_backend_inner(
+@@ -6212,6 +6242,7 @@ fn create_android_usb_backend_inner(
          playback_format.channels as usize,
          ANDROID_USB_BUFFER_CAPACITY_MS,
          ANDROID_USB_BUFFER_TARGET_MS,
@@ -1736,7 +1736,7 @@ index 6e416da7..25834be3 100644
      ));
      set_runtime_stats(Some(Arc::clone(&runtime_stats)));
      let geometry = IsoQueueGeometry::for_stream(
-@@ -6756,7 +6787,6 @@ fn run_usb_render_loop(
+@@ -6838,7 +6869,6 @@ fn run_usb_render_loop(
      let ring_rate = effective_ring_rate(&playback_format);
      let chunk_frames = ((ring_rate as usize * ANDROID_USB_RENDER_CHUNK_MS) / 1_000).max(1);
      let chunk_samples = chunk_frames.saturating_mul(channels);
@@ -1744,7 +1744,7 @@ index 6e416da7..25834be3 100644
      let mut render_buffer = vec![0.0f32; chunk_samples];
      let mut sample_bits = vec![0i32; chunk_samples];
      let mut warned_no_frames = false;
-@@ -6788,6 +6818,7 @@ fn run_usb_render_loop(
+@@ -6870,6 +6900,7 @@ fn run_usb_render_loop(
          runtime_stats
              .buffered_samples
              .store(buffered_samples, Ordering::Relaxed);
@@ -1752,7 +1752,7 @@ index 6e416da7..25834be3 100644
  
          if buffered_samples >= target_samples
              || !callback_data.render_for_direct_usb(
-@@ -7499,7 +7530,7 @@ fn run_usb_output_loop(
+@@ -7585,7 +7616,7 @@ fn run_usb_output_loop(
      let mut max_event_poll_gap_us = 0u64;
      let mut max_event_wait_us = 0u64;
  
@@ -1761,7 +1761,7 @@ index 6e416da7..25834be3 100644
      log_info!(
          "[USB] Isochronous queue: serviceIntervalUs={} packetsPerTransfer={} slots={} stableTransfers={}",
          candidate.service_interval_us,
-@@ -10323,7 +10354,13 @@ mod transport_loss_tests {
+@@ -10555,7 +10586,13 @@ mod transport_loss_tests {
      /// can change `direct_path_is_bit_perfect` in these tests is the latch.
      fn new_stream_stats() -> Arc<AndroidDirectUsbRuntimeStats> {
          USB_PCM_PAYLOAD_LATCH.lock().observe(true, Instant::now());
@@ -1776,7 +1776,7 @@ index 6e416da7..25834be3 100644
      }
  
      fn lossy_tracker(lost_frames: u64) -> LossTracker {
-@@ -10617,7 +10654,13 @@ mod pcm_ring_hold_tests {
+@@ -10925,7 +10962,13 @@ mod pcm_ring_hold_tests {
      #[test]
      fn held_transfers_are_silent_unconsumed_and_not_underruns() {
          let _guard = PCM_AUDIT_TEST_MUTEX.lock();
@@ -1791,7 +1791,7 @@ index 6e416da7..25834be3 100644
          let ring = Arc::new(Mutex::new(AndroidDirectUsbPcmRingBuffer::new(
              stats.buffer_capacity_samples,
              2,
-@@ -10670,4 +10713,20 @@ mod pcm_ring_hold_tests {
+@@ -10978,6 +11021,22 @@ mod pcm_ring_hold_tests {
              .pop_into_or_pad(&mut vec![0; 4_000], 2, DsdTransportMode::None);
          assert!(prepare(&ring, &stats, &callback_data).underrun);
      }
@@ -1812,3 +1812,5 @@ index 6e416da7..25834be3 100644
 +        assert!(ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS - ANDROID_USB_BUFFER_TARGET_MS <= 90);
 +    }
  }
+
+ #[cfg(test)]

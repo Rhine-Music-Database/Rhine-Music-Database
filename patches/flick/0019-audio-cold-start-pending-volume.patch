@@ -1,8 +1,8 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
-index 5a13da4c..66c407e8 100644
+index 84175edf..7bcad5c4 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
-@@ -49,10 +49,13 @@ fn lock_dsd_context() -> std::sync::MutexGuard<'static, ()> {
+@@ -50,10 +50,13 @@ fn lock_dsd_context() -> std::sync::MutexGuard<'static, ()> {
          .lock()
          .unwrap_or_else(|poisoned| poisoned.into_inner())
  }
@@ -18,7 +18,7 @@ index 5a13da4c..66c407e8 100644
  // ponytail: mirror of the last volume the app pushed. PENDING_VOLUME is
  // one-shot and gets consumed on the first engine recreate, so reopening the
  // stream on a sample-rate change (e.g. a 96k track) would otherwise drop the
-@@ -2667,6 +2670,14 @@ mod tests {
+@@ -2929,6 +2932,14 @@ mod tests {
          std::fs::write(path, &wav).expect("write wav");
      }
  

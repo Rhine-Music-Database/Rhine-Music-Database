@@ -1,8 +1,8 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
-index b53e8838..a32c0bed 100644
+index 5e5061da..8da202c4 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
-@@ -296,6 +296,19 @@ pub(crate) fn effective_dsd_output_mode_for_rate_and_channels(
+@@ -305,6 +305,19 @@ pub(crate) fn effective_dsd_output_mode_for_rate_and_channels(
      DsdOutputMode::Dop
  }
  
@@ -22,8 +22,8 @@ index b53e8838..a32c0bed 100644
  pub fn set_dsd_track_rate(rate: u32) {
      let _guard = lock_dsd_context();
      CURRENT_DSD_TRACK_RATE.store(rate, Ordering::Relaxed);
-@@ -1571,6 +1584,9 @@ pub fn audio_play(
-                 dsd_rate_enum,
+@@ -1575,6 +1588,9 @@ pub fn audio_play(
+                 Some(dsd_rate),
                  Some(dsd_source_channels),
              );
 +            if let Some(error) = explicit_native_dsd_error(requested_mode, effective_mode) {
@@ -32,7 +32,7 @@ index b53e8838..a32c0bed 100644
              log_info!(
                  "[AUDIO] DSD play: requested={:?} dsd_rate={} channels={} effective={:?}",
                  requested_mode,
-@@ -1586,6 +1602,9 @@ pub fn audio_play(
+@@ -1591,6 +1607,9 @@ pub fn audio_play(
              {
                  if e.starts_with("DSD_NATIVE_FALLBACK:") {
                      record_dsd_native_failure(&e);
@@ -42,8 +42,8 @@ index b53e8838..a32c0bed 100644
                      log::info!(
                          "[AUDIO] DSD Native unavailable ({}), falling back to DoP",
                          e
-@@ -1741,6 +1760,9 @@ pub fn audio_queue_next(
-                     dsd_rate_enum,
+@@ -1744,6 +1763,9 @@ pub fn audio_queue_next(
+                     Some(dsd_rate),
                      Some(dsd_source_channels),
                  );
 +                if let Some(error) = explicit_native_dsd_error(requested_mode, effective_mode) {
@@ -52,7 +52,7 @@ index b53e8838..a32c0bed 100644
                  log_info!(
                      "[AUDIO] DSD queue_next: requested={:?} dsd_rate={} channels={} effective={:?}",
                      requested_mode,
-@@ -1756,6 +1778,9 @@ pub fn audio_queue_next(
+@@ -1760,6 +1782,9 @@ pub fn audio_queue_next(
                  {
                      if e.starts_with("DSD_NATIVE_FALLBACK:") {
                          record_dsd_native_failure(&e);
@@ -62,7 +62,7 @@ index b53e8838..a32c0bed 100644
                          log::info!(
                              "[AUDIO] DSD Native unavailable ({}), falling back to DoP",
                              e
-@@ -2405,6 +2430,25 @@ mod tests {
+@@ -2421,6 +2446,25 @@ mod tests {
      static CROSSFADE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
      static DSD_CONTEXT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
  

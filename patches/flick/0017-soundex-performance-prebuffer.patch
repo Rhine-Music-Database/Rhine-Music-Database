@@ -1,8 +1,8 @@
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index 985f0701..188b2da0 100644
+index 30a051ee..4cea06c9 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -928,9 +928,11 @@ impl AudioCallbackData {
+@@ -929,9 +929,11 @@ impl AudioCallbackData {
      }
  
      pub(crate) fn reset_soundex(&self) {
@@ -17,7 +17,7 @@ index 985f0701..188b2da0 100644
      }
  
      /// Publish already prepared coefficients without touching the live EQ.
-@@ -4397,18 +4399,9 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
+@@ -4294,18 +4296,9 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
      {
          match data.soundex.try_lock() {
              Some(mut processor) => {
@@ -1214,10 +1214,10 @@ index 78718e12..adff838a 100644
 +    }
  }
 diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
-index 25834be3..6b66f634 100644
+index 2560e407..2a0bf6c5 100644
 --- a/rust/src/uac2/android_direct.rs
 +++ b/rust/src/uac2/android_direct.rs
-@@ -97,10 +97,10 @@ const UAC2_FEATURE_UNIT_VOLUME_CONTROL: u16 = 0x0200;
+@@ -109,10 +109,10 @@ const UAC2_FEATURE_UNIT_VOLUME_CONTROL: u16 = 0x0200;
  const ISO_TRANSFER_TIMEOUT_MS: u32 = 1000;
  const ANDROID_USB_BUFFER_CAPACITY_MS: usize = 300;
  const ANDROID_USB_BUFFER_TARGET_MS: usize = 100;
@@ -1232,7 +1232,7 @@ index 25834be3..6b66f634 100644
  const ANDROID_USB_RENDER_CHUNK_MS: usize = 10;
  const ANDROID_USB_RENDER_POLL_MS: u64 = 2;
  // Later URBs may already be on the wire, so a lost PCM packet is never
-@@ -765,6 +765,9 @@ struct AndroidDirectUsbPcmRingBuffer {
+@@ -795,6 +795,9 @@ struct AndroidDirectUsbPcmRingBuffer {
      /// Hold wire silence until the ring can fill a transfer after a flush or
      /// a pause during priming.
      refill_pending: bool,
@@ -1242,7 +1242,7 @@ index 25834be3..6b66f634 100644
  }
  
  struct AndroidDirectUsbLock {
-@@ -1568,6 +1571,7 @@ impl AndroidDirectUsbPcmRingBuffer {
+@@ -1614,6 +1617,7 @@ impl AndroidDirectUsbPcmRingBuffer {
              dop_marker_is_fa: false,
              flush_generation: 0,
              refill_pending: false,
@@ -1250,7 +1250,7 @@ index 25834be3..6b66f634 100644
          }
      }
  
-@@ -1583,16 +1587,19 @@ impl AndroidDirectUsbPcmRingBuffer {
+@@ -1629,16 +1633,19 @@ impl AndroidDirectUsbPcmRingBuffer {
              self.write_index = 0;
              self.len_samples = 0;
              self.refill_pending = true;
@@ -1271,7 +1271,7 @@ index 25834be3..6b66f634 100644
          false
      }
  
-@@ -7006,8 +7013,10 @@ fn prepare_iso_transfer_payload(
+@@ -7088,8 +7095,10 @@ fn prepare_iso_transfer_payload(
          let mut guard = pcm_buffer.lock();
          guard.observe_flush(control.output_flush_generation());
          let paused = control.is_paused();
@@ -1282,7 +1282,7 @@ index 25834be3..6b66f634 100644
          }
          let held = paused || guard.awaiting_refill(total_samples);
          let underrun = if held {
-@@ -7016,6 +7025,13 @@ fn prepare_iso_transfer_payload(
+@@ -7098,6 +7107,13 @@ fn prepare_iso_transfer_payload(
          } else {
              guard.pop_into_or_pad(&mut packet_samples, channels, dsd_transport)
          };
@@ -1296,7 +1296,7 @@ index 25834be3..6b66f634 100644
          runtime_stats
              .buffered_samples
              .store(guard.len_samples(), Ordering::Relaxed);
-@@ -10711,7 +10727,27 @@ mod pcm_ring_hold_tests {
+@@ -11019,7 +11035,27 @@ mod pcm_ring_hold_tests {
          // A drain during playback is still a genuine underrun.
          ring.lock()
              .pop_into_or_pad(&mut vec![0; 4_000], 2, DsdTransportMode::None);
@@ -1325,7 +1325,7 @@ index 25834be3..6b66f634 100644
      }
  
      #[test]
-@@ -10725,8 +10761,19 @@ mod pcm_ring_hold_tests {
+@@ -11033,9 +11069,20 @@ mod pcm_ring_hold_tests {
          );
          let frames_per_ms = 48;
          assert_eq!(stats.target_samples_for(false), frames_per_ms * 100 * 2);
@@ -1347,3 +1347,4 @@ index 25834be3..6b66f634 100644
 +        );
      }
  }
+ 

@@ -1,8 +1,8 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
-index f1087abd..373a9a99 100644
+index d78359f3..84175edf 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
-@@ -578,6 +578,13 @@ fn resolve_track_playback_output_sample_rate(
+@@ -597,6 +597,13 @@ fn resolve_track_playback_output_sample_rate(
          let usb_direct_active = crate::uac2::android_direct_usb_enabled();
          #[cfg(not(feature = "uac2"))]
          let usb_direct_active = false;
@@ -11,16 +11,16 @@ index f1087abd..373a9a99 100644
 +            let direct_rate = crate::uac2::android_direct_preferred_sample_rate(None)
 +                .filter(|rate| crate::audio::decoder::plausible_sample_rate(*rate))
 +                .or(preferred_sample_rate);
-+            return resolve_requested_output_sample_rate(direct_rate);
++            return resolve_pcm_output_sample_rate(direct_rate, negotiate_wire);
 +        }
          let should_preserve_existing_rate = !ENGINE_MANAGER.is_high_res_mode_enabled()
              && !ENGINE_MANAGER.get_dap_bit_perfect_enabled()
              && matches!(route_type.as_str(), "unknown" | "internal" | "wired")
 diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
-index 992eefd9..6e416da7 100644
+index 5b635012..5d26eaa7 100644
 --- a/rust/src/uac2/android_direct.rs
 +++ b/rust/src/uac2/android_direct.rs
-@@ -2770,7 +2770,9 @@ pub fn android_direct_preferred_sample_rate(preferred_sample_rate: Option<u32>)
+@@ -2785,7 +2785,9 @@ pub fn android_direct_preferred_sample_rate(preferred_sample_rate: Option<u32>)
      DIRECT_USB_STATE
          .lock()
          .as_ref()

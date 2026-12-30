@@ -1,5 +1,5 @@
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index 532dedc5..70de2107 100644
+index 4cea06c9..0cc69a6c 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
 @@ -23,6 +23,7 @@ use crate::audio::pitch_shifter::PitchShifter;
@@ -10,7 +10,7 @@ index 532dedc5..70de2107 100644
  use crate::audio::strategy::OutputStrategy;
  use crate::audio::visualizer::{VisualizerFrame, VisualizerTap};
  #[cfg(target_os = "android")]
-@@ -257,6 +258,8 @@ pub struct AudioCallbackData {
+@@ -258,6 +259,8 @@ pub struct AudioCallbackData {
      /// Lightweight compressor + limiter chain.
      dynamics: Mutex<DynamicsChain>,
      soundex: Mutex<Option<crate::audio::soundex::SoundExProcessor>>,
@@ -19,7 +19,7 @@ index 532dedc5..70de2107 100644
      /// Pitch shifter (semitone offset, tempo preserved). Runs at the head of
      /// the DSP chain. try_lock in callback to avoid blocking.
      pitch_shifter: Mutex<PitchShifter>,
-@@ -480,6 +483,7 @@ impl AudioCallbackData {
+@@ -481,6 +484,7 @@ impl AudioCallbackData {
              soundex: Mutex::new(
                  crate::audio::soundex::create_processor_for_output(sample_rate, channels),
              ),
@@ -27,7 +27,7 @@ index 532dedc5..70de2107 100644
              pitch_shifter: Mutex::new(PitchShifter::new(sample_rate, channels)),
              pitch_shift_forces_dsp: AtomicBool::new(false),
              eq_forces_dsp: AtomicBool::new(false),
-@@ -575,6 +579,35 @@ impl AudioCallbackData {
+@@ -576,6 +580,35 @@ impl AudioCallbackData {
          self.visualizer.set_active(active);
      }
  
@@ -63,7 +63,7 @@ index 532dedc5..70de2107 100644
      /// Managed by the DSD native backend around its render thread (see
      /// [Self::fill_silence]).
      #[inline]
-@@ -1221,6 +1254,7 @@ impl AudioCallbackData {
+@@ -1239,6 +1272,7 @@ impl AudioCallbackData {
          shifter.set_semitones(semitones);
          *self.pitch_shifter.lock() = shifter;
          self.visualizer.reconfigure(sample_rate);
@@ -71,7 +71,7 @@ index 532dedc5..70de2107 100644
      }
  }
  
-@@ -1487,6 +1521,18 @@ impl AudioEngineHandle {
+@@ -1505,6 +1539,18 @@ impl AudioEngineHandle {
          self.callback_data.set_visualizer_active(active);
      }
  
@@ -90,7 +90,7 @@ index 532dedc5..70de2107 100644
      /// Skip to next track with crossfade.
      pub fn skip_to_next(&self) -> Result<(), String> {
          self.send_command(AudioCommand::SkipToNext)
-@@ -4598,6 +4644,7 @@ fn audio_callback_unpaused(
+@@ -4518,6 +4564,7 @@ fn audio_callback_unpaused(
              data.fill_silence(&mut output[read..]);
          }
          data.publish_progress_snapshot(&sources);
@@ -98,7 +98,7 @@ index 532dedc5..70de2107 100644
          data.capture_visualizer(output);
          return;
      }
-@@ -4821,10 +4868,12 @@ fn audio_callback_unpaused(
+@@ -4741,10 +4788,12 @@ fn audio_callback_unpaused(
      // wait on the source/crossfade locks while the callback runs effects.
      drop(crossfader);
      drop(sources);
@@ -112,10 +112,10 @@ index 532dedc5..70de2107 100644
  }
  
 diff --git a/rust/src/audio/mod.rs b/rust/src/audio/mod.rs
-index ab7341f3..7a2c6e36 100644
+index 941bedb0..446f415d 100644
 --- a/rust/src/audio/mod.rs
 +++ b/rust/src/audio/mod.rs
-@@ -42,6 +42,7 @@ pub mod pitch_shifter;
+@@ -43,6 +43,7 @@ pub mod pitch_shifter;
  pub mod resampler;
  pub mod source;
  pub mod soundex;
@@ -691,7 +691,7 @@ index 00000000..f04c03a2
 +    }
 +}
 diff --git a/rust/src/lib.rs b/rust/src/lib.rs
-index a8340a6f..6c3be93f 100644
+index cd75d716..9f2824d3 100644
 --- a/rust/src/lib.rs
 +++ b/rust/src/lib.rs
 @@ -16,7 +16,7 @@ use std::{ffi::c_void, sync::OnceLock};

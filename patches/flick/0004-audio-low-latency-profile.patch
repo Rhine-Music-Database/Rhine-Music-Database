@@ -1,8 +1,8 @@
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index fbd672ab..783d0599 100644
+index dd6b519d..dbae84ee 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -3847,7 +3847,7 @@ fn open_android_output_stream(
+@@ -3741,7 +3741,7 @@ fn open_android_output_stream(
      let frames_per_callback = if is_bluetooth {
          0
      } else {
@@ -11,7 +11,7 @@ index fbd672ab..783d0599 100644
      };
      let sharing_modes: &[SharingMode] = if prefer_exclusive && !is_bluetooth {
          &[SharingMode::Exclusive, SharingMode::Shared]
-@@ -4290,8 +4290,15 @@ fn android_output_device_priority(device_type: AudioDeviceType) -> u8 {
+@@ -4187,8 +4187,15 @@ fn android_output_device_priority(device_type: AudioDeviceType) -> u8 {
  }
  
  #[cfg(target_os = "android")]
@@ -29,7 +29,7 @@ index fbd672ab..783d0599 100644
  }
  
  #[cfg(target_os = "android")]
-@@ -4312,9 +4319,8 @@ fn audio_api_attempts(pref: AudioApiPreference, is_bluetooth: bool) -> Vec<Audio
+@@ -4209,9 +4216,8 @@ fn audio_api_attempts(pref: AudioApiPreference, is_bluetooth: bool) -> Vec<Audio
          return vec![AudioApi::Unspecified];
      }
      match pref {
@@ -41,7 +41,7 @@ index fbd672ab..783d0599 100644
          AudioApiPreference::OpenSLES => vec![AudioApi::OpenSLES, AudioApi::Unspecified],
      }
  }
-@@ -7832,7 +7838,7 @@ mod tests {
+@@ -7730,7 +7736,7 @@ mod tests {
      fn audio_api_attempts_wired_puts_preference_first() {
          assert_eq!(
              audio_api_attempts(AudioApiPreference::Auto, false),
@@ -50,7 +50,7 @@ index fbd672ab..783d0599 100644
          );
          assert_eq!(
              audio_api_attempts(AudioApiPreference::AAudio, false),
-@@ -7844,6 +7850,19 @@ mod tests {
+@@ -7742,6 +7748,19 @@ mod tests {
          );
      }
  
@@ -71,17 +71,19 @@ index fbd672ab..783d0599 100644
          let (finished_tx, _finished_rx) = bounded(8);
          let data = AudioCallbackData::new(
 diff --git a/rust/src/audio/manager.rs b/rust/src/audio/manager.rs
-index 5d391005..9b54e121 100644
+index 7fe673ba..4db7fb46 100644
 --- a/rust/src/audio/manager.rs
 +++ b/rust/src/audio/manager.rs
-@@ -333,7 +333,9 @@ impl EngineManager {
+@@ -333,6 +333,12 @@ impl EngineManager {
                      return false;
                  }
  
--                if handle.output_signature() == desired_signature {
 +                if handle.output_signature() == desired_signature
 +                    && handle.audio_api_pref() == audio_api_preference
 +                {
-                     return true;
-                 }
- 
++                    return true;
++                }
++
+                 #[cfg(target_os = "android")]
+                 {
+                     let strategy = handle.output_runtime().strategy.as_str();

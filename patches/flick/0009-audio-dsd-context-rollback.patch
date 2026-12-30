@@ -1,8 +1,8 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
-index b01f8887..6ab60b05 100644
+index d71ef15c..168151d5 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
-@@ -311,17 +311,26 @@ fn explicit_native_dsd_error(
+@@ -320,17 +320,26 @@ fn explicit_native_dsd_error(
  
  struct DsdContextRollback {
      generation: u32,
@@ -30,7 +30,7 @@ index b01f8887..6ab60b05 100644
      fn disarm(mut self) {
          self.armed = false;
      }
-@@ -330,7 +339,12 @@ impl DsdContextRollback {
+@@ -339,7 +348,12 @@ impl DsdContextRollback {
  impl Drop for DsdContextRollback {
      fn drop(&mut self) {
          if self.armed {
@@ -44,10 +44,10 @@ index b01f8887..6ab60b05 100644
          }
      }
  }
-@@ -1606,9 +1620,10 @@ pub fn audio_play(
-                 (decoder.sample_rate(), decoder.channels())
+@@ -1615,9 +1629,10 @@ pub fn audio_play(
              };
-             let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+             let dsd_rate = DsdRate::from_sample_rate(dsd_sample_rate)
+                 .ok_or_else(|| format!("Unsupported DSD sample rate: {dsd_sample_rate}"))?;
 +            let mut context_rollback = DsdContextRollback::new();
              set_dsd_track_rate(dsd_sample_rate);
              set_dsd_source_channels(dsd_source_channels);
@@ -56,10 +56,10 @@ index b01f8887..6ab60b05 100644
              clear_dsd_native_failure();
              let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
                  requested_mode,
-@@ -1787,9 +1802,10 @@ pub fn audio_queue_next(
-                     (decoder.sample_rate(), decoder.channels())
+@@ -1795,9 +1810,10 @@ pub fn audio_queue_next(
                  };
-                 let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+                 let dsd_rate = DsdRate::from_sample_rate(dsd_sample_rate)
+                     .ok_or_else(|| format!("Unsupported DSD sample rate: {dsd_sample_rate}"))?;
 +                let mut context_rollback = DsdContextRollback::new();
                  set_dsd_track_rate(dsd_sample_rate);
                  set_dsd_source_channels(dsd_source_channels);
@@ -68,7 +68,7 @@ index b01f8887..6ab60b05 100644
                  clear_dsd_native_failure();
                  let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
                      requested_mode,
-@@ -2490,22 +2506,34 @@ mod tests {
+@@ -2511,22 +2527,34 @@ mod tests {
      }
  
      #[test]

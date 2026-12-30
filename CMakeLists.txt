@@ -856,7 +856,7 @@ elseif(UNIX)
     # 安装后的程序按 AppImage 前缀查找同级 Qt 运行时；构建树仍用 CMake 生成的 kit 路径，
     # 否则 CI 中装在独立目录的 Qt 会在运行测试时找不到。
     set_target_properties(RhineMusicDatabase PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
-    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin)
+    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
 else()
     message(FATAL_ERROR "Only Android and Linux Qt builds are supported")
 endif()
@@ -1011,7 +1011,7 @@ elseif(UNIX)
     target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxX11.cpp Qt/src/LinuxX11.h)
     # 安装后的程序按 AppImage 前缀查找同级 Qt 运行时；构建树仍用 CMake 生成的 kit 路径， 否则 CI 中装在独立目录的 Qt 会在运行测试时找不到。
     set_target_properties(RhineMusicDatabase PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
-    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin)
+    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
 else()
     message(FATAL_ERROR "Supported desktop platforms are macOS, Linux and Windows")
 endif()

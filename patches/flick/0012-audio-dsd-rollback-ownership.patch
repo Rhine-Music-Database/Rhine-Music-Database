@@ -1,5 +1,5 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
-index 6ab60b05..b62b085e 100644
+index 168151d5..c0a6a71b 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
 @@ -23,7 +23,7 @@ use once_cell::sync::Lazy;
@@ -19,7 +19,7 @@ index 6ab60b05..b62b085e 100644
  /// Serializes DSD context updates with the stop-side generation check, so a
  /// new track's metadata cannot land between "still current?" and "clear".
  static DSD_CONTEXT_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
-@@ -311,26 +312,36 @@ fn explicit_native_dsd_error(
+@@ -320,26 +321,36 @@ fn explicit_native_dsd_error(
  
  struct DsdContextRollback {
      generation: u32,
@@ -64,7 +64,7 @@ index 6ab60b05..b62b085e 100644
      fn disarm(mut self) {
          self.armed = false;
      }
-@@ -339,11 +350,23 @@ impl DsdContextRollback {
+@@ -348,11 +359,23 @@ impl DsdContextRollback {
  impl Drop for DsdContextRollback {
      fn drop(&mut self) {
          if self.armed {
@@ -91,10 +91,10 @@ index 6ab60b05..b62b085e 100644
              }
          }
      }
-@@ -1620,10 +1643,8 @@ pub fn audio_play(
-                 (decoder.sample_rate(), decoder.channels())
+@@ -1629,10 +1652,8 @@ pub fn audio_play(
              };
-             let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+             let dsd_rate = DsdRate::from_sample_rate(dsd_sample_rate)
+                 .ok_or_else(|| format!("Unsupported DSD sample rate: {dsd_sample_rate}"))?;
 -            let mut context_rollback = DsdContextRollback::new();
 -            set_dsd_track_rate(dsd_sample_rate);
 -            set_dsd_source_channels(dsd_source_channels);
@@ -104,10 +104,10 @@ index 6ab60b05..b62b085e 100644
              clear_dsd_native_failure();
              let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
                  requested_mode,
-@@ -1802,10 +1823,8 @@ pub fn audio_queue_next(
-                     (decoder.sample_rate(), decoder.channels())
+@@ -1810,10 +1831,8 @@ pub fn audio_queue_next(
                  };
-                 let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+                 let dsd_rate = DsdRate::from_sample_rate(dsd_sample_rate)
+                     .ok_or_else(|| format!("Unsupported DSD sample rate: {dsd_sample_rate}"))?;
 -                let mut context_rollback = DsdContextRollback::new();
 -                set_dsd_track_rate(dsd_sample_rate);
 -                set_dsd_source_channels(dsd_source_channels);
@@ -117,7 +117,7 @@ index 6ab60b05..b62b085e 100644
                  clear_dsd_native_failure();
                  let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
                      requested_mode,
-@@ -2155,6 +2174,7 @@ pub fn audio_resume() -> Result<(), String> {
+@@ -2176,6 +2195,7 @@ pub fn audio_resume() -> Result<(), String> {
  
  /// Stop playback completely.
  pub fn audio_stop() -> Result<(), String> {
@@ -125,7 +125,7 @@ index 6ab60b05..b62b085e 100644
      let context_generation = DSD_CONTEXT_GENERATION.load(Ordering::Acquire);
      let completion = with_audio_engine(|handle| handle.stop())?;
      wait_for_native_completion(completion, "Audio stop")?;
-@@ -2511,9 +2531,7 @@ mod tests {
+@@ -2532,9 +2552,7 @@ mod tests {
          clear_dsd_track_rate();
          set_dsd_track_rate(176_400);
          set_dsd_source_channels(2);
@@ -136,7 +136,7 @@ index 6ab60b05..b62b085e 100644
          drop(rollback);
          assert_eq!(current_dsd_track_rate(), Some(176_400));
          assert_eq!(current_dsd_source_channels(), Some(2));
-@@ -2525,10 +2543,7 @@ mod tests {
+@@ -2546,10 +2564,7 @@ mod tests {
          clear_dsd_track_rate();
          set_dsd_track_rate(176_400);
          set_dsd_source_channels(2);
@@ -148,7 +148,7 @@ index 6ab60b05..b62b085e 100644
          set_dsd_track_rate(11_289_600);
          set_dsd_source_channels(8);
          drop(rollback);
-@@ -2537,6 +2552,20 @@ mod tests {
+@@ -2558,6 +2573,20 @@ mod tests {
          clear_dsd_track_rate();
      }
  
@@ -170,10 +170,10 @@ index 6ab60b05..b62b085e 100644
      fn stop_does_not_retire_a_newer_dsd_context() {
          let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index 58224d94..2a0bae2b 100644
+index 52fa8279..12af19ae 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -56,6 +56,11 @@ use std::sync::Arc;
+@@ -57,6 +57,11 @@ use std::sync::Arc;
  use std::thread;
  
  pub static XRUN_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -185,7 +185,7 @@ index 58224d94..2a0bae2b 100644
  
  /// Global 432 Hz tuning override. When enabled the engine leaves bit-perfect
  /// passthrough and runs the DSP path at 432/440 speed. This is experimental
-@@ -1226,6 +1231,8 @@ fn report_thread_panic(
+@@ -1244,6 +1249,8 @@ fn report_thread_panic(
  ///
  /// This is the Send + Sync part that can be stored in a static.
  pub struct AudioEngineHandle {
@@ -194,7 +194,7 @@ index 58224d94..2a0bae2b 100644
      /// Shared callback data
      callback_data: Arc<AudioCallbackData>,
      /// Command sender (to audio thread)
-@@ -1260,12 +1267,17 @@ unsafe impl Send for AudioEngineHandle {}
+@@ -1278,12 +1285,17 @@ unsafe impl Send for AudioEngineHandle {}
  unsafe impl Sync for AudioEngineHandle {}
  
  impl AudioEngineHandle {
@@ -212,7 +212,7 @@ index 58224d94..2a0bae2b 100644
              callback_data: Arc::new(AudioCallbackData::new(
                  sample_rate,
                  2,
-@@ -1865,6 +1877,7 @@ pub fn create_audio_engine(
+@@ -1883,6 +1895,7 @@ pub fn create_audio_engine(
      let audio_thread = audio_thread.map_err(|e| format!("Failed to spawn audio thread: {}", e))?;
  
      Ok(AudioEngineHandle {
@@ -220,7 +220,7 @@ index 58224d94..2a0bae2b 100644
          callback_data,
          command_tx,
          event_rx,
-@@ -3280,6 +3293,7 @@ pub fn create_audio_engine(
+@@ -3171,6 +3184,7 @@ pub fn create_audio_engine(
      let audio_thread = audio_thread.map_err(|e| format!("Failed to spawn audio thread: {}", e))?;
  
      Ok(AudioEngineHandle {
@@ -228,7 +228,7 @@ index 58224d94..2a0bae2b 100644
          callback_data,
          command_tx,
          event_rx,
-@@ -8424,4 +8438,11 @@ mod tests {
+@@ -8322,4 +8336,11 @@ mod tests {
  
          assert!(data.progress_snapshot().is_none());
      }
