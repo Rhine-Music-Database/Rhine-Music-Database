@@ -1,4 +1,7 @@
 #include "NativeApplication.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "AppStorage.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
@@ -186,7 +189,29 @@ QJsonObject MusicLibrary::sessionState() const {
                                      {"newSongArea", discover->newSongArea}}}};
 }
 
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+bool MusicLibrary::deferWebSession(const QJsonObject &saved, std::function<void()> resume) {
+    const auto expected = saved["uid"].toString();
+    if (provider != WebMusic::Id || saved["provider"] != provider || !uid.isEmpty() ||
+        expected.isEmpty() || expected != host->preference("account-id-" + provider)) {
+        return false;
+    }
+    m_resumeWebSession = [this, expected, selection = m_selectionGeneration, query = keyword,
+                          resume = std::move(resume)] {
+        if (provider == WebMusic::Id && uid == expected && selection == m_selectionGeneration && keyword == query) {
+            resume();
+        }
+    };
+    return true;
+}
+
+#endif
 bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (deferWebSession(saved, [this, saved] { restoreSessionState(saved); })) {
+        return false;
+    }
+#endif
     const auto savedVariant = saved["variant"].toString(saved["edition"].toString());
     // 启动时可能已经切换音源或尚未恢复登录。先取回各自的排序，避免下一次保存覆盖它们。
     const auto savedProvider = saved["provider"].toString();
@@ -429,6 +454,21 @@ QJsonObject NativeApplication::sessionState(bool includePlaybackState) const {
 }
 
 bool NativeApplication::restoreSessionState(const QJsonObject &saved) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (saved["version"] == 1 && music.deferWebSession(saved["library"].toObject(), [this, saved] {
+            if (restoreSessionState(saved)) {
+                music.refreshArchive();
+                music.restoreArchivePlaybackSelection();
+                hud.trackListMode = false;
+                hud.lyricsMode = false;
+                if (!hud.modal.isEmpty()) {
+                    hud.action("close-modal");
+                }
+            }
+        })) {
+        return false;
+    }
+#endif
     if (saved["version"] != 1 || !music.restoreSessionState(saved["library"].toObject())) {
         return false;
     }
@@ -475,6 +515,11 @@ void NativeApplication::saveSessionOnExit() {
 }
 
 void NativeApplication::writeSession(bool includePlaybackState) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (music.webSessionPending()) {
+        return;
+    }
+#endif
     if (m_host->offline) {
         return;
     }

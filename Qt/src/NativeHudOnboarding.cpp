@@ -1,4 +1,7 @@
 #include "NativeHud.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "AppBrand.h"
 #include "ProviderRegistry.h"
 #include <QBuffer>
@@ -70,6 +73,15 @@ QJsonObject NativeHud::onboardingState() const {
         };
         // 内置曲库放在列表最前，选中即可直接进入下一步。
         appendBuiltin(QStringLiteral("siren"), QStringLiteral("塞壬唱片"));
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        const bool webSource = m_music->isAppleMusic();
+        platforms.append(QJsonObject{{"id", WebMusic::Id},
+                                     {"name", "Apple Music"},
+                                     {"builtin", true},
+                                     {"login", true},
+                                     {"busy", webSource && (m_music->accountLoading || m_music->restoringAccount)},
+                                     {"connected", webSource && !m_music->uid.isEmpty() && !m_music->accountExpired}});
+#endif
         if (PlatformFeatures::LocalMusic) {
             appendBuiltin(QStringLiteral("local"), QStringLiteral("本地音乐"));
         }
@@ -374,6 +386,14 @@ void NativeHud::onboardingAction(const QString &command) {
             if (platform["id"] != id || platform["connected"].toBool()) {
                 continue;
             }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            if (id == WebMusic::Id) {
+                if (!platform["busy"].toBool() && m_onboardingInstall.isEmpty()) {
+                    action("music:login:" + id);
+                }
+                return;
+            }
+#endif
             if (platform["builtin"].toBool()) {
                 action("provider:" + id);
                 return;

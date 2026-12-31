@@ -30,7 +30,7 @@ class MusicPlayer : public QObject {
     QJsonObject sessionState(bool includePlaybackState = false) const;
     void restoreSessionState(const QJsonObject &saved);
     void tick(double time, bool force = false);
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
     bool animatingWords() const;
     double lyricFramePosition() const;
 #endif
@@ -83,6 +83,9 @@ class MusicPlayer : public QObject {
 #endif
     void setPauseAfterCurrentTrack(bool enabled);
     void clearHistory();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    void clearWebHistory();
+#endif
     QJsonObject clearPlayHistory();
     void registerStorageOperations(StorageCoordinator &storage);
     void flushPlaybackReport(bool waitForCompletion = false, int timeoutMs = 1500, bool finishActive = false);
@@ -131,7 +134,7 @@ class MusicPlayer : public QObject {
     quint64 m_generation = 0;
     qint64 m_endSerial = 0;
     double m_lastPoll = -1;
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
     QElapsedTimer m_lyricSampleAge;
 #endif
     std::optional<double> m_resumePosition;
@@ -163,6 +166,9 @@ class MusicPlayer : public QObject {
     MusicApi::Valid valid(quint64 generation);
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
                  const QJsonObject &adoptedAudio = {}, const QString &previousTrackIdentity = {});
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    void prepareWebMusic(const QJsonObject &track, quint64 generation, bool reload);
+#endif
     QString effectivePlaybackQuality() const;
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false,
                               std::optional<qint64> ended = std::nullopt);

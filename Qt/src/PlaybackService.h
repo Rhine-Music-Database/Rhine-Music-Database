@@ -24,6 +24,9 @@ class PlaybackService : public QObject {
     void shutdown();
 
   private:
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    friend struct WebMusicTestAccess;
+#endif
     class SessionWriter;
     struct Client {
         QByteArray buffer;
@@ -92,4 +95,7 @@ class PlaybackService : public QObject {
     void publish();
     void restoreSession();
     void saveSession(bool includePlaybackState = false);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    void clearWebPlayback();
+#endif
 };

@@ -1,4 +1,8 @@
 #include "MusicLibrary.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#include "WebMusicSession.h"
+#endif
 #include "storage/RenderCacheStorage.h"
 #include "ProviderRegistry.h"
 #include "PlatformFeatures.h"
@@ -203,6 +207,9 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
             continueSourcePlayback();
         });
     });
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    observeWebMusicAuthorization(this, host);
+#endif
     connect(host, &Host::pluginsReloaded, this, &MusicLibrary::reloadPluginState);
     maintainSearchIndex();
 }
@@ -248,6 +255,12 @@ void MusicLibrary::publishChange(Change change) {
 
 /** 插件安装、更新或启停后重建当前来源的 descriptor 派生状态，无需用户手动切源。 */
 void MusicLibrary::reloadPluginState() {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 该来源内置于社区版，与插件清单无关。重载插件不能取消其授权或重置当前资料库。
+    if (provider == WebMusic::Id) {
+        return;
+    }
+#endif
     const auto &registry = ProviderRegistry::instance();
     if (!registry.contains(provider)) {
         auto fallback = registry.defaultId();
@@ -573,6 +586,13 @@ QString MusicLibrary::sourceMessage(int lane) const {
     }
     return QStringLiteral("暂无") + columns[lane];
 }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+
+// 复用现有 Apple Music 界面和操作语义。社区版允许用户随时在多个来源间切换。
+bool MusicLibrary::isAppleMusic() const {
+    return provider == WebMusic::Id;
+}
+#endif
 
 QString MusicLibrary::accountKey() const {
     return providerVariant.isEmpty() ? provider : provider + "-" + providerVariant;
@@ -1922,6 +1942,11 @@ void MusicLibrary::loadMoreSource(int lane) {
     } else {
         operation = "userPlaylists";
         arguments = {user};
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (provider == WebMusic::Id) {
+            arguments.append(playlistCursor);
+        }
+#endif
     }
     api.call(
         operation, arguments,
@@ -2479,6 +2504,16 @@ QString MusicLibrary::sourceURL(QJsonObject value) const {
 #ifdef RHINE_MUSICKIT
     const auto link = value["sourceUrl"].toString();
     return QUrl(link).host() == "music.apple.com" ? link : QString();
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (source == WebMusic::Id) {
+        const auto link = value["sourceUrl"].toString();
+        const QUrl url(link, QUrl::StrictMode);
+        return url.isValid() && url.scheme() == "https" && url.host() == "music.apple.com" &&
+                       url.userInfo().isEmpty() && url.port() == -1
+                   ? link
+                   : QString();
+    }
 #endif
     const auto links = ProviderRegistry::instance().descriptor(source)["links"].toObject();
     const auto templates = links["webTemplates"].toObject();

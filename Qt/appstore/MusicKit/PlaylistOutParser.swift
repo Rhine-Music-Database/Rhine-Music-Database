@@ -81,13 +81,11 @@ enum ShareParseError: LocalizedError, Equatable {
                 return "外部 Playlist Out 解析服务触发限流（约每分钟 6 次），请等待 \(seconds) 秒后重试（非播放器故障）。"
             }
             return "外部 Playlist Out 解析服务触发限流（约每分钟 6 次），请稍后再试（非播放器故障）。"
-        case .upstreamFailure(let code, let detail):
-            if let detail, !detail.isEmpty {
-                return "外部 Playlist Out 解析服务或源音乐平台异常（HTTP \(code)）：\(detail)"
-            }
+        // 上游错误可能回显平台名或用户的分享文案，只展示本地提示。
+        case .upstreamFailure(let code, _):
             return "外部 Playlist Out 解析服务或源音乐平台暂时不可用（HTTP \(code)），请稍后重试。"
-        case .apiError(let detail):
-            return "外部 Playlist Out 解析服务返回失败：\(detail)"
+        case .apiError:
+            return "Playlist Out 未能解析歌单，请检查公开链接后重试。"
         case .invalidResponse:
             return "外部 Playlist Out 解析服务返回的数据格式异常，请稍后重试。"
         case .emptyPlaylist:

@@ -76,7 +76,11 @@ void NativeHud::archiveSwipeAction(const QString &action) {
     if (action.startsWith("mobile:swipe-next:")) {
         showQueueFeedback(true, m_music->player.enqueue(song, true));
     } else if (action.startsWith("mobile:swipe-busy:") || m_music->writeLoading) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if ((m_music->provider == "apple" || m_music->isAppleMusic()) && m_music->viewingFavoriteSongs()) return;
+#else
         if (m_music->provider == "apple" && m_music->viewingFavoriteSongs()) return;
+#endif
         emit m_music->favoriteFeedback(m_music->writeLoading ? QStringLiteral("正在同步，请稍后再试")
                                                           : QStringLiteral("同步已完成，请重新左滑"));
     } else if (canRemoveArchiveTrack()) {

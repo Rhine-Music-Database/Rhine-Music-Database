@@ -1,4 +1,7 @@
 #include "MusicLibrary.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "MusicData.h"
 #include "PlatformFeatures.h"
 #include "ProviderRegistry.h"
@@ -326,6 +329,9 @@ void MusicLibrary::resetSearchIndex() {
     m_searchIndexAccount.clear();
     m_searchIndexPlaylistsPending = m_searchIndexAlbumsPending = false;
     m_searchIndexAlbumOffset = 0;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    m_webSearchPlaylistOffset = 0;
+#endif
     m_searchPlaylistRetryAt = m_searchAlbumRetryAt = 0;
     m_searchCollections.clear();
     m_searchCollectionOrder.clear();
@@ -525,6 +531,11 @@ void MusicLibrary::advanceSearchIndex() {
     if (m_searchIndexPlaylistsPending && m_searchPlaylistRetryAt <= now) {
         operation = "userPlaylists";
         args = {uid};
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (provider == WebMusic::Id && m_webSearchPlaylistOffset > 0) {
+            args.append(m_webSearchPlaylistOffset);
+        }
+#endif
         refresh = m_searchPlaylistRetryAt != 0;
     } else if (m_searchIndexAlbumsPending && m_searchAlbumRetryAt <= now) {
         operation = "likedAlbums";
@@ -575,6 +586,16 @@ void MusicLibrary::advanceSearchIndex() {
                 addSearchCollections(page["items"].toArray());
                 const int count = page["rawCount"].toInt();
                 const bool more = page["more"].toBool();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+                if (provider == WebMusic::Id && operation == "userPlaylists") {
+                    success = page["items"].isArray() && !page["incomplete"].toBool() && (!more || count > 0);
+                    if (success) {
+                        m_webSearchPlaylistOffset += count;
+                        m_searchIndexPlaylistsPending = more;
+                        m_searchPlaylistRetryAt = 0;
+                    }
+                } else {
+#endif
                 success = page["items"].isArray() && !page["incomplete"].toBool() &&
                           (!more || (operation == "likedAlbums" && count > 0));
                 if (success && operation == "userPlaylists") {
@@ -583,6 +604,9 @@ void MusicLibrary::advanceSearchIndex() {
                     m_searchIndexAlbumOffset += count;
                     m_searchIndexAlbumsPending = more;
                 }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+                }
+#endif
             } else if (success) {
                 auto &entry = m_searchCollections[key];
                 if (operation == "detail") {

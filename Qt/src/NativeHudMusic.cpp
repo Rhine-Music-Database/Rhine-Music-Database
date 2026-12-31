@@ -1,4 +1,7 @@
 #include "NativeHud.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "MusicData.h"
 #include "MusicGrouping.h"
 #include "ProviderRegistry.h"
@@ -146,6 +149,24 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         } else {
             setPlaylistImportVisible(true);
         }
+        return;
+    }
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 内置来源直接进入账号控制器。带目标的插件登录仍由后面的插件权限检查处理。
+    if (name == "login" && parts.value(2, music.provider) == WebMusic::Id) {
+        const QPointer<NativeHud> owner(this);
+        const bool onboarding = m_onboardingPage == "platform";
+        music.switchProvider(WebMusic::Id, {}, [owner, onboarding](bool) {
+            if (!owner || (onboarding && owner->m_onboardingPage != "platform")) {
+                return;
+            }
+            const auto &current = *owner->m_music;
+            if (current.isAppleMusic() && current.uid.isEmpty() && !current.accountLoading &&
+                !current.restoringAccount) {
+                owner->startAccountLogin();
+            }
+        });
         return;
     }
 #endif

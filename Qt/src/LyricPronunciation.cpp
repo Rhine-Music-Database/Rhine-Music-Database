@@ -1,4 +1,7 @@
 #include "LyricPronunciation.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "Glyphs.h"
 #include "Host.h"
 #include "LyricsController.h"
@@ -333,6 +336,11 @@ QJsonArray Display::cantonesePlainLines() const {
 #ifdef RHINE_MUSICKIT
     return m_plainLines;
 #else
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_track["provider"] == WebMusic::Id) {
+        return m_plainLines;
+    }
+#endif
     return cantonese() ? m_plainLines : QJsonArray{};
 #endif
 }
@@ -471,6 +479,21 @@ void Display::sync(const QJsonObject &document, const QJsonObject &track) {
     if (m_document != document || m_track != track) {
         m_document = document;
         m_track = track;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        // 与原生歌词页一样，纯文本也逐行排版。切源后丢弃旧的注音结果，只显示来源自带的译文。
+        if (track["provider"] == WebMusic::Id) {
+            clearReadings();
+            m_trackKey.clear();
+            m_romaji = {};
+            m_hasHan = m_canFurigana = m_autoCantonese = false;
+            m_plainLines = document["plainLines"].toArray();
+            const auto rows = m_plainLines.isEmpty() ? document["lines"].toArray() : m_plainLines;
+            m_hasTranslation = std::any_of(rows.begin(), rows.end(), [](const QJsonValue &value) {
+                return !value.toObject()["translation"].toString().trimmed().isEmpty();
+            });
+            return;
+        }
+#endif
         m_trackKey = track["provider"].toString().isEmpty() || track["id"].toString().isEmpty()
                          ? QString()
                          : LyricsController::trackKey(track);
@@ -596,7 +619,7 @@ Row layoutRow(Glyphs &glyphs, const QJsonObject &line, const QJsonValue &annotat
     return row;
 }
 
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
 // Keep the original shaping of wrapped runs. Clip only the highlighted copy.
 double sungWidth(Glyphs &glyphs, const QJsonObject &line, const Run &run, double time, qsizetype &cursor) {
     const auto words = line["words"].toArray();

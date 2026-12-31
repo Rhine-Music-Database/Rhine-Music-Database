@@ -2,6 +2,9 @@
 #include "MusicData.h"
 #include "PlatformFeatures.h"
 #include "LyricsController.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include <algorithm>
 #include <cmath>
 
@@ -118,7 +121,7 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
         auto color = c.ink;
         color[3] = (isActive ? 1. : inactiveOpacity) * edge;
         const bool blur = blurFollowing && follow && hasActive && index > active;
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
         qsizetype cursor = 0;
 #endif
         for (const auto &run : row.runs) {
@@ -129,8 +132,12 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
             if (!original) {
                 runColor[3] = color.at(3).toDouble() * (run.role == Role::Translation ? 0.65 : 0.82);
             }
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            if (isActive && original && source["playingProvider"] == WebMusic::Id && document["timing"] == "word") {
+#else
             if (isActive && original) {
+#endif
                 const auto time = source["lyricPositionMs"].toDouble(m_player.positionMs) +
                                   source["lyricOffsetMs"].toDouble() + document["offsetMs"].toDouble();
                 const auto fill = LyricPronunciation::sungWidth(glyphs, lines.at(index).toObject(), run, time, cursor);
@@ -276,7 +283,11 @@ void ResponsiveHudLayout::actionMenu(ResponsiveHudCanvas &c, bool queuePage, con
     const bool cantonese = currentTrack && source["canSetCantonese"].toBool();
     const auto provider = source["playingProvider"].toString(source["provider"].toString());
     const bool canSelect = currentTrack && m_player.hasTrack && LyricsController::canSelectSource(provider);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    const bool sourceHeading = lyrics && canSelect && provider == WebMusic::Id;
+#else
     const bool sourceHeading = lyrics && canSelect && provider == "apple";
+#endif
     struct Entry {
         QString title;
         QString route;

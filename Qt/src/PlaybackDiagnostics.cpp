@@ -1,4 +1,7 @@
 #include "PlaybackDiagnostics.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusicDiagnostics.h"
+#endif
 #include <QStringList>
 #include <cmath>
 
@@ -84,6 +87,9 @@ QJsonObject PlaybackDiagnostics::numericFields(const QJsonObject &values) {
                             "outputProcessedMs",
                             "outputFallback",
                             "outputBackend",
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+                            "webMusicPhase",
+#endif
                             "outputShareMode",
                             "sourceSampleRateHz",
                             "sourceChannels",
@@ -246,7 +252,11 @@ void PlaybackDiagnostics::record(const QString &event, const QJsonObject &values
 }
 
 QJsonObject PlaybackDiagnostics::report() const {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    QJsonObject report{
+#else
     return {
+#endif
         {"events", m_events},
         {"omittedEvents", m_omitted},
         {"mediaHttpStatusAvailable", true},
@@ -319,4 +329,8 @@ QJsonObject PlaybackDiagnostics::report() const {
                               "unreachable,7=host-unreachable,8=canceled"},
              {"networkReachability", "QNetworkInformation::Reachability; absent=unavailable"},
              {"networkTransport", "QNetworkInformation::TransportMedium; absent=unavailable"}}}};
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    WebMusicDiagnostics::adaptReport(report, m_events);
+    return report;
+#endif
 }

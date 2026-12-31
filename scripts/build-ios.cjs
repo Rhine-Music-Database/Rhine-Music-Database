@@ -89,7 +89,7 @@ function prepareResources() {
     run(process.execPath, ['scripts/build.cjs', '--resources-only', ...args], { env });
     // 沿用桌面资源白名单和许可证闭包，再用 iOS 专用 bundle 替换协议层。
     fs.rmSync(resources, { recursive: true, force: true });
-    run(process.execPath, ['scripts/package-resources.cjs', resources, ...args]);
+    run(process.execPath, ['scripts/package-resources.cjs', resources, ...args, ...(sirenTest ? ['--siren-test'] : [])]);
     if (!store) {
         prepareBridge();
     }
