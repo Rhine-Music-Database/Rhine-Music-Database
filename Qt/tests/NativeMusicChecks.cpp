@@ -547,7 +547,7 @@ bool runNativeMusicChecks(const QString &root) {
     }
     QStringList remoteProviders;
     for (const auto &id : ProviderRegistry::instance().ids()) {
-        if (id != "local" && id != "siren") {
+        if (!ProviderRegistry::instance().manifest(id).isEmpty()) {
             remoteProviders.append(id);
         }
     }

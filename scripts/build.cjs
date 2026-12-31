@@ -301,6 +301,7 @@ function buildQt() {
         `-DCMAKE_BUILD_TYPE=${config}`,
         '-DRHINE_PACKAGE_APP=OFF',
         ...distributionArgs(),
+        ...(macStore ? [`-DRHINE_NON_EXEMPT_ENCRYPTION=${process.env.ITS_APP_USES_NON_EXEMPT_ENCRYPTION || ''}`] : []),
         `-DRHINE_VERSION=${version.version}`,
         `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
     ];
@@ -1175,7 +1176,7 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
     if ((profile === 'appstore') !== macStore) {
         throw new Error('Distribution does not match the deployment directory');
     }
-    const output = macStore ? path.join('output/appstore', path.basename(defaultAppPath)) : defaultAppPath;
+    const output = macStore ? path.join('output/appstore', 'Track 0.app') : defaultAppPath;
     const app = path.resolve(existingBundle || output);
     if (!existingBundle && fs.existsSync(app)) {
         fs.renameSync(app, app + '.previous-' + Date.now());
@@ -1401,6 +1402,10 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
             run('codesign', ['--force', '--sign', '-', path.join(app, 'Contents/MacOS/sentry-crash')]);
         }
         // 先封装 helper 的资源签名，再签外层应用，避免沿用链接器留下的裸可执行文件签名。
+        const musicHost = path.join(app, 'Contents/Helpers/RhineMusicWebHost.app');
+        if (fs.existsSync(musicHost)) {
+            run('codesign', ['--force', '--sign', '-', musicHost]);
+        }
         run('codesign', [
             '--force',
             '--sign',

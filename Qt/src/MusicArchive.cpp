@@ -72,6 +72,12 @@ int archiveTrackPosition(const QJsonArray &songs, const QJsonObject &song) {
 }
 
 void MusicLibrary::restoreArchivePlaybackSelection() {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 空队列的默认选择也会递增选择代数。等同一账号验证后再恢复一次。
+    if (webSessionPending()) {
+        return;
+    }
+#endif
     // 首次播放快照只恢复状态，不触发普通切歌通知。
     auto song = player.current;
     if (song.isEmpty() && !player.queue.isEmpty()) {
@@ -871,7 +877,11 @@ void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool pre
 
 bool MusicLibrary::viewingFavoriteSongs() const {
     // Apple 的第 1 栏是资料库歌曲，只有单独的喜爱歌单可以取消喜爱。
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == "apple" || isAppleMusic()) {
+#else
     if (provider == "apple") {
+#endif
         return directory && directory->item["kind"] == "playlist" &&
                (directory->item["appleFavorites"].toBool() || (archiveViewing() && m_archiveKey == AppleFavoritesKey));
     }

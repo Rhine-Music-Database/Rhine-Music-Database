@@ -148,10 +148,17 @@ class MusicLibrary : public QObject {
     ~MusicLibrary() override;
     QJsonObject sessionState() const;
     bool restoreSessionState(const QJsonObject &saved);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    bool deferWebSession(const QJsonObject &saved, std::function<void()> resume);
+    bool webSessionPending() const { return bool(m_resumeWebSession); }
+#endif
     void changed();
     bool isLocal() const {
         return provider == "local";
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    bool isAppleMusic() const;
+#else
     static constexpr bool isAppleMusic() {
 #ifdef RHINE_MUSICKIT
         return true;
@@ -159,6 +166,7 @@ class MusicLibrary : public QObject {
         return false;
 #endif
     }
+#endif
     bool isSiren() const {
         return provider == "siren";
     }
@@ -603,6 +611,9 @@ class MusicLibrary : public QObject {
     bool m_searchIndexPlaylistsPending = false;
     bool m_searchIndexAlbumsPending = false;
     int m_searchIndexAlbumOffset = 0;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    int m_webSearchPlaylistOffset = 0;
+#endif
     qint64 m_searchPlaylistRetryAt = 0;
     qint64 m_searchAlbumRetryAt = 0;
     QHash<QString, IndexedCollection> m_searchCollections;
@@ -679,6 +690,9 @@ class MusicLibrary : public QObject {
     bool m_sourcePlaybackScheduled = false;
     void continueSourcePlayback();
     QString m_accountError;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    std::function<void()> m_resumeWebSession;
+#endif
     std::array<QString, 5> m_sourceErrors;
     void restoreCachedAccount();
     void rememberIdentityName(QString provider, QString name);

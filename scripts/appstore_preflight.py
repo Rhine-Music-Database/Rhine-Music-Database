@@ -79,12 +79,11 @@ def sources():
         if 'output' not in file.parts and 'com.apple.developer.musickit' in file.read_text():
             errors.append('移除手写权限 ' + locate(file.relative_to(root), 'com.apple.developer.musickit'))
 
-    checks.append(('macOS 沙盒声明位于 ' + '、'.join(mac_sandbox) if mac_sandbox else '未找到 macOS 沙盒权限声明') + '。当前商店目标仅支持 iOS 和 iPadOS。' + locate('cmake/distributions/appstore.cmake', 'requires iOS'))
+    checks.append(('macOS 沙盒声明位于 ' + '、'.join(mac_sandbox) if mac_sandbox else '未找到 macOS 沙盒权限声明') + '。此脚本只预检 iOS 和 iPadOS，macOS 另行验收。' + locate('cmake/distributions/appstore.cmake', 'requires iOS'))
 
 
 def binaries(pbx):
     static = set(build.glob('Release-iphoneos/*.a')) | set(build.glob('_deps/**/Release-iphoneos/*.a'))
-    static.update(build.glob('librhine_dsp.a'))
     for path in re.findall(r'/\* (/[^*\n]+?\.(?:framework|a)) \*/ = {isa = PBXFileReference', pbx):
         lib = Path(path)
         if lib.suffix == '.framework':
@@ -128,8 +127,11 @@ def device():
         r'ffmpegmediaplugin|lib(?:avcodec|avformat|avutil|swresample|swscale)\.(?:xc)?framework', pbx, re.I),
         '商店工程必须只使用原生 Darwin 多媒体插件，检查 ' + media)
     checks.append('核查 Darwin 媒体插件，并禁止 FFmpeg 插件、框架、动态链接和许可资源。' + media + '、' + locate('scripts/audit-ios.py', 'Unexpected FFmpeg marker'))
-    for flag in ('DSP', 'SQL_CACHE'):
-        require('RHINE_ENABLE_' + flag + ':BOOL=ON' in cache, '缺少 ' + flag + '，见 ' + locate('cmake/distributions/appstore.cmake', 'DSP'))
+    require('RHINE_ENABLE_SQL_CACHE:BOOL=ON' in cache, '缺少 SQL_CACHE，见 ' +
+            locate('cmake/distributions/appstore.cmake', 'SQL_CACHE'))
+    require(not any(marker in pbx for marker in ('librhine_dsp.a', 'AutoEq.cpp', 'autoeq_catalog.json',
+                                                'qrc_rhine_autoeq', 'AcousticTuning.cpp')),
+            'MusicKit 商店工程不应包含声学调音和耳机预设')
     for name in ('MockMusicKitService.swift', 'EchoSiren.cpp', 'BridgeProcessIOS.cpp', 'PluginService.cpp',
                  'PluginInstaller.cpp', 'PluginControl.cpp', 'PluginMarketSource.cpp', 'PluginPackage.cpp',
                  'HostPlugins.cpp', 'AppUpdater.cpp', 'MusicPlayerTelemetry.cpp', 'NodeMobile.framework'):
@@ -141,7 +143,7 @@ def device():
             '目标非 Live，见 ' + locate('Qt/MusicKit.cmake', 'option(USE_MUSICKIT_MOCK'))
     distribution = build / 'rhine-distribution.json'
     require(json.loads(distribution.read_text()) == dict(profile='appstore', updater=False, sentry=False),
-            '渠道不正确，见 ' + locate('cmake/distributions/appstore.cmake', 'DSP'))
+            '渠道不正确，见 ' + locate('cmake/distributions/appstore.cmake', 'SQL_CACHE'))
     info = plistlib.loads((app / 'Info.plist').read_bytes())
     for key, cache_name in [('CFBundleVersion', 'RHINE_IOS_BUILD_NUMBER'), ('CFBundleShortVersionString', 'RHINE_VERSION')]:
         value = re.search(r'^' + cache_name + r':[^=]+=(.*)$', cache, re.M)
@@ -179,9 +181,9 @@ def device():
 def report():
     p0 = [
         '确认显式 App ID、MusicKit 服务、签名和真机订阅。未签名包不能提审。' + locate('Qt/IOS.cmake', 'XCODE_ATTRIBUTE_DEVELOPMENT_TEAM'),
-        '核实 MusicKit 内容同步许可、歌词展示和翻译权，未解决前暂缓提交。' + locate('Qt/src/LyricsController.cpp', 'api("apple").call("lyrics"'),
-        '发布隐私政策并核对镜像、GitHub Raw 和 LRCLIB 的数据处理与商店隐私问卷。' + locate('Qt/MusicKit.cmake', 'set(RHINE_PRIVACY_URL') + '、' + locate('Qt/appstore/MusicKit/LyricSources.swift', 'bikonoo'),
-        '根据最终依赖和实际加密用途确认出口分类与对应声明。' + locate('Qt/IOS.cmake', 'set(RHINE_NON_EXEMPT_ENCRYPTION'),
+        '分别核实 MusicKit 使用范围、歌词展示与翻译权、评论及回复、百科和外部歌单解析许可，未解决前暂缓提交。' + locate('Qt/src/LyricsController.cpp', 'api("apple").call("lyrics"'),
+        '发布隐私政策并核对歌词、评论和 Playlist Out 的留存情况及商店隐私问卷。' + locate('Qt/MusicKit.cmake', 'set(RHINE_PRIVACY_URL') + '、' + locate('Qt/appstore/MusicKit/LyricSources.swift', 'bikonoo'),
+        '根据最终依赖和实际加密用途确认出口分类与对应声明。' + locate('Qt/MusicKit.cmake', 'set(RHINE_NON_EXEMPT_ENCRYPTION'),
     ]
     if any('AppleTransitionAudio.mm' in line for line in hits['弃用接口候选']):
         warnings.append('共享音频库使用 iOS 18 弃用的 tracksWithMediaType，后续改为异步加载。MusicKit 播放经系统播放器。' + locate('Qt/src/AppleTransitionAudio.mm', 'tracksWithMediaType') + '、' + locate('Qt/appstore/MusicKit/Playback.swift', 'ApplicationMusicPlayer.shared'))
@@ -190,14 +192,14 @@ def report():
             warnings.append(f'请核实{group}候选是否进入 Live 调用路径。' + '、'.join(hits[group][:5]))
     warnings.extend([
         '逐项复核下方动态符号和弃用候选。Qt 的窗口访问、框架内部加载及静态库未使用对象均可能命中。' + locate('Qt/IOS.cmake', 'Qt6Core_DIR'),
-        '人工确认 Rhine 名称、包名、Apple Music 字样、图标、字体、HUD 素材与 Qt 授权。' + locate('CMakeLists.txt', 'set(RHINE_IOS_BUNDLE_ID') + '、' + locate('Qt/IOS.cmake', 'Assets/appstore/AppIcon.png') + '、' + locate('Qt/IOS.cmake', 'set(iosName') + '、' + locate('scripts/build-ios.cjs', 'licenses/Qt') + '。测试音与封面仅限 Mock。' + locate('scripts/echo-tone.py', 'frequency') + '、' + locate('Qt/appstore/MusicKit/MockLibrary.json', 'mock://cover'),
+        '人工确认 Track 0 名称、包名、Apple Music 字样、图标、字体、HUD 素材与 Qt 授权。' + locate('CMakeLists.txt', 'set(RHINE_IOS_BUNDLE_ID') + '、' + locate('Qt/IOS.cmake', 'Assets/appstore/AppIcon.png') + '、' + locate('Qt/IOS.cmake', 'set(iosName') + '、' + locate('scripts/build-ios.cjs', 'licenses/Qt') + '。测试音与封面仅限 Mock。' + locate('scripts/echo-tone.py', 'frequency') + '、' + locate('Qt/appstore/MusicKit/MockLibrary.json', 'mock://cover'),
         '用 Xcode Privacy Report 对照真实数据使用。SDK 专用理由保留在各自资源包中。' + locate('Qt/appstore/PrivacyInfo.xcprivacy', 'NSPrivacyAccessedAPITypes') + '、' + locate('Qt/IOS.cmake', 'foreach(module Core Gui)'),
     ])
     checks.extend([
         '插件入口 ' + locate('MusicBridge/core/registry.cjs', 'await loadPluginModule') + '，更新入口 ' + locate('Qt/src/AppUpdater.cpp', 'releases/latest') + '。对照生成工程、渠道清单和二进制检查。' + locate('CMakeLists.txt', 'REMOVE_ITEM RHINE_PLAYBACK_SOURCES'),
         '核查媒体权限、后台音频、启动画面、图标目录、最低版本、架构、运行路径和动态依赖。' + locate('Qt/MusicKit.cmake', 'NSAppleMusicUsageDescription') + '、' + locate('Qt/InfoIOS.plist.in', 'UILaunchScreen') + '、' + locate('scripts/audit-ios.py', 'vtool'),
     ])
-    lines = ['# RHINE MUSIC DATABASE 上架预检', '', '运行 `python3 scripts/appstore_preflight.py`。目标为 Live 设备构建。自动项' +
+    lines = ['# Track 0 上架预检', '', '运行 `python3 scripts/appstore_preflight.py`。目标为 Live 设备构建。自动项' +
              ('有阻断' if errors else '通过') + '，人工 P0 仍需确认。静态规则不能代替签名、真机、版权核查或 Apple 验证。', '']
     for title, items in [('P0 阻断审核项', errors + p0), ('P1 建议优化项', warnings), ('工程与包检查范围', checks)]:
         lines.extend(['## ' + title, ''] + ['- ' + item for item in items] + [''])

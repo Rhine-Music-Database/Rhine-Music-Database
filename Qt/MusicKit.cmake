@@ -1,3 +1,14 @@
+# 留空时由 App Store Connect 在上传时询问，不推断第三方库的出口分类。
+set(RHINE_ENCRYPTION_PLIST "")
+set(RHINE_NON_EXEMPT_ENCRYPTION "" CACHE STRING "Reviewed export compliance answer")
+if(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "NO")
+    set(RHINE_ENCRYPTION_PLIST "<key>ITSAppUsesNonExemptEncryption</key><false/>")
+elseif(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "YES")
+    set(RHINE_ENCRYPTION_PLIST "<key>ITSAppUsesNonExemptEncryption</key><true/>")
+elseif(NOT RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "")
+    message(FATAL_ERROR "Encryption declaration must be YES, NO or empty")
+endif()
+
 if(NOT RHINE_ECHO_SIREN_TEST)
     target_compile_definitions(RhineCore PUBLIC RHINE_MUSICKIT=1)
     enable_language(Swift)
@@ -60,7 +71,7 @@ if(NOT RHINE_ECHO_SIREN_TEST)
     endif()
     set(RHINE_MUSICKIT_PLIST [=[
         <key>NSAppleMusicUsageDescription</key>
-        <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。歌词查询使用 AMLL（歌曲目录 ID）、LRCLIB 或网易云音乐（歌名和歌手）。歌曲分类和评论通过歌名和歌手匹配网易云音乐。翻译在设备上完成。</string>
+        <string>Track 0 需要访问 Apple Music 和媒体资料库，以检查订阅、搜索和播放歌曲、读取歌单与最近播放记录，并按你的操作管理资料库、歌单和收藏。</string>
         ]=])
     if(IOS)
         string(APPEND RHINE_MUSICKIT_PLIST "<key>UIBackgroundModes</key><array><string>audio</string></array>")

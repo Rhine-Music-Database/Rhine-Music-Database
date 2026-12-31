@@ -1,5 +1,8 @@
 #include "AppBrand.h"
 #include "NativeHud.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "CollectionDetailCard.h"
 #include "DiscoverArtwork.h"
 #include "MusicData.h"
@@ -1241,9 +1244,14 @@ void NativeHud::lyricsPanel(double x, double width, double actionInset) {
     constexpr double bottom = 889;
     const auto document = lyrics.document();
     int lyricIndex = lyrics.index;
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
     const auto position = player.lyricFramePosition();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    const bool wordTiming = m_music->isAppleMusic() && document["timing"] == "word";
+    if (wordTiming) {
+#else
     if (document["timing"] == "word") {
+#endif
         lyricIndex = LyricsController::activeLineIndex(document, position, lyrics.offsetMs);
     }
 #endif
@@ -1360,7 +1368,7 @@ void NativeHud::lyricsPanel(double x, double width, double actionInset) {
         const auto edge = std::clamp(std::min((y + height - top) / 55, (bottom - y) / 55), 0.0, 1.0);
         const double inactiveOpacity = !timed || browsing ? 0.78 : 0.28;
         color[3] = (isActive ? 1 : inactiveOpacity) * edge;
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
         qsizetype cursor = 0;
 #endif
         for (const auto &run : row.runs) {
@@ -1371,8 +1379,12 @@ void NativeHud::lyricsPanel(double x, double width, double actionInset) {
             if (!original) {
                 runColor[3] = color.at(3).toDouble() * (run.role == Role::Translation ? 0.65 : 0.82);
             }
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            if (wordTiming && isActive && original) {
+#else
             if (isActive && original) {
+#endif
                 const auto time = position + lyrics.offsetMs + document["offsetMs"].toDouble();
                 const auto fill = LyricPronunciation::sungWidth(*m_glyphs, line, run, time, cursor);
                 if (fill >= 0) {
@@ -1644,9 +1656,19 @@ void NativeHud::container(double width, double opacity) {
             }
         }
         card.subscribe = {label, "music:subscribe", subscribed};
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (music.provider == WebMusic::Id && WebMusic::favoriteId(item).toString().isEmpty()) {
+            card.subscribe = {};
+        }
+#endif
     }
     if (!music.isLocal() && !item["virtual"].toBool() && !item["localCollection"].toBool()) {
         card.source = {music.providerName() + " ↗", "music:source"};
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (music.provider == WebMusic::Id && music.sourceURL().isEmpty()) {
+            card.source = {};
+        }
+#endif
         if (trackCollection) {
             if (music.sourceURL().isEmpty()) {
                 card.source = {};

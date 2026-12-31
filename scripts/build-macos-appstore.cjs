@@ -29,6 +29,7 @@ execFileSync('cmake', [
     '-S', '.', '-B', build, '-G', 'Xcode',
     `-DCMAKE_PREFIX_PATH=${qt}`,
     '-DRHINE_DISTRIBUTION=appstore',
+    `-DRHINE_NON_EXEMPT_ENCRYPTION=${env.ITS_APP_USES_NON_EXEMPT_ENCRYPTION || ''}`,
     '-DRHINE_RELEASE_BUILD=ON',
     '-DRHINE_PACKAGE_APP=ON',
     '-DCMAKE_XCODE_ATTRIBUTE_SKIP_INSTALL=YES',

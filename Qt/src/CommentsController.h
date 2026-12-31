@@ -59,6 +59,9 @@ class CommentsController : public QObject {
     QString m_cursor;
     int m_pages = 0;
     quint64 m_generation = 0;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    quint64 m_webRefreshGeneration = 0;
+#endif
     QJsonObject m_track;
     QHash<QString, QString> m_matches;
     QSet<QString> m_avatarRequests;

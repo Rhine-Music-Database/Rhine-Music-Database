@@ -14,11 +14,27 @@ const [build = 'output/qt-build', app = layout.app] = positionals;
 const config = readDistribution(build);
 const mac = process.platform === 'darwin';
 const win = process.platform === 'win32';
+if (mac) {
+    const flag = path.join(build, 'rhine-musickit-js.txt');
+    const host = path.join(app, 'Contents/Helpers/RhineMusicWebHost.app');
+    if (
+        config.profile === 'appstore' ||
+        (fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').trim() === 'OFF')
+    ) {
+        assert(!fs.existsSync(host), 'Unexpected community helper: RhineMusicWebHost.app');
+    }
+}
 // CI 的预期独立于生成清单，防止配置和产物一起回退到默认值。
 if (values.expect !== undefined) {
     assert(['default', 'trimmed'].includes(values.expect), 'Expected default or trimmed');
     const enabled = values.expect === 'default';
     assert.deepEqual(config, { profile: 'community', updater: enabled, sentry: enabled && (mac || win) });
+    if (mac && enabled) {
+        const host = path.join(app, 'Contents/Helpers/RhineMusicWebHost.app/Contents');
+        for (const file of ['MacOS/RhineMusicWebHost', 'Resources/player.html']) {
+            assert(fs.existsSync(path.join(host, file)), `Missing built-in Apple Music component: ${file}`);
+        }
+    }
 }
 const service = {
     darwin: 'Contents/Helpers/RhinePlaybackService.app/Contents/MacOS/RhinePlaybackService',
@@ -66,6 +82,21 @@ if (config.profile === 'appstore') {
     const info = JSON.parse(execFileSync('plutil', [
         '-convert', 'json', '-o', '-', path.join(app, 'Contents/Info.plist'),
     ]));
+    const binary = fs.readFileSync(path.join(app, layout.executable));
+    for (const marker of ['autoeq_catalog.json', 'jaakkopasanen/AutoEq', 'settings:autoeq']) {
+        const wide = Buffer.from(marker, 'utf16le');
+        assert(!binary.includes(marker) && !binary.includes(wide) && !binary.includes(wide.swap16()), marker);
+    }
+    const label = Buffer.from('网易云', 'utf16le');
+    assert(!binary.includes('网易云') && !binary.includes(label) && !binary.includes(label.swap16()));
+    assert.doesNotMatch(fs.readFileSync(path.join(app, layout.resourceDirectory, 'NOTICE'), 'utf8'), /网易云|AutoEq/);
+    assert.doesNotMatch(info.NSAppleMusicUsageDescription, /网易云/);
+    assert.equal(info.CFBundleName, 'Track 0');
+    assert.equal(info.CFBundleDisplayName, 'Track 0');
+    const cache = fs.readFileSync(path.join(build, 'CMakeCache.txt'), 'utf8');
+    assert.equal(info.CFBundleIdentifier, cache.match(/^RHINE_MAC_BUNDLE_ID:[^=]+=(.*)$/m)?.[1]);
+    const answer = cache.match(/^RHINE_NON_EXEMPT_ENCRYPTION:[^=]+=(.*)$/m)?.[1] || '';
+    assert.equal(info.ITSAppUsesNonExemptEncryption, { YES: true, NO: false, '': undefined }[answer]);
     assert(info.NSAppleMusicUsageDescription && !info.CFBundleDocumentTypes && !info.UIBackgroundModes);
     const libraries = execFileSync('otool', ['-L', path.join(app, layout.executable)], { encoding: 'utf8' });
     assert.match(libraries, /MusicKit\.framework/);

@@ -364,9 +364,11 @@ QJsonArray NativeHud::searchTags() const {
         }
     }
     auto online = m_music->searchOnlineName();
+#ifndef RHINE_APP_STORE
     if (online.startsWith(QStringLiteral("网易云"))) {
         online = QStringLiteral("网易云");
     }
+#endif
     const QList<QPair<QString, QString>> labels{
         {"song", "歌曲"},     {"album", "专辑"},     {"playlist", "歌单"}, {"artist", "歌手"},
         {"folder", "文件夹"}, {"library", "资料库"}, {"online", online}};

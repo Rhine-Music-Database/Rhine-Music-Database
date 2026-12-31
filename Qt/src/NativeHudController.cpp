@@ -362,6 +362,11 @@ void NativeHud::confirmPluginInitialization(const QString &providerName, std::fu
 }
 
 void NativeHud::openModal(QString kind, bool returning) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (kind == "tuning" && m_music->isAppleMusic()) {
+        return;
+    }
+#endif
     if (!PlatformFeatures::ExternalPlugins && (kind == "plugins" || kind.startsWith("plugin-"))) {
         return;
     }
@@ -1318,7 +1323,11 @@ void NativeHud::playerAction(const QStringList &parts) {
         if (player.current.value("provider") == "siren" && targetSource == "netease" &&
             !player.lyrics.hasNeteaseLyrics()) {
             // 未安装网易云插件时停留在来源弹窗并给出安装提示，同时保持塞壬官方歌词源。
+#ifdef RHINE_APP_STORE
+            lyricsSourceNotice = QStringLiteral("网络来源不可用");
+#else
             lyricsSourceNotice = QStringLiteral("需要安装网易云音乐插件");
+#endif
         } else {
             lyricsSourceNotice.clear();
             player.lyrics.selectLocalSource(player.current, targetSource);
@@ -3145,7 +3154,7 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
     if (lyricsMode && modal.isEmpty() && m_music->player.animatingWords()) {
         return true;
     }

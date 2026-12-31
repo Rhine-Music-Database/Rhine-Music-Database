@@ -5,8 +5,8 @@
         <key>CFBundleExecutable</key><string>RhineMusicDatabase</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         <key>CFBundleIdentifier</key><string>@RHINE_APPLICATION_ID@</string>
-        <key>CFBundleName</key><string>RHINE MUSIC DATABASE</string>
-        <key>CFBundleDisplayName</key><string>RHINE MUSIC DATABASE</string>
+        <key>CFBundleName</key><string>@RHINE_DISPLAY_NAME@</string>
+        <key>CFBundleDisplayName</key><string>@RHINE_DISPLAY_NAME@</string>
         <key>CFBundleVersion</key><string>@RHINE_MAC_BUNDLE_VERSION@</string>
         <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
         <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -15,6 +15,7 @@
         @RHINE_REHEARSAL_PERMISSION@
         <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
         @RHINE_MUSICKIT_PLIST@
+        @RHINE_ENCRYPTION_PLIST@
 @RHINE_MAC_DOCUMENTS@
     </dict>
 </plist>

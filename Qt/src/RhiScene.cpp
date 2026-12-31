@@ -2197,9 +2197,8 @@ class Renderer {
             type = 2;
         }
         const auto base = vector(d["color"]);
-        const float overviewFloor = d["floor"].toBool() ? n(d, "archiveOverview") : 0.f;
-        // The overview exposes much more of the floor. Its already-themed color keeps labels legible.
-        const auto darkColor = dark(name) * (1.f - overviewFloor) + base * overviewFloor;
+        const float themeWeight = d["floor"].toBool() ? n(d, "themeColorWeight") : 0.f;
+        const auto darkColor = dark(name) * (1.f - themeWeight) + base * themeWeight;
         const bool rotatedDisc = type == 6 || type == 14 || type == 16;
         const float coverWeight = d.contains("sharpCover") ? float(d["sharpCover"].toDouble())
                                   : d.contains("coverFade") ? float(d["coverFade"].toDouble())
