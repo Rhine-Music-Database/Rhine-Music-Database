@@ -90,6 +90,7 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
         drawBuffers.remove(ArchiveIndexDrawId);
         frame.remove("archiveOverview");
         frame.remove("motionRenderLow");
+        frame.remove("motionRenderCap");
         frame.remove("lightEmitter");
         frame.remove("selectedEmission");
         drawBuffers.remove(ArchiveSpineDrawId);
@@ -124,8 +125,13 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
          std::abs(m_actor.lift.velocity) > 0.002 || time - m_lastInteraction < 1.0);
     const bool landscapeDiscReturning = m_mode == "archive" && !m_sceneFreeze &&
                                         frame.value("songDetailOpacity").toDouble() > 0.;
+    const bool motionRenderCapped =
+        RhineRender::motionRenderCapGate(m_dynamicResolution, m_sceneFreeze.has_value(), m_captureOnly,
+                                         m_viewer->isOpen(), m_mode == "boot", m_motionRenderCap) &&
+        RhineRender::currentRenderMode(qEnvironmentVariable("RHINE_AA_MODE"), false).supersampling;
     m_changed = detailFading || archiveMoving || landscapeDiscReturning || !cameraSettled() ||
-                (m_motionResolution.active() && !m_sceneFreeze && !m_captureOnly && !m_viewer->isOpen());
+                (m_motionResolution.active() && !m_sceneFreeze && !m_captureOnly && !m_viewer->isOpen()) ||
+                motionRenderCapped;
     return frame;
 }
 
@@ -285,6 +291,10 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     }
     if (m_motionResolution.low() && !m_sceneFreeze && !m_captureOnly) {
         frame["motionRenderLow"] = true;
+    } else if (RhineRender::motionRenderCapGate(m_dynamicResolution, m_sceneFreeze.has_value(), m_captureOnly,
+                                                m_viewer->isOpen(), m_mode == "boot", m_motionRenderCap) &&
+               RhineRender::currentRenderMode(qEnvironmentVariable("RHINE_AA_MODE"), false).supersampling) {
+        frame["motionRenderCap"] = true;
     }
     if (useCoarseSpines) {
         frame["archiveSpineLowDetail"] = true;

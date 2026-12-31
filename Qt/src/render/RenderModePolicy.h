@@ -122,6 +122,21 @@ inline QRect motionRenderViewport(QSize target, QSize output, bool low, bool yUp
     return {{0, y}, extent};
 }
 
+/** 运动期超采样上限：低档保持原尺寸输入（由 motionRenderViewport 缩到 60%）；cap 时把绘制 extent 限制到不超过输出像素尺寸（渲染目标仍按 renderSize() 全尺寸配置）。 */
+inline QSize motionRenderExtent(QSize target, QSize output, bool low, bool cap) {
+    if (low) {
+        return target;
+    }
+    return cap && !output.isEmpty() ? target.boundedTo(output) : target;
+}
+#define RHINE_RENDER_MOTION_EXTENT_HOOK 1
+
+/** 超采样运动期封顶的廉价前置条件（supersampling 由调用方最后短路求值，避免每帧环境变量查询）。 */
+inline bool motionRenderCapGate(bool dynamicResolution, bool freeze, bool captureOnly, bool viewerOpen, bool boot, bool motionCap) {
+    return dynamicResolution && !freeze && !captureOnly && !viewerOpen && (boot || motionCap);
+}
+#define RHINE_RENDER_MOTION_CAP_GATE_HOOK 1
+
 /**
  * 用户请求的 AA/帧生成与最终生效值。
  * 基础渲染倍率与旧版超采样因子的乘积超过 100% 时，超采样独占画质路径。

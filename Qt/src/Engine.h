@@ -643,6 +643,7 @@ class Engine : public QObject {
         QString mode;
         bool viewer = false, glassCase = false, mobileHud = false, reference = false;
         bool pendingAnimations = false, motionRenderLow = false, archiveSpineLowDetail = false;
+        bool motionRenderCap = false;
         bool hasSongPanelTop = false;
         bool valid = false;
     };

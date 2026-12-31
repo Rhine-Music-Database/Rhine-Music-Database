@@ -337,6 +337,7 @@ class NativeScene {
     double m_targetReveal = 0;
     bool m_dynamicResolution = true;
     RhineRender::MotionResolution m_motionResolution;
+    bool m_motionRenderCap = false;
     bool m_archivePlaybackScrollRequested = false;
     double m_detail = 0;
     double m_targetDetail = 0;

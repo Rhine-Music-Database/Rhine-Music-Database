@@ -1538,6 +1538,27 @@ else()
     set_tests_properties(qt_glyphs_regression qt_disc_label_cache_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
+qt_add_executable(RhineIssue305RenderCapRegression Qt/tests/Issue305RenderCapChecks.cpp
+                   Qt/src/Engine.cpp Qt/src/Engine.h Qt/src/Gamepad.cpp Qt/src/Gamepad.h)
+target_link_libraries(RhineIssue305RenderCapRegression PRIVATE RhineCore Qt6::Quick Qt6::Qml)
+if(WIN32)
+    target_link_libraries(RhineIssue305RenderCapRegression PRIVATE XInput)
+endif()
+target_include_directories(RhineIssue305RenderCapRegression PRIVATE Qt/src)
+qt_add_resources(RhineIssue305RenderCapRegression "rhine_issue305_test_animation" PREFIX "/animation"
+                 BASE "Assets/animation" FILES Assets/animation/boot-tracks.json)
+if(MSVC)
+    target_compile_options(RhineIssue305RenderCapRegression PRIVATE /utf-8)
+endif()
+rhine_add_test(qt_issue305_render_cap_regression render.motion.supersample_cap component
+               "200% 超采样与动态解析度运动期视口上限" ISSUE 305
+               COMMAND RhineIssue305RenderCapRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+if(WIN32)
+    set_tests_properties(qt_issue305_render_cap_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+else()
+    set_tests_properties(qt_issue305_render_cap_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 qt_add_executable(RhineLocalFavoritesRegression Qt/tests/library/LocalFavoritesChecks.cpp)
 target_link_libraries(RhineLocalFavoritesRegression PRIVATE RhineCore)
 target_include_directories(RhineLocalFavoritesRegression PRIVATE Qt/src)
