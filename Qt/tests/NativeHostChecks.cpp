@@ -732,7 +732,12 @@ bool runNativeHostChecks(const QString &root) {
     }
     QTemporaryDir emptyRoot;
     ProviderRegistry::instance().load(emptyRoot.path());
-    ok &= ProviderRegistry::instance().ids() == QStringList{"siren", "local"};
+    QStringList builtinIds{"siren", "local"};
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    builtinIds.append("apple.web");
+    ok &= registry.manifest("apple.web").isEmpty();
+#endif
+    ok &= registry.ids() == builtinIds;
     ok &= ProviderRegistry::instance().defaultId().isEmpty();
     ok &= ProviderRegistry::instance().fallbackId() == "siren";
     ProviderRegistry::instance().load(root);
@@ -851,17 +856,23 @@ bool runNativeHostChecks(const QString &root) {
         const auto platforms = guide.state()["onboarding"].toObject()["platforms"].toArray();
         ok &= platforms.size() >= 1 && platforms.first().toObject()["id"] == "siren" &&
               platforms.first().toObject()["builtin"].toBool();
+        int localIndex = 1;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        const auto builtinMusic = platforms.at(1).toObject();
+        ok &= builtinMusic["id"] == "apple.web" && builtinMusic["builtin"] == true && builtinMusic["login"] == true;
+        ++localIndex;
+#endif
         if (PlatformFeatures::LocalMusic) {
-            ok &= platforms.size() == 2 && platforms[1].toObject()["id"] == "local" &&
-                  platforms[1].toObject()["builtin"].toBool();
+            ok &= platforms.size() == localIndex + 1 && platforms[localIndex].toObject()["id"] == "local" &&
+                  platforms[localIndex].toObject()["builtin"].toBool();
             guide.commentsMode = true;
             guide.query = QStringLiteral("stale");
             guide.action("onboarding:select:local");
             const auto afterLocal = guide.state()["onboarding"].toObject()["platforms"].toArray();
-            ok &= music.provider == "local" && afterLocal[1].toObject()["connected"].toBool() &&
+            ok &= music.provider == "local" && afterLocal[localIndex].toObject()["connected"].toBool() &&
                   !guide.commentsMode && guide.query.isEmpty();
         } else {
-            ok &= platforms.size() == 1;
+            ok &= platforms.size() == localIndex;
         }
         guide.action("onboarding:select:siren");
         const auto afterSiren = guide.state()["onboarding"].toObject()["platforms"].toArray();

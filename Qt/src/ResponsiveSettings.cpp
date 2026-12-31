@@ -1,6 +1,9 @@
 #include "ResponsiveHudLayout.h"
 #include "AcousticTuning.h"
 #include "PlaybackCapabilities.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include <algorithm>
 #include <array>
 
@@ -565,7 +568,11 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         return;
     }
 #endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    const bool showTuning = PlaybackCapabilities::tuningAvailable() && source["provider"] != WebMusic::Id;
+#else
     const bool showTuning = PlaybackCapabilities::tuningAvailable();
+#endif
     const double featuredHeight = showTuning ? 2. * AudioFaceHeight + 12. : AudioFaceHeight + 6.;
     const bool showRehearsal = std::any_of(page.categories.cbegin(), page.categories.cend(),
                                            [](const auto &item) { return item.id == "rehearsal"; });

@@ -1,4 +1,7 @@
 #include "ProviderRegistry.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #ifdef RHINE_MUSICKIT
 #include "AppleMusic.h"
 #endif
@@ -52,10 +55,18 @@ void ProviderRegistry::load(const QString &root, const QJsonArray &verified) {
     return;
 #endif
     m_loaded = false;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    m_descriptors.insert(WebMusic::Id, WebMusic::descriptor());
+#endif
     loadDirectory(m_root + "/MusicBridge/plugins/descriptors", false);
     for (const auto &entry : verified) {
         const auto manifest = entry.toObject()["manifest"].toObject();
         const auto id = manifest["id"].toString();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (id == WebMusic::Id) {
+            continue;
+        }
+#endif
         if (id.isEmpty() || id == "local" || id == "siren" || m_manifests.contains(id)) {
             continue;
         }

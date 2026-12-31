@@ -6,7 +6,7 @@ else()
     set(iosOutput "${CMAKE_SOURCE_DIR}/output")
 endif()
 set(iosProduct RhineMusicDatabase)
-set(iosName "RHINE MUSIC DATABASE")
+set(iosName "${RHINE_DISPLAY_NAME}")
 set(iosAssets RhineAssets)
 set(iosBuildNumber "${PROJECT_VERSION}")
 set(RHINE_STORE_PLIST "")
@@ -17,14 +17,6 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
     set(RHINE_STORE_PLIST [=[
         <key>NSCameraUsageDescription</key>
         <string>音乐播放组件包含相机接口，但本应用不拍照或录像。你可以拒绝相机访问，不影响音乐播放和资料库管理。</string>]=])
-    set(RHINE_NON_EXEMPT_ENCRYPTION "" CACHE STRING "Reviewed export compliance answer")
-    if(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "NO")
-        string(APPEND RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><false/>")
-    elseif(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "YES")
-        string(APPEND RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><true/>")
-    elseif(NOT RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "")
-        message(FATAL_ERROR "Encryption declaration must be YES, NO or empty")
-    endif()
 endif()
 set(RHINE_IOS_RESOURCES
     "${iosOutput}/ios-resources"

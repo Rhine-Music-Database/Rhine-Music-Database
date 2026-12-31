@@ -79,7 +79,7 @@ struct Run {
     double size = 0;
     Role role = Role::Original;
 };
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
 double sungWidth(Glyphs &glyphs, const QJsonObject &line, const Run &run, double time, qsizetype &cursor);
 #endif
 struct Row {

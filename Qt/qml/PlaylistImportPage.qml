@@ -318,7 +318,7 @@ Item {
 
                     Text {
                         visible: !root.glass
-                        text: "RHINE MUSIC DATABASE / AUDIO ARCHIVE"
+                        text: "Track 0 / AUDIO ARCHIVE"
                         color: root.inkSecondary
                         font.pixelSize: 9
                         font.weight: Font.Normal
@@ -546,7 +546,7 @@ Item {
 
                             Text {
                                 anchors.fill: parent
-                                text: "粘贴网易云、QQ 音乐、酷我、汽水、Spotify 等公开歌单链接或分享文案…"
+                                text: "粘贴公开歌单链接或分享文案…"
                                 color: root.inkSecondary
                                 font.pixelSize: 13
                                 wrapMode: Text.WordWrap
@@ -558,7 +558,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "歌单链接将直接发往第三方公共解析服务 playlistout-api.lengxiqwq.com（由开源项目 Playlist Out 提供），仅解析公开歌单文字元数据，不上传 Apple 凭据或源平台账号。"
+                    text: "开始导入后，输入的完整文案会发给第三方 Playlist Out（playlistout-api.lengxiqwq.com）解析，曲目信息会用于搜索 Apple Music。请只粘贴公开链接，勿包含个人信息或访问凭据。"
                     color: root.inkSecondary
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap

@@ -57,7 +57,13 @@ if store:
         assert plistlib.loads(sdk_manifest.read_bytes())["NSPrivacyAccessedAPITypes"]
     for fixture in ("MockLibrary.json", "EchoTone.wav"):
         assert (app / fixture).is_file() == mock, fixture
-    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "RHINE MUSIC DATABASE"
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Track 0"
+    if musickit:
+        for marker in ("autoeq_catalog.json", "jaakkopasanen/AutoEq", "settings:autoeq"):
+            for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+                assert marker.encode(encoding) not in binary, marker
+        purpose = info["NSAppleMusicUsageDescription"]
+        assert "Apple Music" in purpose and "资料库" in purpose and "网易云" not in purpose
     assert not (app / "EchoAssets").exists()
     assert distribution["updater"] is False and distribution["sentry"] is False
     assert "CFBundleDocumentTypes" not in info and "UTExportedTypeDeclarations" not in info
@@ -158,6 +164,10 @@ bridge_files = [
     "third-party/nodejs-mobile/source.json",
 ]
 if store:
+    notice = (resources / "NOTICE").read_text(encoding="utf-8")
+    assert "网易云" not in notice
+    if musickit:
+        assert "AutoEq" not in notice
     for name in ("boot-lettering-art.json", "misans-glyphs.json", "MiSans-license.pdf"):
         assert not (resources / name).exists(), name
     assert not list(resources.rglob("*MiSans*"))
@@ -170,7 +180,7 @@ if store:
     for model in ("archive-assembly", "archive-cassette"):
         meshes = json.loads((resources / (model + ".json")).read_text())["meshes"]
         assert all(mesh["name"] != "Moulded_Lettering" for mesh in meshes), model
-    for label in ("startup-voice-", "boot-tracks.json", "明日方舟", "Rhine MiSans"):
+    for label in ("startup-voice-", "boot-tracks.json", "明日方舟", "Rhine MiSans", "网易云"):
         for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
             assert label.encode(encoding) not in binary, label
 else:
