@@ -43,6 +43,13 @@ Item {
             tryCompare(guide, "sliding", false, 2000)
         }
 
+        function test_distributionWelcome() {
+            showPage("welcome", {community: false, brand: "Track 0"})
+            compare(guide.titles.welcome, "欢迎使用 Track 0")
+            showPage("welcome", {community: true, brand: "RHINE MUSIC DATABASE"})
+            compare(guide.titles.welcome, "欢迎使用 Rhine Music Database")
+        }
+
         function findButton(item, label) {
             if (item.text === label && item.click) {
                 return item

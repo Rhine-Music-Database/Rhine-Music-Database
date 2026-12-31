@@ -17,8 +17,8 @@ project(
     # C is required by the vendored glslang/SPIRV-Tools that compiles the FidelityFX shader permutations at
     # build time.
     LANGUAGES CXX C)
-include(cmake/Distribution.cmake)
 option(RHINE_ECHO_SIREN_TEST "Enable the native Siren source in local Echo test builds" OFF)
+include(cmake/Distribution.cmake)
 if(RHINE_ECHO_SIREN_TEST AND (NOT IOS OR NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHINE_RELEASE_BUILD))
     message(FATAL_ERROR "Siren test mode requires a non-release Echo build")
 endif()
@@ -26,6 +26,7 @@ if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
     add_compile_definitions(RHINE_ENABLE_D3D12_BACKEND=$<BOOL:${RHINE_ENABLE_D3D12_BACKEND}>)
 endif()
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_DISPLAY_NAME "Track 0")
     if(IOS)
         set(RHINE_IOS_BUNDLE_ID "top.mikequ.rhinemusic" CACHE STRING "App Store bundle identifier")
         set(RHINE_APPLICATION_ID "${RHINE_IOS_BUNDLE_ID}")
@@ -34,6 +35,7 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
         set(RHINE_APPLICATION_ID "${RHINE_MAC_BUNDLE_ID}")
     endif()
 else()
+    set(RHINE_DISPLAY_NAME "RHINE MUSIC DATABASE")
     set(RHINE_APPLICATION_ID "rhine.music.database")
 endif()
 set(RHINE_IN_PROCESS_PLAYBACK OFF)
@@ -877,6 +879,21 @@ if(NOT RHINE_IN_PROCESS_PLAYBACK)
         set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
         install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
     endif()
+    if(RHINE_DISTRIBUTION STREQUAL "community" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/rhine-musickit-js.txt"
+             CONTENT "$<IF:$<BOOL:${RHINE_ENABLE_MUSICKIT_JS}>,ON,OFF>")
+        if(RHINE_ENABLE_MUSICKIT_JS)
+            add_subdirectory(Qt/community/MusicKitJS)
+        else()
+            # 同一构建目录从开启切到关闭时，避免旧的 WebKit 宿主随主包再次发布。
+            add_custom_target(
+                RhineMusicWebHostCleanup
+                COMMAND "${CMAKE_COMMAND}" -E rm -rf
+                        "$<TARGET_BUNDLE_CONTENT_DIR:RhineMusicDatabase>/Helpers/RhineMusicWebHost.app"
+                VERBATIM)
+            add_dependencies(RhinePlaybackService RhineMusicWebHostCleanup)
+        endif()
+    endif()
     add_dependencies(RhineMusicDatabase RhinePlaybackService)
     if(WIN32 OR APPLE)
         include(cmake/SentryTelemetry.cmake)
@@ -978,7 +995,7 @@ elseif(APPLE)
     set_target_properties(
         RhineMusicDatabase
         PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER ${RHINE_APPLICATION_ID}
-                   MACOSX_BUNDLE_BUNDLE_NAME "RHINE MUSIC DATABASE"
+                   MACOSX_BUNDLE_BUNDLE_NAME "${RHINE_DISPLAY_NAME}"
                    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Qt/Info.plist.in")
 elseif(WIN32)
     target_sources(

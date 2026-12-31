@@ -199,7 +199,9 @@ struct MusicKitChecks {
             do {
                 _ = try await limited.comments([track, "", "hot", 0, ""], replies: false)
                 preconditionFailure("Cooldown missing on comments")
-            } catch is NeteaseSong.RateLimit { }
+            } catch let error as NeteaseSong.RateLimit {
+                precondition(error.localizedDescription == "网络来源请求频繁，请稍后重试")
+            }
             precondition(attempts == 1)
             time += 2
             _ = try await limited.wiki(other)
@@ -277,7 +279,7 @@ struct MusicKitChecks {
         async let overview = api.wiki(track)
         async let preview = api.comments([track, "private", "hot", 0, ""], replies: false)
         let (wiki, hot) = try await (overview, preview)
-        precondition(wiki == "曲风：流行\nBPM：120\n来源：网易云音乐百科")
+        precondition(wiki == "曲风：流行\nBPM：120\n资料来源：网络")
         let first = (hot["comments"] as! [Object])[0]
         precondition((hot["comments"] as! [Object]).map { $0.text("content") } == ["test", "图片评论", "图片评论"])
         precondition(first.text("id") == "9007199254740993" && first.text("nickname") == "R")
@@ -1169,6 +1171,10 @@ struct MusicKitChecks {
         precondition(parsedLegacy.tracks[0].album == "魔杰座")
         precondition(parsedLegacy.tracks[0].durationMs == 223000)
 
+        for error in [ShareParseError.apiError("网易云服务错误"),
+                      .upstreamFailure(503, "网易云服务错误")] {
+            precondition(!error.localizedDescription.contains("网易云"))
+        }
         let errorJSON = Data(#"{"success":false,"error":{"message":"歌单不存在或未公开"}}"#.utf8)
         do {
             _ = try PlaylistOutParser.parseResponse(errorJSON)

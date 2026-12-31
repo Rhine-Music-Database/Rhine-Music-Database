@@ -7,6 +7,13 @@
 #include <numbers>
 
 namespace {
+QRectF portraitEntry(const ResponsiveHudLayout &layout) {
+    const double unit = layout.unit();
+    const double height = std::max(48. * unit, layout.touchHeight());
+    return {(393. - 202.) * unit / 2., 1080. - ResponsiveHudLayout::BottomGestureInset * unit - height,
+            202. * unit, height};
+}
+
 // 保持逐曲线 512 次采样，避免绘图库长度近似改变描边时序。
 constexpr int ContourSamples = 512;
 
@@ -159,6 +166,19 @@ void NativeHud::boot(double width) {
     }
     const auto number = [&boot](const char *name) { return boot[name].toDouble(); };
     const auto offset = (width - 1920) / 2;
+    // 两种比例共用原始轨道与字形。竖屏只重排左上角标、中间动画和右下署名三个区域。
+    const bool portrait = m_responsive.compact();
+    const double column = 393. * m_responsive.unit();
+    const double unit = std::min(m_responsive.unit(), 1080. / 640.);
+    // 封面正视时上沿约在 320 - 0.30 × 列宽，平板上则受详情镜头的最小视野限制。
+    // 先为它留出位置，角标从入场到抽取完成都不必移动。
+    const double headerSpace = std::max(92., 320. - .30 * column);
+    const double brandScale = std::min(.56 * unit, headerSpace / 200.);
+    const double brandTop =
+        std::min(ResponsiveHudLayout::TopSafeInset * unit, headerSpace - 130. * brandScale);
+    const double brandBottom = brandTop + 130. * brandScale;
+    const double creditTop =
+        portraitEntry(m_responsive).top() - (m_startupStatus.isEmpty() ? 0. : 60.) - 36. * unit;
     save();
     translate(offset, 0);
     if (number("backgroundOpacity") > 0) {
@@ -169,17 +189,34 @@ void NativeHud::boot(double width) {
         const double flash = dark ? 0 : 1;
         fill(-offset, 0, width, 1080, {flash, flash, flash, number("white")});
     }
+    if (portrait) {
+        // 以原舞台的 (960, 540) 为轴，短屏还须给角标、进度和进入按钮留出高度。
+        const double available = creditTop - brandBottom;
+        const double factor =
+            std::min(column / 620., available / (boot["scanVisible"].toBool() ? 560. : 420.));
+        translate(column / 2. - offset, (brandBottom + creditTop) / 2.);
+        scale(factor, factor);
+        translate(-960., -540.);
+    }
     if (number("accessOpacity") > 0) {
         save();
         alpha(number("accessOpacity"));
-        art("access", 800, 532, 18, boot["access"].toString().size());
+        const double left = portrait ? 960. - m_glyphs->artWidth("access", 18) / 2. : 800.;
+        art("access", left, 532, 18, boot["access"].toString().size());
         restore();
     }
     const auto logo = boot["logo"].toObject();
     if (number("logoOpacity") > 0 && !logo.isEmpty()) {
         save();
         alpha(number("logoOpacity"));
-        translate(518 + logo["offsetX"].toDouble(), 463);
+        const double x = 518 + logo["offsetX"].toDouble();
+        if (portrait) {
+            // 横版标志从居中位置向左让出认证区，竖版沿同一位移曲线上移。
+            constexpr double centered = 960. - 296. / 2.;
+            translate(centered, 463. + (x - centered) / 3.);
+        } else {
+            translate(x, 463);
+        }
         scale(296.0 / 310, 296.0 / 310);
         const auto fraction = std::clamp(logo["length"].toDouble(), 0.0, 1.0);
         const auto segment = contourSegment(logo["start"].toDouble(), fraction);
@@ -209,6 +246,10 @@ void NativeHud::boot(double width) {
     if (number("authOpacity") > 0) {
         save();
         alpha(number("authOpacity"));
+        if (portrait) {
+            // 三句逐字输出共用固定起点，打字时不重新居中。
+            translate(960. - 140. - 907., 76.);
+        }
         text("▪", 907, 528, 14);
         const auto auth = boot["auth"].toString();
         QString key = "processing";
@@ -235,8 +276,9 @@ void NativeHud::boot(double width) {
             const auto x = 931 + m_glyphs->artWidth("identity", size, tracking, prefix.size()) + tracking;
             if (!nickname.isEmpty()) {
                 const auto bounds = m_glyphs->bounds(nickname, size, "regular");
-                const auto scale = std::min(
-                    {1.0, 650 / m_glyphs->width(nickname, size), size * 0.7 / bounds["height"].toDouble()});
+                const double nameWidth = portrait ? 225. : 650.;
+                const auto scale = std::min({1.0, nameWidth / m_glyphs->width(nickname, size),
+                                             size * 0.7 / bounds["height"].toDouble()});
                 const auto y =
                     527 + size * 0.45 - (bounds["y"].toDouble() + bounds["height"].toDouble() / 2) * scale;
                 text(QString::fromUcs4(reinterpret_cast<const char32_t *>(characters.constData()), visible),
@@ -290,6 +332,12 @@ void NativeHud::boot(double width) {
         restore();
     }
     restore();
+    if (portrait) {
+        save();
+        translate(24. * unit, brandTop);
+        scale(brandScale, brandScale);
+        translate(-59., -115.425);
+    }
     const auto brand = boot["brand"].toArray();
     for (int index = 0; index < brand.size(); ++index) {
         const auto line = brand.at(index).toObject();
@@ -299,8 +347,16 @@ void NativeHud::boot(double width) {
         brandLine(index);
         restore();
     }
+    if (portrait) {
+        restore();
+    }
     if (number("poweredLetters") > 0) {
         save();
+        if (portrait) {
+            translate(column - 24. * unit, creditTop);
+            scale(.56 * unit, .56 * unit);
+            translate(59. - width, -945.);
+        }
         clip(width - 354, 945, 295 * number("poweredLetters") / 19, 35);
         text("POWERED BY", width - 354, 947, 19);
         text("RHINE LAB", width - 218, 947, 19, "bold");
@@ -319,17 +375,16 @@ void NativeHud::drawStartupControls(double stageWidth) {
     const double unit = compact ? m_responsive.unit() : 1.;
     // 紧凑布局只使用右侧系统列左边的内容列。
     const double columnWidth = compact ? 393. * unit : stageWidth;
-    const double buttonHeight = compact ? 48. * unit : 40.;
-    const double buttonTop = compact ? 1080. - ResponsiveHudLayout::BottomGestureInset * unit - buttonHeight
-                                     : 994.;
+    const auto entry = portraitEntry(m_responsive);
+    const double buttonHeight = compact ? entry.height() : 40.;
+    const double buttonTop = compact ? entry.top() : 994.;
     const auto entryButton = [&](const QString &label, double desktopWidth, double desktopSize) {
         if (!compact) {
             button(label, stageWidth - 261., buttonTop, desktopWidth, buttonHeight, "skip", desktopSize);
             return;
         }
 
-        const double width = 202. * unit;
-        hit((columnWidth - width) / 2., buttonTop, width, buttonHeight, "skip", label);
+        hit(entry.x(), entry.y(), entry.width(), entry.height(), "skip", label);
         const double size = 13. * unit;
         const auto bounds = m_glyphs->bounds(label, size, "regular");
         const double x = (columnWidth - bounds["width"].toDouble()) / 2. - bounds["x"].toDouble();
@@ -426,7 +481,8 @@ void NativeHud::scan(const QJsonObject &boot) {
     save();
     alpha(boot["permissionOpacity"].toDouble());
     const auto font = boot["scanFont"].toDouble();
-    const auto tracking = boot["scanTracking"].toDouble();
+    // 仅压缩竖屏展开时的字距，收拢后的授权字版、圆环和轨道均保持原样。
+    const auto tracking = boot["scanTracking"].toDouble() * (m_responsive.compact() ? .27 : 1.);
     art("permission", 960 - m_glyphs->artWidth("permission", font, tracking) / 2, 540 - font / 2, font, -1,
         tracking);
     restore();

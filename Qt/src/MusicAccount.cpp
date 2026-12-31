@@ -1,4 +1,7 @@
 #include "MusicLibrary.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "MusicDiscover.h"
 #include "ProviderRegistry.h"
 #include <QDateTime>
@@ -113,6 +116,14 @@ void MusicLibrary::restoreCachedAccount() {
         nickname = QStringLiteral("本地收藏");
         return;
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        // 持久化的随机标识只用于选择 WebKit 数据目录，必须在线确认用户接口。
+        uid.clear();
+        nickname = QStringLiteral("未登录");
+        return;
+    }
+#endif
     const auto authenticated = host->authenticated();
 #ifdef RHINE_MUSICKIT
     // A saved preference alone must never restore a revoked media permission.
@@ -205,7 +216,13 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
         return;
     }
     refreshAccountFeatures();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    const bool restoreWebSession =
+        isAppleMusic() && (!uid.isEmpty() || !host->preference("account-id-" + provider).isEmpty());
+    if (!restoreWebSession && !host->authenticated()) {
+#else
     if (!host->authenticated()) {
+#endif
         if (done) {
             done(true);
         }
@@ -254,6 +271,11 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
                     ++m_accountGeneration;
                     resetLikeState();
                 }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+                if (provider == WebMusic::Id) {
+                    logout();
+                }
+#endif
                 accountExpired = true;
                 uid.clear();
                 nickname = QStringLiteral("登录已失效");
@@ -263,6 +285,11 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
                 status = QStringLiteral("账号验证暂不可用，已保留本机登录记录");
             }
             m_accountError = result.ok() ? QString() : status;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            if (result.ok() && m_resumeWebSession) {
+                std::exchange(m_resumeWebSession, {})();
+            }
+#endif
             resumeLikedRefresh();
             const auto pending = m_pendingLane;
             m_pendingLane = -1;
@@ -347,6 +374,9 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     }
     host->setPreference("provider", source);
     api.provider = source;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    m_resumeWebSession = {};
+#endif
     player.refreshQualityPreference();
     accountExpired = false;
     restoreCachedAccount();
@@ -660,6 +690,11 @@ void MusicLibrary::confirmLogin(quint64 token, bool captcha) {
             // The new account generation supersedes any earlier personal-library request.
             personalLoading = false;
             m_pendingLane = -1;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            if (m_resumeWebSession) {
+                std::exchange(m_resumeWebSession, {})();
+            }
+#endif
             m_loginPlaylistCatalogReady.reset();
             loadMoreSource(2);
             changed();
@@ -698,6 +733,23 @@ void MusicLibrary::startLogin() {
         confirmLogin(generation);
     }, valid(generation, &m_loginGeneration));
     return;
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        accountLoading = true;
+        loginStatus = status = QStringLiteral("请在 Apple Music 窗口中继续登录");
+        changed();
+        const auto token = ++m_loginGeneration;
+        api.call("loginBegin", {}, [this, token](MusicReply reply) {
+            if (!reply.ok()) {
+                status = reply.error;
+                failLogin({{}, reply.error, {}});
+                return;
+            }
+            confirmLogin(token);
+        }, valid(token, &m_loginGeneration));
+        return;
+    }
 #endif
     loginStatus = QStringLiteral("准备二维码…");
     qr.clear();
@@ -813,8 +865,20 @@ void MusicLibrary::logout() {
     vipLevel = "unknown";
     discover->cancel();
     player.stop();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    m_resumeWebSession = {};
+    if (provider == WebMusic::Id) {
+        // A connected playback service owns the history and filters its latest copy on logout.
+        if (!host->playbackConnection()) {
+            player.clearWebHistory();
+        }
+    } else {
+#endif
     player.clearHistory();
     host->setPreference("play-history", "[]");
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    }
+#endif
     if (directory) {
         leaveDirectory(false);
         emit modeRequested("archive");

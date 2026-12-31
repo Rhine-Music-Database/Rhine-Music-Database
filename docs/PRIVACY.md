@@ -1,201 +1,102 @@
-# Rhine Music Database 隐私政策
+# Track 0 隐私政策
 
-[English version below](#rhine-music-database-privacy-policy)
+[English version below](#track-0-privacy-policy)
 
-最后更新：2026-12-29。适用范围：App Store 上的 Rhine Music Database（iPhone 与 iPad）。
+更新于 2026-12-30，适用于 iPhone、iPad 和 Mac 的 App Store 版本。
 
-## 简要说明
+Track 0 由 Rhine Music Database 项目维护者开发。隐私问题、数据请求或投诉请联系
+[2656511946@qq.com](mailto:2656511946@qq.com)。
 
-开发者不运营账号系统或数据服务器，不收集你的个人信息，不做广告、跟踪、统计分析或崩溃上报。应用为显示歌词、歌曲分类和评论，会把歌曲信息发给几个独立的第三方公开服务，范围见第 3 节。
+开发者不运营用户账号或数据接收服务器，不出售个人信息，不使用广告、跨应用跟踪、分析或第三方崩溃上报工具。
+**播放和查看歌曲时，应用可能自动向独立的第三方服务发送歌曲信息。** 即使没有打开评论页，歌曲档案也可能请求热门评论。
 
-## 1. 开发者与联系方式
+## Apple Music 与系统权限
 
-- 开发者：Rhine Music Database 项目维护者（[GitHub 项目](https://github.com/Rhine-Music-Database/Rhine-Music-Database)）。
-- 联系邮箱：2656511946@qq.com。隐私问题、数据请求和投诉都可以发到这里。
+授权后，应用通过 MusicKit 检查订阅，搜索和播放歌曲，读取资料库、最近播放、歌单和收藏。
+你主动操作时，应用可修改收藏和资料库、创建或管理歌单、增删曲目。更改可能同步至其他设备。
+Apple 处理账号授权、音乐服务和封面请求，详见 [Apple 隐私政策](https://www.apple.com/legal/privacy/)。
+应用不要求输入 Apple ID 或密码。
 
-## 2. 在你的设备上处理的数据
+可在系统设置的“隐私与安全性”中撤销媒体与 Apple Music 权限。在应用的音源设置中断开连接会停止播放，
+不会退出系统账号、撤销系统权限或撤回已同步的修改。iOS 和 iPadOS 媒体组件含相机接口，
+因此安装包包含相机用途说明。应用不请求相机访问，不拍照或录像。拒绝相机权限不影响播放。
 
-### 2.1 媒体权限与 Apple Music
+## 网络请求
 
-连接 Apple Music 时，iOS 会询问“媒体与 Apple Music”权限。授权后，应用通过 Apple 的 MusicKit 完成这些操作：
+| 功能 | 第三方网络来源和发送的数据 |
+| --- | --- |
+| 歌词和已有译文 | 自动模式先用 Apple Music 歌曲目录 ID 查询歌词数据库及其镜像。未找到时，依次向其他歌词服务发送歌名、歌手或歌曲别名进行匹配，按需使用匹配后的歌曲 ID 获取歌词和译文。部分服务还会收到应用公开注册标识。 |
+| 歌曲百科、评论和回复 | 应用向提供歌曲资料和评论的网络来源发送歌名、歌手或别名以匹配歌曲。后续请求包含匹配后的歌曲 ID，按需包含评论 ID、排序和分页参数。 |
+| 外部歌单导入 | 点击开始导入后，应用会把去除首尾空白的完整分享文案或链接作为网址查询参数发给第三方歌单解析服务 Playlist Out，同时发送应用标识、版本和平台标记。 |
 
-- 搜索 Apple Music 曲库，播放歌曲。
-- 读取你的资料库、歌单、收藏、最近播放和订阅状态。
-- 在你主动操作时写入资料库：喜欢歌曲，添加专辑、歌单或艺人，创建或重命名歌单，增删歌单中的歌曲。写入需要开启“同步资料库”。
+手动指定歌词来源后，应用只向该来源查询歌词。百科和评论仍会独立查询。
+应用没有单独关闭全部在线查询的选项。补充翻译使用设备已安装的系统语言包，不向外部翻译服务发送歌词。
 
-这些请求由 iOS 和 Apple 的服务器处理，适用 [Apple 隐私政策](https://www.apple.com/legal/privacy/)，开发者看不到内容。应用不保存你的 Apple ID、密码或用户令牌，应用内没有 Apple 开发者密钥。
+导入时请只粘贴公开链接，勿包含个人信息、口令或访问令牌。解析后的曲目信息用于搜索 Apple Music，
+再按你选择的目标写入歌单或收藏。应用不会主动向上述第三方附加 Apple 账号凭据。
 
-### 2.2 本机保存的数据
+服务商能看到 IP 地址、请求时间、请求内容和客户端标识，可能在境外处理并保留日志。
+其留存期限和用途由各服务商决定，开发者不能查看或删除其记录。访问隐私政策和项目链接也会连接相应网站。
+参见 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。
 
-以下数据只保存在你的设备上，不会上传：
+## 本机数据与删除
 
-- 搜索历史和播放历史（“本机历史”）。
-- 界面与播放设置。
-- 可重建的缓存：结构化数据、图片和歌词。
-
-### 2.3 清除数据
-
-- 清除缓存：设置 → 存储 → 清除缓存。
-- 清除历史：设置 → 存储 → 清除历史。
-- 断开 Apple Music：设置 → 音源 → 断开 Apple Music。播放会停止，本机当前账号的界面状态会被清除。系统里的媒体账号不会退出。
-- 撤销系统权限：iOS 设置 → 隐私与安全性 → 媒体与 Apple Music → 关闭 Rhine Music Database。
-- 删除应用会同时删除全部本机数据。
-
-## 3. 发往第三方服务的数据
-
-下面几项是应用唯一会把信息发给开发者与 Apple 之外的服务的情况。这些服务由独立的第三方运营，开发者无法访问它们的日志。
-
-### 3.1 歌词、歌曲分类和评论
-
-播放 Apple Music 歌曲时，自动模式依次查询以下歌词来源。为单曲指定来源后，歌词只从所选服务查询。
-
-1. 把歌曲的 Apple Music 目录 ID（一串数字）放进网址，依次请求 AMLL TTML DB 的三个社区镜像和 GitHub 上的原仓库。有一个返回歌词就停止，后面的不再请求。
-2. 以上都没有歌词时，把歌名和歌手发给 LRCLIB 搜索。
-3. 以上仍未命中时，把歌名和歌手发给网易云音乐搜索，并用匹配到的歌曲 ID 获取歌词与翻译。
-
-歌曲档案也会独立使用歌名和歌手匹配网易云歌曲，读取分类信息和热门评论预览。浏览评论和回复时还会发送网易云评论 ID、排序和分页参数。这些请求与歌词来源选择相互独立。
-
-| 服务 | 域名 | 发送内容 |
-| --- | --- | --- |
-| AMLL 社区镜像 | amlldb.bikonoo.com | 歌曲目录 ID |
-| AMLL 社区镜像 | amll.mirror.dimeta.top | 歌曲目录 ID |
-| AMLL 社区镜像 | amll-ttml-db.gbclstudio.cn | 歌曲目录 ID |
-| GitHub 原仓库 | raw.githubusercontent.com | 歌曲目录 ID |
-| LRCLIB | lrclib.net | 歌名、歌手 |
-| 网易云音乐 | music.163.com | 歌名、歌手、网易云歌曲及评论 ID、排序和分页参数 |
-
-请求里还有应用名称与版本（`RhineMusicDatabase/1.0`）。给 LRCLIB 的请求另带应用的公开注册标识。请求不带 Apple 凭据、账号、设备标识或广告标识，也不把 Cookie 写入磁盘，不跟随重定向。
-
-对方服务器在处理连接时必然看到你的 IP 地址、请求时间和请求内容。它们的日志保存期限、用途和服务器所在地由各自运营者决定，开发者无法查看或删除。截至本页更新日期，开发者没有找到三个社区镜像公布的保存期限。LRCLIB 通过 Cloudflare 提供服务，并按 IP 地址限流。GitHub 的处理方式见 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)。这些服务可能位于你所在国家或地区之外。
-
-目前应用没有单独关闭歌词查询的开关。要避免向上述服务发送信息，可在断网状态下使用。
-
-### 3.2 歌词翻译
-
-翻译使用 iOS 自带的翻译功能，在设备上完成，歌词文本不会上传。只有系统已经安装对应语言包时才会翻译，应用不会触发语言包下载。
-
-### 3.3 均衡器耳机配置
-
-在均衡器里选择某款耳机的预设时，应用从 GitHub（raw.githubusercontent.com，AutoEq 项目的固定版本）下载该型号的参数文件。网址里包含耳机型号名称。GitHub 会看到你的 IP 地址。
-
-### 3.4 封面
-
-专辑封面通过 Apple 返回的图片地址加载，请求发往 Apple 的服务器。
-
-## 4. 应用不做的事
-
-- 不含广告，不做跟踪，不使用统计分析或崩溃上报工具。App Store 版本没有自动更新、插件和应用内购买。
-- 不读取位置、联系人、照片、麦克风或摄像头。应用只申请“媒体与 Apple Music”这一项权限。
-- 不出售或出租任何信息。
-
-## 5. 保存期限、你的权利与儿童
-
-- 本机数据保存到你清除或删除应用为止。
-- 开发者不持有可识别你的个人数据，没有服务器账号可供删除。第 3 节中第三方服务器上的记录，需要向对应服务运营者提出请求。
-- 如果你认为开发者持有你的信息，请发邮件到上面的地址，说明情况。
-- 应用不面向儿童收集信息，也不向任何人收集信息。
-
-## 6. 政策变更
-
-政策变化时，开发者会修改本页并更新日期。历史版本可在 GitHub 的提交记录中查看。
+本机保存偏好设置、搜索和播放历史，以及歌曲资料、封面、歌词和译文等缓存。缓存会过期或被替换，
+历史和偏好可持续保留至你清除相应数据为止。可在“设置 → 存储”分别清除缓存和历史。
+清除本机数据不删除 Apple Music 资料库或第三方服务日志。如需处理这些记录，请联系对应服务商。
+本应用不面向儿童。政策变更会在此页公布并更新日期。
 
 ---
 
-# Rhine Music Database Privacy Policy
+# Track 0 Privacy Policy
 
-Last updated: 2026-12-29. Applies to Rhine Music Database on the App Store (iPhone and iPad).
+Updated December 30, 2026. Applies to the App Store versions for iPhone, iPad and Mac.
 
-## Summary
+Track 0 is developed by the maintainer of the Rhine Music Database project. For privacy questions,
+requests or complaints, contact [2656511946@qq.com](mailto:2656511946@qq.com).
 
-The developer runs no account system or data server. The developer does not collect your personal information, and the app has no advertising, tracking, analytics or crash reporting. To show lyrics, song categories and comments, the app sends song information to a few independent third-party public services. Section 3 lists them.
+The developer runs no user account or data collection server, sells no personal data and uses no ads,
+cross-app tracking, analytics or third-party crash reporting. **Playing or viewing a song can automatically
+send song information to independent services.** Song details may load popular comments before you open comments.
 
-## 1. Developer and contact
+## Apple Music and permissions
 
-- Developer: the maintainer of the Rhine Music Database project ([GitHub project](https://github.com/Rhine-Music-Database/Rhine-Music-Database)).
-- Contact: 2656511946@qq.com. Send privacy questions, data requests and complaints here.
+With permission, Track 0 uses MusicKit to check subscriptions, search and play music, and read your library,
+recent plays, playlists and favorites. At your request it can change library items and favorites, create or
+manage playlists and add or remove tracks. Changes may sync to other devices. Apple handles authorization,
+music services and artwork requests under the [Apple Privacy Policy](https://www.apple.com/legal/privacy/).
+Track 0 does not ask you to enter your Apple ID or password.
 
-## 2. Data handled on your device
+Revoke Media & Apple Music access in system Privacy & Security settings. Disconnecting in the app stops playback.
+It leaves your system account, permissions and synced changes intact. The iOS and iPadOS media component
+includes camera interfaces, so the bundle includes a camera usage description. The app does not request camera
+access or capture photos or video. Denying camera access does not affect playback.
 
-### 2.1 Media permission and Apple Music
+## Network requests
 
-When you connect Apple Music, iOS asks for the "Media & Apple Music" permission. After you allow it, the app uses Apple's MusicKit to:
+| Feature | Third-party services and data sent |
+| --- | --- |
+| Lyrics and existing translations | Automatic mode first queries a lyrics database and its mirrors using the Apple Music catalog song ID. If no lyrics are found, the app tries other lyric services in sequence using the title, artist or alternate title. It may use the matched song ID to retrieve lyrics and translations. Some requests include a public app registration ID. |
+| Song facts, comments and replies | The app sends the title, artist or alternate title to a third-party music information and comment service to match the song. Subsequent requests include the matched song ID and, as needed, comment IDs, sorting and pagination parameters. |
+| External playlist import | When you start an import, the app sends the full pasted text or link with surrounding whitespace trimmed as a URL query parameter to the third-party playlist parser Playlist Out, together with the app ID, version and platform labels. |
 
-- Search the Apple Music catalog and play songs.
-- Read your library, playlists, favorites, recently played items and subscription status.
-- Write to your library only when you ask: like a song, add an album, playlist or artist, create or rename a playlist, add or remove songs in a playlist. Writing needs Sync Library to be on.
+Selecting a lyric source limits lyric queries to that source. Song facts and comment requests remain independent.
+There is no separate switch for all online lookups.
+Supplemental translation uses installed system language packs without sending lyrics to an external translator.
 
-iOS and Apple's servers handle these requests under the [Apple Privacy Policy](https://www.apple.com/legal/privacy/). The developer cannot see them. The app does not store your Apple ID, password or user token, and it contains no Apple developer key.
+Paste only public links. Exclude personal information, passwords and access tokens. Imported track information
+is used to search Apple Music and write to your chosen playlist or favorites. The app does not attach Apple
+account credentials to these third-party requests.
 
-### 2.2 Data stored on your device
+Providers can see your IP address, request time, request contents and client identifiers. They may process
+requests abroad and retain logs. Each provider determines its retention and use. The developer cannot access
+or delete those logs. Opening this policy or project links also contacts the respective sites.
+See the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
-This data stays on your device and is never uploaded:
+## Local storage and deletion
 
-- Search history and play history ("local history").
-- Interface and playback settings.
-- Rebuildable caches: structured data, images and lyrics.
-
-### 2.3 Clearing data
-
-- Clear caches: Settings → Storage → Clear Cache.
-- Clear history: Settings → Storage → Clear History.
-- Disconnect Apple Music: Settings → Sources → Disconnect Apple Music. Playback stops and the app clears the interface state of the current account. Your system media account stays signed in.
-- Revoke the system permission: iOS Settings → Privacy & Security → Media & Apple Music → turn off Rhine Music Database.
-- Deleting the app deletes all data stored on the device.
-
-## 3. Data sent to third-party services
-
-These are the only cases where the app sends information to a service other than the developer and Apple. Independent third parties run these services, and the developer cannot access their logs.
-
-### 3.1 Lyrics, song categories and comments
-
-Automatic mode checks the following lyric sources in order. Selecting a source for a song limits lyric requests to that service.
-
-1. It puts the song's Apple Music catalog ID (a string of digits) in the URL and asks three AMLL TTML DB community mirrors and then the upstream GitHub repository. It stops at the first one that returns lyrics.
-2. If none has lyrics, it sends the song title and artist to LRCLIB for a search.
-3. If neither matches, it sends the song title and artist to NetEase Cloud Music for a search and fetches lyrics and translations by the matched song ID.
-
-Song details independently use the title and artist to match a NetEase song and load categories and a preview of popular comments. Browsing comments and replies also sends NetEase comment IDs, sort order and pagination parameters. The lyric source selection does not affect these requests.
-
-| Service | Domain | Data sent |
-| --- | --- | --- |
-| AMLL community mirror | amlldb.bikonoo.com | Song catalog ID |
-| AMLL community mirror | amll.mirror.dimeta.top | Song catalog ID |
-| AMLL community mirror | amll-ttml-db.gbclstudio.cn | Song catalog ID |
-| GitHub upstream repository | raw.githubusercontent.com | Song catalog ID |
-| LRCLIB | lrclib.net | Song title, artist |
-| NetEase Cloud Music | music.163.com | Song title, artist, NetEase song and comment IDs, sort order and pagination parameters |
-
-Requests also carry the app name and version (`RhineMusicDatabase/1.0`). Requests to LRCLIB also carry the app's public registration ID. Requests carry no Apple credentials, account, device identifier or advertising identifier. The app writes no cookies to disk and follows no redirects.
-
-When a server handles a connection it necessarily sees your IP address, the request time and the request content. Each operator decides how long it keeps logs, what it uses them for and where its servers are. The developer cannot view or delete them. As of the update date above, the developer found no retention period published by the three community mirrors. LRCLIB is served through Cloudflare and rate-limits by IP address. See the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) for GitHub. These services may be outside your country or region.
-
-The app has no separate switch to turn lyrics lookup off. To avoid these requests, use the app offline.
-
-### 3.2 Lyrics translation
-
-Translation uses the translation feature built into iOS and runs on your device. Lyrics text is not uploaded. The app translates only when the language pack is already installed on your system, and it never triggers a language pack download.
-
-### 3.3 Equalizer headphone presets
-
-When you pick a headphone preset in the equalizer, the app downloads that model's parameter file from GitHub (raw.githubusercontent.com, a pinned version of the AutoEq project). The URL contains the headphone model name. GitHub sees your IP address.
-
-### 3.4 Artwork
-
-Album artwork loads from image addresses that Apple returns. Those requests go to Apple's servers.
-
-## 4. What the app does not do
-
-- No ads and no tracking. No analytics or crash-reporting tools. The App Store version has no auto-update, plugins or in-app purchases.
-- It does not read location, contacts, photos, the microphone or the camera. The only permission it asks for is "Media & Apple Music".
-- It does not sell or rent any information.
-
-## 5. Retention, your rights and children
-
-- Data on your device stays until you clear it or delete the app.
-- The developer holds no data that identifies you and has no server accounts to delete. For records on the third-party servers in Section 3, send your request to the operator of that service.
-- If you think the developer holds information about you, email the address above and explain.
-- The app is not directed at children and collects information from no one.
-
-## 6. Changes
-
-When this policy changes, the developer edits this page and updates the date. Earlier versions are in the GitHub commit history.
+The device stores preferences, search and playback history, and caches including song metadata, artwork,
+lyrics and translations. Caches expire or are replaced. Preferences and history may remain until cleared.
+Use Settings → Storage to clear caches and history separately. Clearing local data leaves the Apple Music
+library and third-party logs intact. Contact the relevant provider about those records. The app is not
+directed at children. Changes to this policy will appear here with a new date.

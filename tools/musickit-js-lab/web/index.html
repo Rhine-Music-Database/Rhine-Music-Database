@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Rhine Music Lab</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/lab.mjs"></script>
+</head>
+<body>
+    <aside>
+        <div class="brand">
+            <svg viewBox="0 0 48 48" width="46" height="46" fill="none" aria-hidden="true">
+                <rect width="48" height="48" rx="13" fill="currentColor"/>
+                <path d="M10 21v6m7-12v18m7-24v30m7-21v12m7-10v8" stroke="white" stroke-linecap="round" stroke-width="3"/>
+            </svg>
+            <div><strong>Rhine Music Lab</strong><small>MusicKit JS v3</small></div>
+        </div>
+        <section aria-label="运行环境">
+            <h2>运行环境</h2>
+            <dl>
+                <dt>网页宿主</dt><dd id="host">检查中</dd>
+                <dt>安全上下文</dt><dd id="secure">检查中</dd>
+                <dt>加密媒体接口</dt><dd id="eme">检查中</dd>
+                <dt>官方 SDK</dt><dd id="sdk">未加载</dd>
+            </dl>
+            <button id="check">检查官方 SDK</button>
+            <p class="hint">仅检查脚本和接口。整曲播放需要订阅账号实测。</p>
+        </section>
+        <section class="events">
+            <h2>最近事件</h2>
+            <ol id="events"></ol>
+            <button id="copy">复制脱敏诊断</button>
+            <textarea id="report" readonly hidden aria-label="脱敏诊断，请手动复制"></textarea>
+            <small id="copyStatus" role="status"></small>
+        </section>
+        <section class="origin">
+            <small>当前页面来源 · Origin</small>
+            <code id="origin"></code>
+        </section>
+    </aside>
+    <main>
+        <section class="connection">
+            <div class="row spread">
+                <h1>连接 Apple Music</h1>
+                <button class="link" id="reset">重置页面</button>
+            </div>
+            <p class="hint" id="privacy">开发者令牌由莱茵自动获取。账号登录只在 Apple 官方授权窗口完成。</p>
+            <button id="compactCheck">检查官方 SDK</button>
+            <div class="service row spread">
+                <div>
+                    <strong id="endpoint">签发服务</strong>
+                    <small id="tokenStatus" role="status">正在连接…</small>
+                </div>
+                <button id="connect" disabled>重新连接</button>
+            </div>
+            <details id="help">
+                <summary>手动使用开发者令牌</summary>
+                <form id="config" class="row" autocomplete="off">
+                    <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
+                        placeholder="粘贴 Developer Token" aria-label="开发者令牌" aria-describedby="privacy" required>
+                    <button class="primary" id="configure">初始化</button>
+                </form>
+                <p>准备已开通 MusicKit 的 Media Services 密钥，在仓库根目录用自己的团队 ID 和私钥路径替换示例。命令将生成的一小时令牌复制到剪贴板。</p>
+                <code>node tools/musickit-js-lab/token.mjs TEAMID1234 /path/AuthKey_ABC123DE45.p8 | pbcopy</code>
+                <p>将令牌粘贴到上方。不要向此页面提供 .p8、账号或密码。初始化后可用其他内容覆盖剪贴板。</p>
+            </details>
+            <div class="row account">
+                <button id="authorize" disabled>登录 Apple Music</button>
+                <button id="disconnect" disabled>断开授权</button>
+                <span class="hint" id="account">未初始化</span>
+            </div>
+            <p id="notice" role="status" aria-live="polite">正在准备 Apple Music…</p>
+        </section>
+
+        <section class="player">
+            <div class="row spread">
+                <h2>播放验证</h2>
+                <span id="state" class="hint">尚未播放</span>
+            </div>
+            <div class="now">
+                <div class="record" aria-hidden="true"></div>
+                <div class="track"><strong id="title">未选择歌曲</strong><small id="artist">授权后，选择下方的歌曲开始测试。</small></div>
+                <div class="transport row">
+                    <button id="previous" aria-label="上一首" title="上一首" disabled><svg viewBox="0 0 24 24"><path d="M3 4h3v16H3zm17 0L7 12l13 8z"/></svg></button>
+                    <button id="play" aria-label="播放" title="播放" disabled>
+                        <svg viewBox="0 0 24 24" id="playIcon"><path d="M5 3l16 9-16 9z"/></svg>
+                        <svg viewBox="0 0 24 24" id="pauseIcon" hidden><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+                    </button>
+                    <button id="next" aria-label="下一首" title="下一首" disabled><svg viewBox="0 0 24 24"><path d="M18 4h3v16h-3zM4 4l13 8-13 8z"/></svg></button>
+                    <button id="stop" aria-label="停止并清空队列" title="停止并清空队列" disabled><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
+                </div>
+            </div>
+            <div class="row timeline">
+                <span id="time">0:00</span>
+                <input id="seek" aria-label="播放进度，单位秒" type="range" value="0" min="0" max="1" step="1" disabled>
+                <span id="duration">0:00</span>
+            </div>
+            <div class="row spread stats">
+                <small id="evidence">队列 0 首　·　最长连续推进 0 秒</small>
+                <label class="row">音量<input id="volume" type="range" min="0" max="100" value="50" disabled></label>
+            </div>
+        </section>
+
+        <section class="catalog">
+            <div class="row spread">
+                <h2 id="resultsHeading">曲库与资料库</h2>
+                <span id="resultCount" class="hint">只读查询</span>
+            </div>
+            <form class="row" id="search">
+                <input type="search" id="term" placeholder="输入歌名或歌手" aria-label="歌名或歌手" maxlength="120" required>
+                <button id="find" disabled>搜索</button>
+                <button type="button" id="library" disabled>资料库歌曲</button>
+                <button type="button" id="playlists" disabled>我的歌单</button>
+            </form>
+            <div id="empty">初始化后可搜索目录，授权后可读取资料库歌曲。</div>
+            <ol id="results" aria-labelledby="resultsHeading"></ol>
+        </section>
+    </main>
+</body>
+</html>

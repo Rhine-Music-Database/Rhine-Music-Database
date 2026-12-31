@@ -20,7 +20,7 @@ actor NeteaseSong {
     private var blockedUntil: TimeInterval = 0
 
     struct RateLimit: LocalizedError {
-        var errorDescription: String? { "网易云音乐请求受限，请稍后重试" }
+        var errorDescription: String? { "网络来源请求频繁，请稍后重试" }
         static func applies(_ code: Int?) -> Bool { code == 405 || code == 406 || code == 429 }
     }
 
@@ -58,12 +58,12 @@ actor NeteaseSong {
         do {
             guard let data = try await get(LyricSources.request(target)),
                   let body = try JSONSerialization.jsonObject(with: data) as? Object else {
-                throw MusicFailure.message("网易云音乐暂不可用，请重试")
+                throw MusicFailure.message("网络来源暂不可用，请稍后重试")
             }
             try Task.checkCancellation()
             if RateLimit.applies(body["code"] as? Int) { throw RateLimit() }
             guard body["code"] == nil || body["code"] as? Int == 200 else {
-                throw MusicFailure.message("网易云音乐暂不可用，请重试")
+                throw MusicFailure.message("网络来源暂不可用，请稍后重试")
             }
             return body
         } catch let error as RateLimit {
@@ -84,7 +84,7 @@ actor NeteaseSong {
                 let result = body.object("result")
                 guard let songs = result["songs"] as? [Object] else {
                     if result["songCount"] as? Int == 0 { continue }
-                    throw MusicFailure.message("网易云搜索暂不可用")
+                    throw MusicFailure.message("歌曲匹配服务暂不可用")
                 }
                 for song in songs.prefix(30) {
                     let id = Self.number(song["id"])
@@ -220,7 +220,7 @@ actor NeteaseSong {
         guard let id = try await match(track).ids.first else { return empty }
         let body = try await api("song/play/about/block/page", ["songId": id])
         guard let blocks = body.object("data")["blocks"] as? [Object] else {
-            throw MusicFailure.message("网易云音乐百科暂不可用")
+            throw MusicFailure.message("歌曲百科暂不可用")
         }
         let basic = blocks.first { $0.text("code") == "SONG_PLAY_ABOUT_SONG_BASIC" }
         let fields = ["songTag", "songBizTag", "language", "bpm", "songAward", "entertainment", "songAuthor"]
@@ -236,7 +236,7 @@ actor NeteaseSong {
             }
             if !title(field).isEmpty && !values.isEmpty { lines.append(title(field) + "：" + values.joined(separator: " / ")) }
         }
-        return lines.isEmpty ? empty : lines.joined(separator: "\n") + "\n来源：网易云音乐百科"
+        return lines.isEmpty ? empty : lines.joined(separator: "\n") + "\n资料来源：网络"
     }
 
     func comments(_ args: [Any], replies: Bool) async throws -> Object {
@@ -261,7 +261,7 @@ actor NeteaseSong {
             ])
         }
         let data = body.object("data")
-        guard let rows = data["comments"] as? [Object] else { throw MusicFailure.message("网易云评论暂不可用") }
+        guard let rows = data["comments"] as? [Object] else { throw MusicFailure.message("评论服务暂不可用") }
         let cursor = data.text("cursor").isEmpty ? Self.number(data["cursor"]) : data.text("cursor")
         let time = Self.number(data["time"])
         let next = replies ? time : cursor

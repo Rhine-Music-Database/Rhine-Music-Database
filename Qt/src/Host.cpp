@@ -1,5 +1,10 @@
 #include "fg/FgConfig.h"
 #include "Host.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#include "WebMusicDiagnostics.h"
+#include "WebSongInfo.h"
+#endif
 #ifdef RHINE_MUSICKIT
 #include "AppleMusic.h"
 #endif
@@ -516,6 +521,10 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
             };
             m_cacheManager->registerNamespace("lyrics", quota("lyrics", 64, 128));
             m_cacheManager->registerNamespace("metadata", quota("metadata", 256, 256));
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            m_cacheManager->registerNamespace(WebResponseCache::Lyrics, quota("lyrics", 64, 128));
+            m_cacheManager->registerNamespace(WebResponseCache::Metadata, quota("metadata", 256, 256));
+#endif
             if (!offline) {
                 clearLegacyMetadata([](QJsonArray items) {
                     const auto result = items.at(0).toObject();
@@ -688,6 +697,43 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
     if (stopped) {
         return;
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (MusicProviders::routeProvider(route) == WebMusic::Id) {
+        const auto operation = route.section('/', 3, 3);
+        if (offline || provider != WebMusic::Id || route != "/native/" + WebMusic::Id + "/" + operation ||
+            !ProviderRegistry::instance().descriptor(provider)["operations"].toObject()[operation].toBool()) {
+            callback(requestFailure("host", "host.unsupported-route"), QStringLiteral("当前来源不支持此操作"));
+            return;
+        }
+        if (!m_webSongInfo) {
+            m_webSongInfo = std::make_unique<WebSongInfo>();
+        }
+        if (!m_webMusic) {
+            m_webMusic = std::make_unique<WebMusic>(
+                WebMusic::executable(), preference("account-id-" + WebMusic::Id),
+                [this, lastPhase = -1]() mutable {
+                    if (audioDiagnosticsEnabled && m_webMusic && provider == WebMusic::Id) {
+                        const auto snapshot = playbackSnapshot();
+                        const auto phase = snapshot["webMusicPhase"].toInt();
+                        if (phase != lastPhase) {
+                            lastPhase = phase;
+                            recordPlaybackDiagnostic("playback-state", snapshot);
+                        }
+                    }
+                    emit mediaChanged();
+                });
+            m_webMusic->onRevoked([this] {
+                setPreference("account-id-" + WebMusic::Id, {});
+                emit webAuthorizationRevoked();
+                if (m_webSongInfo) {
+                    m_webSongInfo->forgetAccount(cacheManager());
+                }
+            });
+        }
+        m_webSongInfo->dispatch(*m_webMusic, cacheManager(), operation, values, std::move(callback));
+        return;
+    }
+#endif
 #ifdef RHINE_ECHO_SIREN_TEST
     // 测试只放行固定源，完全绕过插件运行时和其请求队列。
     if (offline || !route.startsWith("/native/siren/")) {
@@ -1174,6 +1220,11 @@ bool Host::hasCredential(QString value) const {
     if (!ProviderRegistry::instance().contains(value)) {
         return false;
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (value == WebMusic::Id) {
+        return m_webMusic && m_webMusic->authorized();
+    }
+#endif
     return AccountService::authMatches(value, AccountService::cookiesFor(credentials, value), AccountService::secretsFor(credentials, value), variantFor(value));
 }
 /**
@@ -1184,6 +1235,11 @@ void Host::bumpEpoch() {
     if (remote) {
         remote->call("host.bumpEpoch");
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_webMusic) {
+        m_webMusic->cancelLogin();
+    }
+#endif
     ++epoch;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     cancelAppleTransition();
@@ -1221,6 +1277,13 @@ void Host::setProvider(QString value) {
     if (provider == value) {
         return;
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_webSongInfo) {
+        m_webSongInfo->responses.clearCatalog();
+        m_webSongInfo->clear();
+    }
+    m_webMusic.reset();
+#endif
     provider = value;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     cancelAppleTransition();
@@ -1424,6 +1487,11 @@ QString Host::saveCredential() {
     if (offline || !persistPlatformCredentials) {
         return {};
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        return authenticated() ? QString() : QStringLiteral("请重新连接 Apple Music");
+    }
+#endif
     return platformSaveCredential(QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact));
 }
 /**
@@ -1448,6 +1516,23 @@ void Host::logout() {
     }
     AppleMusic::reset();
     setPreference("apple-connected", "");
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        setPreference("account-id-" + provider, {});
+        if (m_webSongInfo) {
+            m_webSongInfo->forgetAccount(cacheManager());
+        }
+        if (m_webMusic) {
+            m_webMusic->logout();
+        }
+        ++epoch;
+        cache.clear();
+        images.clear();
+        thumbnailImages.clear();
+        coverFlights.clear();
+        return;
+    }
 #endif
     AccountService::logout(credentials, provider, providerVariant);
     ++epoch;
@@ -1818,6 +1903,11 @@ void Host::trimMemory(const QStringList &retainedImages) {
 #ifdef RHINE_MUSICKIT
     appleResponses.trimMemory();
 #endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_webSongInfo) {
+        m_webSongInfo->responses.trim();
+    }
+#endif
     cache.clear();
     images.clear();
     thumbnailImages.clear();
@@ -1893,6 +1983,11 @@ void Host::ensureAudioPlayer() {
     });
 #endif
     audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (provider == WebMusic::Id) {
+            return;
+        }
+#endif
         recordPlaybackDiagnostic(event, values);
     };
     if constexpr (!PlatformFeatures::NativeAppleAudio) {
@@ -1939,6 +2034,11 @@ bool Host::mediaLoadWithCache(QString url, double position, bool paused,
                               AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
 #ifdef RHINE_MUSICKIT
     return false;
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        return false;
+    }
 #endif
     if (remote) {
         lastMediaLoad = MediaLoadFailure::None;
@@ -2008,6 +2108,18 @@ void Host::mediaControl(QString action, double value) {
         remote->call("host.mediaControl", {{"action", action}, {"value", value}});
         return;
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        if (action == "stop" && m_webSongInfo) {
+            m_webSongInfo->responses.cancelLyrics();
+            m_webSongInfo->cancelLyrics();
+        }
+        if (m_webMusic) {
+            m_webMusic->control(action, value);
+        }
+        return;
+    }
+#endif
     if (action == "volume" && !PlatformFeatures::ApplicationVolume) {
         value = 1.0;
     }
@@ -2102,6 +2214,11 @@ QVariantMap Host::platformMediaReport() const {
     auto report = offline ? QVariantMap() : AppleMusic::state();
 #else
     auto report = audio ? audio->state() : QVariantMap();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        report = m_webMusic ? m_webMusic->state() : QVariantMap{};
+    }
+#endif
 #endif
     if (!mediaMode.isEmpty()) {
         report.insert(QStringLiteral("mode"), mediaMode);
@@ -2130,6 +2247,11 @@ QVariantMap Host::mediaState() const {
     auto state = offline ? QVariantMap() : AppleMusic::state();
 #else
     auto state = audio ? audio->state() : QVariantMap();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        state = m_webMusic ? m_webMusic->state() : QVariantMap{};
+    }
+#endif
 #endif
 #if !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
     auto now = QDateTime::currentMSecsSinceEpoch();
@@ -2161,6 +2283,14 @@ void Host::invalidateMetadata() {
 
 /** 先作废内存请求，再在后台清理旧版磁盘缓存。清理期间暂停磁盘读写。 */
 void Host::clearMetadata(StorageCoordinator::Completion done) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_webSongInfo) {
+        m_webSongInfo->responses.clearCatalog();
+    }
+    if (m_cacheManager) {
+        m_cacheManager->clear(WebResponseCache::Metadata, [](QJsonObject) {});
+    }
+#endif
 #ifdef RHINE_MUSICKIT
     appleResponses.invalidateCatalog();
 #endif
@@ -2264,6 +2394,9 @@ QJsonObject Host::clearNetworkImages() {
 }
 /** 清除可重建的缓存；登录凭据、账号设置与本地音乐库保持不变。 */
 void Host::clearCache() {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    clearWebSongInfo();
+#endif
 #ifdef RHINE_MUSICKIT
     appleResponses.clear();
     if (m_cacheManager) m_cacheManager->clear("lyrics", [](QJsonObject) {});
@@ -2665,6 +2798,10 @@ void Host::shutdown() {
         return;
     }
     stopped = true;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    m_webSongInfo.reset();
+    m_webMusic.reset();
+#endif
 #ifdef RHINE_MUSICKIT
     if (!offline) {
         AppleMusic::observe({});
@@ -2701,10 +2838,27 @@ void Host::enablePlaybackDiagnostics(bool enabled) {
     }
 }
 
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+void Host::clearWebSongInfo() {
+    if (m_cacheManager) {
+        m_cacheManager->clear(WebResponseCache::Lyrics, [](QJsonObject) {});
+    }
+    if (m_webSongInfo) {
+        m_webSongInfo->clear();
+    }
+}
+
+#endif
 QJsonObject Host::playbackSnapshot() const {
     if (remote) {
         return remote->snapshot()["diagnostics"].toObject();
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider == WebMusic::Id) {
+        const auto state = m_webMusic ? m_webMusic->state() : QVariantMap{};
+        return PlaybackDiagnostics::numericFields(WebMusicDiagnostics::snapshot(state));
+    }
+#endif
     auto values = audio ? audio->diagnosticState() : QJsonObject();
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     values["transitionPreparation"] = int(appleTransitionPreparation);

@@ -1,4 +1,7 @@
 #include "SettingsSchema.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusicSettings.h"
+#endif
 #include "PlaybackCapabilities.h"
 #include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
@@ -1512,9 +1515,11 @@ const QVector<SettingDescriptor> &descriptors() {
             const char *action;
             const char *label;
         } projects[] = {
-                        {"project-home", "music:project-home", "本项目 / Rhine Music Database"},
 #ifdef RHINE_APP_STORE
+                        {"project-home", "music:project-home", "本项目 / Track 0"},
                         {"project-font", "music:project-font", "本应用使用 HarmonyOS Sans 字体"},
+#else
+                        {"project-home", "music:project-home", "本项目 / Rhine Music Database"},
 #endif
                         {"project-rhine", "music:project-rhine", "界面原项目 / RhineLabUI"},
                         {"project-lyricsx", "music:project-lyricsx", "歌词参考 / LyricsX"},
@@ -1533,6 +1538,9 @@ const QVector<SettingDescriptor> &descriptors() {
                  .titleZh = project.label,
                  .actionLabel = project.label});
         }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        appendWebMusicSettings(list, onOffChoices());
+#endif
         return list;
     }();
     return values;
@@ -1839,6 +1847,13 @@ QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext 
 }
 
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (context.music && context.music->isAppleMusic() &&
+        (descriptor.id.startsWith("dsp-") || descriptor.id == "audio-exclusive" ||
+         descriptor.id == "apple-smart-transition" || descriptor.id == "official-player")) {
+        return false;
+    }
+#endif
     return descriptor.visible ? descriptor.visible(context) : true;
 }
 

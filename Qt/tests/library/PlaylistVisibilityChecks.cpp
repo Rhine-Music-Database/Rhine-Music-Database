@@ -560,6 +560,11 @@ bool checkPluginSettings(const QString &root, bool &ok) {
     hud.draw(frame, 393., 1.);
     expect(hasAction(hud.hits, "plugin-setting:fixture:enabled:true"), ok,
            "Responsive settings did not render a boolean plugin setting action");
+    // 内置来源增加一行后，紧凑布局中的下一组设置可能位于首屏下方。
+    if (!hasAction(hud.hits, "plugin-setting:fixture:mode:slow")) {
+        hud.settingsScroll = std::min(160., hud.settingsScrollMaximum());
+        hud.draw(frame, 393., 1.5);
+    }
     expect(hasAction(hud.hits, "plugin-setting:fixture:mode:fast") &&
                hasAction(hud.hits, "plugin-setting:fixture:mode:slow"),
            ok, "Responsive settings did not render the select plugin setting options");

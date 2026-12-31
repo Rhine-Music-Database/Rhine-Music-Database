@@ -97,6 +97,9 @@ class LyricsController : public QObject {
     MusicApi &api(const QString &provider);
     MusicApi::Valid valid(const Pending &pending);
     void supplement(const Pending &pending);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    void loadWebSong(const QJsonObject &track, bool retry);
+#endif
     void loadLocal(const QJsonObject &track, const Pending &pending, bool retry);
     void search(const Pending &pending);
     void fetchCandidate(const Pending &pending);

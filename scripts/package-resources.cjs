@@ -68,6 +68,20 @@ function packageBridge() {
         }
     }
 }
+const notice = path.join(out, 'NOTICE');
+if (store) {
+    // 独立塞壬测试包仍链接本地调音模块，保留对应的两节许可。
+    const text = fs.readFileSync('NOTICE', 'utf8')
+        .replace('# 来源与许可', '# Track 0 来源与许可\n\n以下为项目各渠道的说明。商店版不包含 MusicBridge、Node、FFmpeg 或 Crashpad。')
+        .replace('网易云接口、加密、账号与请求实现', '该组件的接口、加密、账号与请求实现');
+    const sections = text.split(/(?=^#{2,3} )/m);
+    const included = process.argv.includes('--siren-test')
+        ? sections
+        : sections.filter((section) => !/^### (Flick|AutoEq)\r?$/m.test(section));
+    fs.writeFileSync(notice, included.join(''));
+} else {
+    fs.copyFileSync('NOTICE', notice);
+}
 fs.copyFileSync('NOTICE', path.join(out, 'NOTICE'));
 // 词典编入播放核心，桌面、iOS 和商店版均需要随包提供许可与来源。
 for (const name of ['LICENSE', 'NOTICE.txt']) {

@@ -230,6 +230,9 @@ bool checkSettingsSchema() {
 #ifdef RHINE_MUSICKIT
              "apple-add-playlist-songs", "apple-add-favorite-songs",
 #endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+             "apple-add-playlist-songs", "apple-add-favorite-songs",
+#endif
          }},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
@@ -480,7 +483,7 @@ bool checkSettingsSchema() {
 // 测试使用已安装的第一个远程来源；core-only 时退回内置来源。
 QString hudTestProvider() {
     for (const auto &id : ProviderRegistry::instance().ids()) {
-        if (id != "local" && id != "siren") {
+        if (!ProviderRegistry::instance().manifest(id).isEmpty()) {
             return id;
         }
     }
@@ -6774,6 +6777,107 @@ bool checkDesktopArchiveStartup(const QString &root, Host &host, Glyphs &glyphs,
     return true;
 }
 
+bool checkPortraitBoot(const QString &root, Glyphs &glyphs) {
+    Host host(root, true);
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene,
+                          QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object());
+    auto &hud = app.hud;
+    hud.dark = false;
+    scene.setMode("boot");
+    const auto hasArt = [&](const QString &key) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &value) {
+            const auto command = value.toArray();
+            return command.at(0) == "art" && command.at(1) == key;
+        });
+    };
+    for (const QSize screen : {QSize(320, 568), QSize(393, 852), QSize(466, 678), QSize(768, 1024)}) {
+        const double scale = screen.height() / 1080.;
+        const double width = screen.width() / scale;
+        const int column = screen.width() == 466 ? 382 : screen.width();
+        const double inset = (screen.width() - column) / scale;
+        scene.resize(width, 1080.);
+        scene.setTrailingInset(inset);
+        const auto draw = [&](double time) {
+            hud.draw(scene.sample(time), width, time, screen.width(), inset);
+        };
+        // 在中央区域量实际着墨范围，避免回退到把整个横屏舞台缩成一条。
+        const auto centerInk = [&] {
+            QImage image(screen, QImage::Format_RGB32);
+            image.fill(Qt::white);
+            QPainter painter(&image);
+            painter.scale(scale, scale);
+            glyphs.commands(painter, hud.commands, {});
+            painter.end();
+            QRect ink;
+            for (int y = screen.height() / 4; y < screen.height() * 3 / 4; ++y) {
+                const auto *pixels = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                for (int x = 0; x < screen.width(); ++x) {
+                    if (qGray(pixels[x]) < 110) {
+                        ink |= QRect(x, y, 1, 1);
+                    }
+                }
+            }
+            return ink;
+        };
+        draw(3.6);
+        const auto logo = centerInk();
+        draw(7.);
+        const auto auth = centerInk();
+        const auto entry = hudHitRect(getHit(hud.hits, "skip"));
+        if (logo.width() < column * .35 || std::abs(logo.center().x() - column / 2.) > 4. ||
+            auth.top() >= logo.top() || auth.height() < 1.25 * logo.height() || auth.right() >= column ||
+            !hasHudText(hud, "RHINE·LAB") || !hasArt("identity") || entry.height() * scale < 43.99 ||
+            std::abs(entry.center().x() * scale - column / 2.) > .01) {
+            qCritical() << "Portrait boot did not stack the mark and authentication" << screen << logo
+                        << auth;
+            return false;
+        }
+        const auto before = hud.commands;
+        const auto tracks = hud.frame["boot"].toObject();
+        scene.resize(1920., 1080.);
+        hud.draw(scene.sample(7.), 1920., 7.);
+        if (tracks.isEmpty() || hud.frame["boot"].toObject() != tracks || !hasArt("identity")) {
+            qCritical() << "Rotating changed the measured boot tracks";
+            return false;
+        }
+        scene.resize(width, 1080.);
+        draw(7.);
+        if (hud.commands != before) {
+            qCritical() << "Rotating back restarted the portrait intro";
+            return false;
+        }
+        draw(14.5);
+        if (!hasArt("permission") || centerInk().width() < column * .45) {
+            qCritical() << "Portrait authorization lost its ring or lettering" << screen;
+            return false;
+        }
+        draw(19.2);
+        if (!hasArt("welcome") || !hasArt("company") || !hasArt("database")) {
+            qCritical() << "Portrait welcome lost its original lettering";
+            return false;
+        }
+        // 从侧面抽出到正视封面，盒脊两端都应留在内容列内。
+        for (const double time : {25., 26.5, 30.}) {
+            draw(time);
+            const auto stats = hud.frame["stats"].toObject();
+            const double left = stats["topLeft"].toArray().at(0).toDouble() * scale;
+            const double right = stats["topRight"].toArray().at(0).toDouble() * scale;
+            if (left < 0. || right > column || right <= left ||
+                std::abs((left + right) / 2. - column / 2.) > column * .04) {
+                qCritical() << "Boot camera lost the selected spine" << screen << time << left << right;
+                return false;
+            }
+        }
+        const auto floor = hud.frame["draws"].toArray().at(0).toObject();
+        if (!floor["floor"].toBool() || floor["themeColorWeight"].toDouble() != 1.) {
+            qCritical() << "Exposed portrait boot floor lost its theme color";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
@@ -6860,6 +6964,12 @@ bool checkPluginInitialization(const QString &root, Glyphs &glyphs) {
     if (hasAction(app.hud.hits, "skip") ||
         !hasHudText(app.hud, QStringLiteral("读取插件歌单目录…")) || !hasHudText(app.hud, "40%")) {
         qCritical() << "Scene readiness skipped the pending plugin catalog preparation";
+        return false;
+    }
+    app.step(51.1, 540., false, 393.);
+    if (hasAction(app.hud.hits, "skip") || !hasHudText(app.hud, "40%") ||
+        !hasHudText(app.hud, QStringLiteral("读取插件歌单目录…"))) {
+        qCritical() << "Rotating during preload lost progress or unlocked early entry";
         return false;
     }
     step(63.);
@@ -19180,6 +19290,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("song overview extras", checkSongOverviewExtras(root, glyphs, content));
     ok &= record("album scroll rail", checkAlbumScrollRail(root, glyphs, content));
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
+    ok &= record("portrait boot layout and rotation", checkPortraitBoot(root, glyphs));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("archive overview detail levels", checkArchiveOverviewDetail(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
@@ -19201,7 +19312,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
-        if (id != "local" && id != "siren") {
+        if (!ProviderRegistry::instance().manifest(id).isEmpty()) {
             providers.append(id);
         }
     }

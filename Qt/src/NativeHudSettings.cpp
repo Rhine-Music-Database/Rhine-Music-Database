@@ -1,5 +1,8 @@
 #include <QScopedValueRollback>
 #include "NativeHud.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusic.h"
+#endif
 #include "AcousticTuning.h"
 #include "DspSettings.h"
 #include <QNetworkReply>
@@ -1307,8 +1310,14 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
         const bool selected = m_music->provider == id;
         auto note = m_host->hasCredential(id) ? QStringLiteral("本机已保存登录")
                                                         : QStringLiteral("未登录 / 可选择后扫码");
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (id == WebMusic::Id) {
+            note = m_host->hasCredential(id) ? QStringLiteral("已连接 Apple Music")
+                                             : QStringLiteral("通过 Apple 官方窗口登录");
+#else
         if (m_music->isAppleMusic()) {
             note = m_host->authenticated() ? QStringLiteral("已获系统授权") : QStringLiteral("需要系统授权");
+#endif
         } else if (id == "local") {
             note = QStringLiteral("独立本地库 / 无需登录");
         } else if (id == "siren") {
@@ -1556,16 +1565,26 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         }
         const auto cardsBottom = paintProviderCards(body.left(), body.top() + vertical(4.), body.width());
         rule(body.left(), cardsBottom + vertical(20.), body.width(), .2);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        const auto warning = m_music->isAppleMusic()
+            ? QStringLiteral("由 Apple Music 控制音质，音乐不会下载至应用缓存。")
+            : QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
+#else
         const auto warning = m_music->isAppleMusic()
             ? QStringLiteral("可在%1中调整，音乐不会下载至应用缓存。").arg(PlatformFeatures::MusicQualityPath)
             : QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
+#endif
         text(fit(warning, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(34.), 15);
         const auto editors = providerPlaylistEditors();
 #if defined(Q_OS_MACOS) && defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
         const auto appleEditing = QStringLiteral("请在音乐 App 中改名和移除歌曲。");
 #else
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        const auto appleEditing = QStringLiteral("请在音乐 App 中改名和移除歌曲。");
+#else
         const auto appleEditing = QStringLiteral("仅本应用创建的歌单支持改名和移除歌曲。");
+#endif
 #endif
         const auto editing = m_music->isAppleMusic() ? appleEditing
                              : editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")

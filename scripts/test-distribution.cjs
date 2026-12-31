@@ -7,11 +7,36 @@ const path = require('node:path');
 const { distributionArgs, readDistribution } = require('./distribution.cjs');
 const { unlinkArchiveProducts } = require('./xcode-products.cjs');
 
+for (const profile of ['appstore', 'community']) {
+    test(
+        'reject stale MusicKit JS helper in ' + profile + ' package when disabled',
+        { skip: process.platform !== 'darwin' },
+        (t) => {
+            const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-web-payload-'));
+            t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+            fs.writeFileSync(
+                path.join(root, 'rhine-distribution.json'),
+                JSON.stringify({ profile, updater: false, sentry: false }),
+            );
+            if (profile === 'community') {
+                fs.writeFileSync(path.join(root, 'rhine-musickit-js.txt'), 'OFF');
+            }
+            fs.mkdirSync(path.join(root, 'Contents/Helpers/RhineMusicWebHost.app'), { recursive: true });
+            const result = spawnSync(process.execPath, ['scripts/check-distribution.cjs', root, root], {
+                encoding: 'utf8',
+            });
+            assert.notEqual(result.status, 0);
+            assert.match(result.stderr, /Unexpected.*RhineMusicWebHost/);
+        },
+    );
+}
+
 function check(system, expected, env = {}, error) {
     const args = [
         '-DCMAKE_SYSTEM_NAME=' + system,
         '-DEXPECTED=' + expected,
         ...distributionArgs(env),
+        ...(env.RHINE_ECHO_SIREN_TEST === 'ON' ? ['-DRHINE_ECHO_SIREN_TEST=ON'] : []),
         '-P',
         'scripts/test-distribution.cmake',
     ];
@@ -28,7 +53,7 @@ test('community platform limits and npm overrides', () => {
     check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL');
     check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Darwin', 'iOS']) {
-        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE' + (system === 'Darwin' ? ';REHEARSAL' : ''), {
+        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE' + (system === 'Darwin' ? ';REHEARSAL;MUSICKIT_JS' : ''), {
             RHINE_ENABLE_REHEARSAL: 'ON',
             RHINE_ENABLE_FIDELITYFX: 'ON',
             RHINE_ENABLE_D3D12_BACKEND: 'ON',
@@ -45,11 +70,27 @@ test('community platform limits and npm overrides', () => {
     check('Linux', '', { RHINE_ENABLE_FIDELITYFX: 'OF' }, /RHINE_ENABLE_FIDELITYFX must be ON or OFF/);
 });
 
+test('MusicKit JS defaults to the macOS community build and honors explicit opt-out', () => {
+    const mac = 'DSP;UPDATER;SENTRY;SQL_CACHE;REHEARSAL';
+    check('Darwin', mac + ';MUSICKIT_JS');
+    check('Darwin', mac, { RHINE_ENABLE_MUSICKIT_JS: 'OFF' });
+    check('Darwin', '', { RHINE_ENABLE_MUSICKIT_JS: 'OF' }, /RHINE_ENABLE_MUSICKIT_JS must be ON or OFF/);
+    const enabled = { RHINE_ENABLE_MUSICKIT_JS: 'ON' };
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL', enabled);
+    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', enabled);
+    check('iOS', 'DSP;UPDATER;SENTRY;SQL_CACHE', enabled);
+    for (const system of ['Darwin', 'iOS']) {
+        check(system, 'SQL_CACHE', { ...enabled, RHINE_DISTRIBUTION: 'appstore' });
+    }
+    assert(distributionArgs({}).includes('-URHINE_ENABLE_MUSICKIT_JS'));
+});
+
 test('appstore ignores cached community overrides and rejects unsupported platforms', () => {
     const env = { RHINE_DISTRIBUTION: 'appstore', RHINE_ENABLE_UPDATER: 'ON', RHINE_ENABLE_SENTRY: 'ON' };
-    check('iOS', 'DSP;SQL_CACHE', env);
+    check('iOS', 'SQL_CACHE', { ...env, RHINE_ENABLE_DSP: 'ON' });
+    check('iOS', 'DSP;SQL_CACHE', { ...env, RHINE_ECHO_SIREN_TEST: 'ON' });
     check('iOS', '', { ...env, RHINE_ENABLE_DSP: 'OFF', RHINE_ENABLE_SQL_CACHE: 'OFF' });
-    check('Darwin', 'DSP;SQL_CACHE', env);
+    check('Darwin', 'SQL_CACHE', { ...env, RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Windows', 'Linux']) {
         check(system, '', env, /appstore requires iOS/);
     }

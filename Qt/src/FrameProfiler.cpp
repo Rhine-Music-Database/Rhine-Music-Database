@@ -1,6 +1,9 @@
 #include "AppBrand.h"
 #include <QtGlobal>
 #include "FrameProfiler.h"
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+#include "WebMusicDiagnostics.h"
+#endif
 #if RHINE_DSP
 #include "DspDetails.h"
 #endif
@@ -980,6 +983,11 @@ void FrameProfiler::formatMetrics(bool withDetails) {
     m_details.clear();
     const auto audio = m_metrics.value("audio").toMap();
     const int outputBackend = audio.value("outputBackend").toInt();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (outputBackend == WebMusicDiagnostics::Backend) {
+        m_details = WebMusicDiagnostics::details(audio);
+    } else
+#endif
     if (outputBackend == 2) {
         const auto codec = quint32(audio.value("sourceCodecFourCC").toDouble());
         const auto rate = audio.value("sourceSampleRateHz").toInt();

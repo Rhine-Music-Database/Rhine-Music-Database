@@ -448,8 +448,8 @@ jobs:
           RHINE_DISTRIBUTION: appstore
         run: |
           npm run build
-          node scripts/check-distribution.cjs output/appstore/mac-build "output/appstore/RHINE MUSIC DATABASE.app"
-          codesign --verify --deep --strict "output/appstore/RHINE MUSIC DATABASE.app"
+          node scripts/check-distribution.cjs output/appstore/mac-build "output/appstore/Track 0.app"
+          codesign --verify --deep --strict "output/appstore/Track 0.app"
       - name: Upload Sentry debug symbols
         if: inputs.release_version != '' && (runner.os == 'Windows' || runner.os == 'macOS')
         shell: bash
