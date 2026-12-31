@@ -1550,13 +1550,13 @@ qt_add_resources(RhineIssue305RenderCapRegression "rhine_issue305_test_animation
 if(MSVC)
     target_compile_options(RhineIssue305RenderCapRegression PRIVATE /utf-8)
 endif()
-rhine_add_test(qt_issue305_render_cap_regression render.motion.supersample_cap component
+rhine_add_test(qt_motion_render_cap_regression render.motion.supersample_cap component
                "200% 超采样与动态解析度运动期视口上限" ISSUE 305
                COMMAND RhineIssue305RenderCapRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 if(WIN32)
-    set_tests_properties(qt_issue305_render_cap_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    set_tests_properties(qt_motion_render_cap_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
 else()
-    set_tests_properties(qt_issue305_render_cap_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(qt_motion_render_cap_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 qt_add_executable(RhineLocalFavoritesRegression Qt/tests/library/LocalFavoritesChecks.cpp)
