@@ -1043,6 +1043,11 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         listOffset = 0;
         resetResultViews();
     }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (modal == "tuning" && !closing && m_music->isAppleMusic()) {
+        closeModal();
+    }
+#endif
     if (stageWidth != m_settingsStageWidth) {
         stopCompactFlick();
     }
@@ -1361,17 +1366,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     if (frame["viewer"].toBool()) {
         drawLandscapePage(width);
     } else if (frame["mode"] == "boot") {
-        if (m_responsive.compact()) {
-            // 启动 HUD 沿用原动画，只将 1920 × 1080 画布完整缩放到实际窄舞台中央。
-            const double scale = actualStageWidth / 1920.;
-            save();
-            translate(0, (1080 - 1080 * scale) / 2);
-            this->scale(scale, scale);
-            boot(1920);
-            restore();
-        } else {
-            boot(width);
-        }
+        boot(actualStageWidth);
         drawStartupControls(actualStageWidth);
     } else {
         if (frame["mode"] == "archive" && !(lyricsMode && !m_music->player.current.isEmpty())) {
@@ -1566,8 +1561,12 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     mobile["lyricOffsetMs"] = m_music->player.lyrics.offsetMs;
     mobile["lyricIndex"] = m_music->player.lyrics.index;
-#ifdef RHINE_MUSICKIT
+#if defined(RHINE_MUSICKIT) || defined(RHINE_COMMUNITY_MUSICKIT_JS)
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (m_music->isAppleMusic() && m_music->player.lyrics.document()["timing"] == "word") {
+#else
     if (m_music->player.lyrics.document()["timing"] == "word") {
+#endif
         const auto &lyrics = m_music->player.lyrics;
         const auto position = m_music->player.lyricFramePosition();
         mobile["lyricPositionMs"] = position;
@@ -2070,7 +2069,11 @@ void NativeHud::navigation(double width) {
     }
     items.append(
         {"saved", local ? "本地曲库" : (m_music->isSiren() ? "塞壬曲库" : "我的音乐"), ToolbarIcons::books});
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (PlaybackCapabilities::tuningAvailable() && !m_music->isAppleMusic()) {
+#else
     if (PlaybackCapabilities::tuningAvailable()) {
+#endif
         items.append({"tuning", "声学调音", ToolbarIcons::waveform});
     }
     items.append({"search", "音乐检索", ToolbarIcons::search, true});

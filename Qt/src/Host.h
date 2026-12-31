@@ -28,6 +28,10 @@
 #endif
 
 class MusicProviders;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+class WebMusic;
+class WebSongInfo;
+#endif
 
 inline constexpr int CoverThumbnailDimension = 128;
 
@@ -152,6 +156,9 @@ class Host : public QObject {
 #ifdef RHINE_MUSICKIT
     AppleResponseCache appleResponses;
 #endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    void clearWebSongInfo();
+#endif
     void enablePlaybackDiagnostics(bool enabled);
     QJsonObject playbackSnapshot() const;
     QString root;
@@ -175,6 +182,9 @@ class Host : public QObject {
     void preferenceChanged(QString key, QString value);
     void mediaAction(QString action);
     void mediaChanged();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    void webAuthorizationRevoked();
+#endif
 #ifdef RHINE_MUSICKIT
     void appleSubscriptionChanged();
     void appleLibraryChanged();
@@ -267,6 +277,11 @@ class Host : public QObject {
     bool playbackOnly = false;
     int diagnosticRequestSerial = 0;
     std::unique_ptr<MusicProviders> m_musicProviders;
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    friend struct WebMusicTestAccess;
+    std::unique_ptr<WebMusic> m_webMusic;
+    std::unique_ptr<WebSongInfo> m_webSongInfo;
+#endif
     void pump();
     void dispatchRequest(const QString &key);
     void clearLegacyMetadata(StorageCoordinator::Completion done);

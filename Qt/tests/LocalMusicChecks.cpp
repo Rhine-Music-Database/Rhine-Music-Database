@@ -274,14 +274,24 @@ int main(int argc, char **argv) {
     Host host(app.arguments().at(1), true);
     QFile sceneContent(host.root + "/slots.json");
     check(sceneContent.open(QIODevice::ReadOnly), "load independent scene content");
+    // 本地缺失元数据的测试需要两个支持歌词的来源，不能依赖机器是否安装插件，
+    // 也不能把只提供目录与播放的内置 Apple Music 误作歌词插件。
+    const auto lyricFixture = [](const QString &id, int order) {
+        const QJsonObject capabilities{{"search", true}, {"lyrics", true}};
+        const QJsonArray columns{"搜索", "歌曲", "歌单", "收藏", "专辑"};
+        const QJsonObject manifest{{"id", id},
+                                   {"display", QJsonObject{{"name", id}, {"order", order}}},
+                                   {"capabilities", capabilities},
+                                   {"operations", capabilities},
+                                   {"media", QJsonObject{{"coverHosts", QJsonArray{"covers.example.invalid"}}}},
+                                   {"library", QJsonObject{{"columns", columns}}}};
+        return QJsonObject{{"manifest", manifest}};
+    };
+    const auto remoteProvider = QStringLiteral("lyrics-first");
+    const auto fixtureCover = QStringLiteral("https://covers.example.invalid/local-fixture.png");
+    ProviderRegistry::instance().load(host.root,
+                                      {lyricFixture(remoteProvider, 5), lyricFixture("lyrics-other", 6)});
     MusicLibrary music(&host, QJsonDocument::fromJson(sceneContent.readAll()).object());
-    QStringList remoteProviders;
-    for (const auto &id : ProviderRegistry::instance().ids()) {
-        if (id != "local" && id != "siren") {
-            remoteProviders.append(id);
-        }
-    }
-    const auto remoteProvider = remoteProviders.value(0);
     QStringList requests;
     bool missingFirstCover = false;
     host.fixture = [&](QString route, QJsonObject values) {
@@ -297,11 +307,11 @@ int main(int argc, char **argv) {
         QJsonValue response;
         if (operation == "search") {
             auto candidate = song;
-            candidate["provider"] = remoteProvider;
+            candidate["provider"] = route.section('/', 2, 2);
             candidate["id"] = "7";
-            candidate["cover"] = missingFirstCover && route.contains(remoteProvider)
+            candidate["cover"] = missingFirstCover && candidate["provider"] == remoteProvider
                                      ? QString()
-                                     : QStringLiteral("https://music.126.net/local-fixture.png");
+                                     : fixtureCover;
             response = QJsonObject{{"items", QJsonArray{candidate}}};
         } else if (operation == "lyrics") {
             response = document();
@@ -311,7 +321,7 @@ int main(int argc, char **argv) {
     music.switchProvider("local");
     QCoreApplication::processEvents();
     requests.clear();
-    host.fixtureImage("https://music.126.net/local-fixture.png", cover);
+    host.fixtureImage(fixtureCover, cover);
     music.importLocal({root});
     check(waitFor([&] { return !music.local->busy; }), "library imports local fixture");
     music.search("Changed");
@@ -340,7 +350,7 @@ int main(int argc, char **argv) {
     music.player.stop();
     requests.clear();
     check(QFile::remove(root + "/album/one.lrc"), "remove sidecar lyrics");
-    if (!remoteProviders.isEmpty()) {
+    {
         missingFirstCover = true;
         auto missing = song;
         missing["cover"] = "";
@@ -359,7 +369,8 @@ int main(int argc, char **argv) {
             requests.begin(), requests.end(), [](const QString &route) {
                 return route.startsWith("/native/") && route.endsWith("/lyrics");
             });
-        check(fallbackReady && remoteSearch && remoteLyrics && !matchedCover.isEmpty(),
+        check(fallbackReady && remoteSearch && remoteLyrics && matchedCover == fixtureCover &&
+                  requests.contains("/native/lyrics-other/search"),
               "missing local metadata reuses existing online recording and lyrics matching");
         music.switchProvider(remoteProvider);
         check(music.provider == remoteProvider && !music.columns.isEmpty() &&

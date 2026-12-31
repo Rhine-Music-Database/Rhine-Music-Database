@@ -137,8 +137,11 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     const auto theme = m_theme.background(m_clock);
     QJsonArray draws;
     auto floor = m_appearance.floor(theme);
-    if (archiveLayout() && m_archiveOverview > 0.002) {
-        floor["archiveOverview"] = m_archiveOverview;
+    // 总览和竖屏开场收尾会露出入口文字背后的地面，沿用场景的主题色。
+    if (m_mode == "boot" && m_width < m_height) {
+        floor["themeColorWeight"] = 1.;
+    } else if (archiveLayout() && m_archiveOverview > 0.002) {
+        floor["themeColorWeight"] = m_archiveOverview;
     }
     // 地板矩阵与其他模型一样使用原生字节，诊断 JSON 不参与正式提交。
     drawBuffers[1] = {Matrix::compose({0, -4.63, 0}, {-3.14159265358979323846 / 2, 0, 0}).bytes(), {}};

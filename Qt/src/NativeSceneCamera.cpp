@@ -25,7 +25,14 @@ void NativeScene::updateCamera(double seconds, std::optional<Cinema> cinema, con
     const auto yaw = (89 - 22 * orbit - 8 * settle) * rad;
     const auto elevation =
         (3 + 40 * SceneMotion::smooth((shot - 21.96) / 0.22) - 8 * orbit - 16 * settle) * rad;
-    const auto span = lerp(lerp(10.8, 10.3, orbit), 7.33, settle);
+    // 右侧系统栏不参与竖屏唱片取景，开场和详情页共用同一内容列。
+    const double columnWidth = std::max(m_width * .6, m_width - m_trailingInset);
+    const double columnAspect = columnWidth / m_height;
+    auto span = lerp(lerp(10.8, 10.3, orbit), 7.33, settle);
+    if (cinema && mobile) {
+        // 原镜头转到斜侧面时，窄屏仍需容纳完整的盒脊。
+        span = std::max(span, 3.6 / columnAspect);
+    }
     const auto distance = lerp(lerp(28 + 7 * orbit, 140, settle), 72, m_detail);
     const auto targetOverview =
         !cinema && archiveLayout() && m_mode == "archive" && m_archiveOverviewTarget ? 1. : 0.;
@@ -58,18 +65,21 @@ void NativeScene::updateCamera(double seconds, std::optional<Cinema> cinema, con
     }
     if (cinema && shot >= 25.05) {
         const auto pan = SceneMotion::smooth((shot - 25.4) / 1.05);
-        const auto pixelScale = 1080 / span;
-        auto anchorAim = m_actor.position + Vector{-2.5, 3.7, 0};
-        anchorAim = anchorAim + right * (-(lerp(840, 518, pan) - 960) / pixelScale);
-        anchorAim = anchorAim + up * (-(540 - lerp(340, 288, pan)) / pixelScale);
+        auto anchorAim = m_actor.position + Vector{mobile ? 0. : -2.5, 3.7, 0.};
+        if (mobile) {
+            // 保留原平移曲线，竖屏将盒脊中点从偏右位置移到内容列中央。
+            anchorAim =
+                anchorAim + right * ((.5 * m_width - lerp(.625, .5, pan) * columnWidth) * span / m_height);
+            anchorAim = anchorAim + up * ((lerp(.45, .4, pan) - .5) * span);
+        } else {
+            const auto pixelScale = 1080 / span;
+            anchorAim = anchorAim + right * (-(lerp(840, 518, pan) - 960) / pixelScale);
+            anchorAim = anchorAim + up * (-(540 - lerp(340, 288, pan)) / pixelScale);
+        }
         cameraAim = cameraAim.lerp(anchorAim, SceneMotion::smooth((shot - 25.05) / 0.35));
     }
     const bool compact = !portrait && m_width < 1100;
     const auto baseSpan = lerp(span, 5.9, m_detail);
-    // iPhone Duo 展开后右侧留给系统状态栏和标签栏，播放页的唱片在剩余内容列内居中并按列宽取景。
-    // 没有右侧占用时列宽等于窗口宽，结果与原来逐项相同。
-    const double columnWidth = std::max(m_width * .6, m_width - m_trailingInset);
-    const double columnAspect = columnWidth / m_height;
     const auto portraitDetail =
         std::max(6.3 / columnAspect, 3.7 * m_height / std::max(100.0, 0.54 * m_height - 156));
     double viewSpan = std::max(baseSpan, baseSpan * (16.0 / 9) / aspect);

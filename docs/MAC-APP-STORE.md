@@ -8,8 +8,8 @@
 
 ```sh
 RHINE_DISTRIBUTION=appstore npm run build
-node scripts/check-distribution.cjs output/appstore/mac-build "output/appstore/RHINE MUSIC DATABASE.app"
-codesign --verify --deep --strict "output/appstore/RHINE MUSIC DATABASE.app"
+node scripts/check-distribution.cjs output/appstore/mac-build "output/appstore/Track 0.app"
+codesign --verify --deep --strict "output/appstore/Track 0.app"
 ```
 
 本地包使用临时签名和 App Sandbox。播放音频无需麦克风权限。沙盒只额外允许网络外连与读写用户选择的文件。请给社区版与商店版使用不同的构建目录，避免旧资源残留。
