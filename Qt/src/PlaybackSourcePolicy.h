@@ -23,6 +23,19 @@ inline bool allowsMediaEndpoint(const QUrl &url, const QJsonObject &media) {
     return trusted && schemeAllowed;
 }
 
+// 仅在完整音源受限时尝试试听。暂停或耗尽重试预算并不意味着没有播放权限。
+inline bool allowsPreviewFallback(const QJsonObject &failure) {
+    const auto layer = failure["failureLayer"].toString();
+    if (failure["code"].toInt() != 403 || failure["authExpired"].toBool() ||
+        failure["retryable"].toBool() || failure["retryAfterMs"].toInt() > 0 ||
+        layer == "host" || layer == "bridge") {
+        return false;
+    }
+    const auto reason = failure["failureReason"].toString();
+    return reason.isEmpty() || reason == "unknown" || reason == "playback.maybe-membership" ||
+           reason == "playback.membership-required";
+}
+
 inline bool isTrialPlayback(const QJsonObject &audio) {
     const auto freeTrial = audio["freeTrialInfo"];
     return audio["trial"].toBool() || audio["preview"].toBool() || freeTrial.isObject() ||

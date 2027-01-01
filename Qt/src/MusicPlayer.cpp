@@ -819,88 +819,53 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             }
         }
     }
-    const auto tryFallbackPreview = [this, track, provider, requestedQuality, generation, reload](
-                                        QString originalError, FailureReason originalReason,
-                                        QJsonObject originalDetails) {
-        if (previewRequested || !ProviderRegistry::instance().capability(provider, "preview", false)) {
-            return false;
-        }
-        m_api->call(
-            "preview", {track, requestedQuality},
-            [this, track, reload, originalError = std::move(originalError), originalReason,
-             originalDetails = std::move(originalDetails)](MusicReply previewResult) {
-                if (!previewResult.ok()) {
-                    fail(originalError, originalReason, originalDetails);
-                    return;
-                }
-                const auto previewAudio = previewResult.value.toObject();
-                const auto previewUrl = previewAudio["url"].toString();
-                if (previewUrl.isEmpty()) {
-                    fail(originalError, originalReason, originalDetails);
-                    return;
-                }
-                previewRequested = true;
-                cachedPlayback = false;
-                m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
-                                      track["album"].toString(), track["cover"].toString());
-                AudioPlayer::CacheOptions options;
-                options.allowCache = false;
-                if (!m_host->mediaLoadWithCache(previewUrl, m_resumePosition.value_or(0),
-                                                m_resumePosition && m_resumePaused, std::move(options),
-                                                m_pendingMixFraction)) {
-                    const auto mediaFailure = m_host->lastMediaLoadFailure();
-                    fail(mediaLoadFailureMessage(mediaFailure), FailureReason::OnlineLoad,
-                         QJsonObject{{"failureReason", mediaLoadFailureCode(mediaFailure)},
-                                     {"recoverable", mediaLoadFailureRecoverable(mediaFailure)}});
-                    return;
-                }
-                finishOnlinePlayback(track, previewAudio, reload);
-            },
-            valid(generation));
-        return true;
-    };
     m_api->call(
         previewRequested ? "preview" : "playback", {track, requestedQuality},
-        [this, track, provider, trackId, requestedQuality, cacheStore, loadFromLocalCache,
-         buildCacheMeta, tryFallbackPreview, reload](MusicReply result) {
-            if (!result.ok()) {
-                // 上游取址失败或离线时，自动回退播放本地已缓存的最高音质版本。
+        [this, track, provider, trackId, requestedQuality, cacheStore, loadFromLocalCache, buildCacheMeta,
+         generation, reload](MusicReply result) {
+            const auto audio = result.value.toObject();
+            if (!result.ok() || audio["url"].toString().isEmpty()) {
+                // 优先使用已缓存的完整音源，其次执行原有重试策略。
                 if (!previewRequested && cacheStore && cacheStore->isEnabled()) {
-                    if (const auto offlineHit = cacheStore->lookupBest(provider, trackId)) {
-                        if (loadFromLocalCache(*offlineHit)) {
-                            return;
-                        }
+                    if (const auto hit = cacheStore->lookupBest(provider, trackId);
+                        hit && loadFromLocalCache(*hit)) {
+                        return;
                     }
                 }
-                if (shouldRecoverProviderFailure(result.failure["retryable"].toBool(),
-                                                 result.failure["authExpired"].toBool(),
-                                                 m_host->offline, current, m_recoveryAttempts) &&
+                if (!result.ok() &&
+                    shouldRecoverProviderFailure(result.failure["retryable"].toBool(),
+                                                 result.failure["authExpired"].toBool(), m_host->offline,
+                                                 current, m_recoveryAttempts) &&
                     tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused,
                                        result.failure.value(QStringLiteral("retryAfterMs")).toInt())) {
                     return;
                 }
-                if (!result.failure["authExpired"].toBool() &&
-                    tryFallbackPreview(result.error, FailureReason::Provider, result.failure)) {
+                const auto reason = result.ok() ? FailureReason::MissingSource : FailureReason::Provider;
+                const auto error =
+                    result.ok() ? QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限") : result.error;
+                if (previewRequested ||
+                    !ProviderRegistry::instance().capability(provider, "preview", false) ||
+                    (!result.ok() && !PlaybackSourcePolicy::allowsPreviewFallback(result.failure))) {
+                    fail(error, reason, result.failure);
                     return;
                 }
-                fail(result.error, FailureReason::Provider, result.failure);
-                return;
-            }
-            const auto audio = result.value.toObject();
-            const auto url = audio["url"].toString();
-            if (url.isEmpty()) {
-                if (!previewRequested && cacheStore && cacheStore->isEnabled()) {
-                    if (const auto fallbackHit = cacheStore->lookupBest(provider, trackId)) {
-                        if (loadFromLocalCache(*fallbackHit)) {
-                            return;
+                m_api->call(
+                    "preview", {track, requestedQuality},
+                    [this, track, reload, error, reason, details = result.failure](MusicReply preview) {
+                        auto clip = preview.value.toObject();
+                        if (!preview.ok() && preview.failure["authExpired"].toBool()) {
+                            fail(preview.error, FailureReason::Provider, preview.failure);
+                        } else if (!preview.ok() || clip["url"].toString().isEmpty()) {
+                            fail(error, reason, details);
+                        } else {
+                            // 自动试听只描述本次音源，不改变切换音质、重试或恢复会话时的播放意图。
+                            clip["trial"] = true;
+                            AudioPlayer::CacheOptions options;
+                            options.allowCache = false;
+                            loadOnlineSource(track, clip, reload, std::move(options), true);
                         }
-                    }
-                }
-                if (tryFallbackPreview(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"),
-                                       FailureReason::MissingSource, {})) {
-                    return;
-                }
-                fail(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"), FailureReason::MissingSource);
+                    },
+                    valid(generation));
                 return;
             }
             const bool isTrial = previewRequested || isTrialPlayback(audio);
@@ -914,26 +879,33 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                     }
                 }
             }
-            cachedPlayback = false;
-            m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
-                                  track["album"].toString(), track["cover"].toString());
             AudioPlayer::CacheOptions options;
             options.allowCache = !isTrial && cacheStore && cacheStore->isEnabled() && !cacheQuality.isEmpty();
             if (options.allowCache) {
                 options.meta = buildCacheMeta(audio, cacheQuality);
             }
-            if (!m_host->mediaLoadWithCache(url, m_resumePosition.value_or(0),
-                                            m_resumePosition && m_resumePaused, std::move(options),
-                                            m_pendingMixFraction)) {
-                const auto mediaFailure = m_host->lastMediaLoadFailure();
-                fail(mediaLoadFailureMessage(mediaFailure), FailureReason::OnlineLoad,
-                     QJsonObject{{"failureReason", mediaLoadFailureCode(mediaFailure)},
-                                 {"recoverable", mediaLoadFailureRecoverable(mediaFailure)}});
-                return;
-            }
-            finishOnlinePlayback(track, audio, reload);
+            loadOnlineSource(track, audio, reload, std::move(options));
         },
         valid(generation));
+}
+
+void MusicPlayer::loadOnlineSource(const QJsonObject &track, const QJsonObject &audio, bool reload,
+                                   AudioPlayer::CacheOptions options, bool fallbackPreview) {
+    cachedPlayback = false;
+    m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(), track["album"].toString(),
+                          track["cover"].toString());
+    // 试听片段有独立时间轴，保留暂停意图，不沿用完整歌曲的进度。
+    if (!m_host->mediaLoadWithCache(audio["url"].toString(),
+                                    fallbackPreview ? 0. : m_resumePosition.value_or(0),
+                                    m_resumePosition && m_resumePaused, std::move(options),
+                                    fallbackPreview ? -1. : m_pendingMixFraction)) {
+        const auto mediaFailure = m_host->lastMediaLoadFailure();
+        fail(mediaLoadFailureMessage(mediaFailure), FailureReason::OnlineLoad,
+             QJsonObject{{"failureReason", mediaLoadFailureCode(mediaFailure)},
+                         {"recoverable", mediaLoadFailureRecoverable(mediaFailure)}});
+        return;
+    }
+    finishOnlinePlayback(track, audio, reload);
 }
 
 /** 按当前平台支持的档位解析正常播放和提前准备使用的音源。 */
