@@ -1832,7 +1832,14 @@ endif()
 rhine_add_test(qt_local_music_regression library.local.manage_tracks integration
                "本地音乐索引与曲目管理"
                COMMAND RhineLocalMusicRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_local_music_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+rhine_add_test(qt_local_album_sidebar library.album.render_local_sidebar ui
+               "本地专辑侧栏展示聚合标签、备注来源和正文，隐藏缺失字段" ISSUE 299
+               COMMAND RhineLocalMusicRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --album-sidebar)
+rhine_add_test(qt_local_album_refresh library.album.refresh_local_metadata integration
+               "重扫时更新当前专辑封面和已缓存专辑的曲目标签" ISSUE 299
+               COMMAND RhineLocalMusicRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --album-refresh)
+set_tests_properties(qt_local_music_regression qt_local_album_sidebar qt_local_album_refresh
+                     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineStorageRegression Qt/tests/StorageChecks.cpp)
 target_link_libraries(RhineStorageRegression PRIVATE RhineCore)
