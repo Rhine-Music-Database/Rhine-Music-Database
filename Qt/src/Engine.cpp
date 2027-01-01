@@ -114,10 +114,17 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     }
     connect(&app->shortcuts, &GlobalShortcuts::activated, this, [this](const QString &action) {
         if (action == "archive-overview") {
+            if (m_miniPlayerActive) {
+                return;
+            }
             if (!openArchiveOverviewFromShortcut()) {
                 return;
             }
         } else if (action != "window") {
+            return;
+        }
+        if (action == "window" && m_miniPlayerActive) {
+            requestMiniPlayerDismiss();
             return;
         }
         if (m_window && (!m_window->isVisible() || !m_window->isActive())) {
@@ -582,7 +589,10 @@ QVariantMap Engine::performance() const {
         {"gpuMusicTextureBytes", qulonglong(m_musicTextureBytes.load(std::memory_order_relaxed))},
         {"coverUploads", qulonglong(m_coverUploads.load(std::memory_order_relaxed))},
         {"gpuDrawCalls", qulonglong(m_lastDrawCalls.load(std::memory_order_relaxed))},
-        {"timerActive", timer.isActive()}};
+        {"timerActive", timer.isActive()},
+        {"mediaTimerActive", mediaTimer.isActive()},
+        {"miniPlayerActive", m_miniPlayerActive},
+        {"mediaPolls", m_mediaPolls}};
     const quint64 gpuMicros = m_gpuTimeMicros.load(std::memory_order_relaxed);
     // 0 表示后端没有可用的时间戳；保留空值，避免把“未测量”显示成 0 ms。
     if (gpuMicros) {
@@ -926,6 +936,7 @@ void Engine::setVisible(bool value) {
         m_wheelDistance = 0;
         m_wheelRemainingDistance = 0;
         timer.stop();
+        m_archiveSpineTimer.stop();
         m_discoverFramePending = false;
         m_waitingForScene = false;
         m_sleeping = true;
@@ -952,8 +963,59 @@ void Engine::setVisible(bool value) {
 #endif
         publishHudFrame();
     }
+    if (value) {
+        resumeArchiveSpineCovers();
+    }
     emit stateChanged();
 }
+
+void Engine::setMiniPlayerActive(bool active) {
+    if (m_miniPlayerActive == active) {
+        return;
+    }
+    m_miniPlayerActive = active;
+    if (active) {
+        m_archiveSpineTimer.stop();
+        if (!mediaTimer.isActive()) {
+            mediaTimer.start();
+        }
+    } else {
+        resumeArchiveSpineCovers();
+    }
+    pollMedia();
+}
+
+void Engine::requestMiniPlayerDismiss() {
+    if (m_miniPlayerActive) {
+        emit miniPlayerDismissRequested();
+    }
+}
+
+bool Engine::archiveSpineActive() const {
+    return m_visible && !m_miniPlayerActive;
+}
+
+bool Engine::archiveSpineHasPendingWork() const {
+    if (m_archiveSpineChanged) {
+        return true;
+    }
+    for (const auto &url : m_archiveSpineCovers) {
+        if (m_archiveSpineColors.contains(url) || m_archiveSpineLoads.contains(url) ||
+            m_archiveSpineCacheLoads.contains(url)) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+void Engine::resumeArchiveSpineCovers() {
+    if (!archiveSpineActive() || m_archiveSpineTimer.isActive() || !archiveSpineHasPendingWork()) {
+        return;
+    }
+    m_archiveSpineTimer.start(0);
+}
+
 /**
  * 隐藏窗口持续一段时间后释放可重建缓存，不改变音乐、账号或尚未完成的动画。
  */
@@ -1060,6 +1122,7 @@ void Engine::setSceneLayer(SceneLayer layer) {
 }
 
 void Engine::pollMedia() {
+    ++m_mediaPolls;
     // 后台排障心跳：mediaTimer 由事件循环驱动，这条日志能证明（或证伪）后台事件循环
     // 是否仍在运转——「后台不切歌、控件失灵」的定位全靠它划界。
     if (QGuiApplication::applicationState() != Qt::ApplicationActive) {
@@ -1074,10 +1137,10 @@ void Engine::pollMedia() {
     const bool waitingOrPlaying = player.state["requested"].toBool() || player.state["playing"].toBool() ||
                                   player.state["buffering"].toBool();
     const bool active = player.loading || (waitingOrPlaying && player.state["error"].toString().isEmpty());
-    if (active && !mediaTimer.isActive()) {
+    if ((active || m_miniPlayerActive) && !mediaTimer.isActive()) {
         mediaTimer.start();
     }
-    if (!active) {
+    if (!active && !m_miniPlayerActive) {
         mediaTimer.stop();
     }
 }
@@ -1356,6 +1419,10 @@ void Engine::action(QString value) {
         return;
     }
 #ifdef Q_OS_WIN
+    if (value == "window:mini") {
+        emit miniPlayerRequested();
+        return;
+    }
     if (value == "window:next-screen") {
         const auto screens = QGuiApplication::screens();
         if (m_window && screens.size() > 1) {
@@ -3148,13 +3215,16 @@ void Engine::updateArchiveSpineCovers(const QJsonArray &tracks) {
     }
     m_archiveSpineColors.removeIf([&visible](auto it) { return !visible.contains(it.key()); });
     m_archiveSpineCacheMisses.intersect(visible);
-    if (!m_archiveSpineTimer.isActive()) {
+    if (archiveSpineActive() && !m_archiveSpineTimer.isActive()) {
         m_archiveSpineTimer.start(0);
     }
 }
 
 /** 本地命中无需等待下载名额，两个队列分别限制在途请求。 */
 void Engine::loadArchiveSpineCovers() {
+    if (!archiveSpineActive()) {
+        return;
+    }
     constexpr int maxCacheReads = 4;
     constexpr int maxDownloads = 4;
     const auto generation = m_archiveSpineGeneration;
@@ -3172,6 +3242,9 @@ void Engine::loadArchiveSpineCovers() {
                         return;
                     }
                     m_archiveSpineCacheLoads.remove(url);
+                    if (!archiveSpineActive()) {
+                        return;
+                    }
                     if (color.isValid()) {
                         acceptArchiveSpineColor(url, color);
                     } else if (m_archiveSpineCovers.contains(url)) {
@@ -3195,12 +3268,15 @@ void Engine::loadArchiveSpineCovers() {
                 return;
             }
             m_archiveSpineLoads.remove(url);
+            if (!archiveSpineActive()) {
+                return;
+            }
             m_archiveSpineCacheMisses.remove(url);
             acceptArchiveSpineColor(url, color);
             m_archiveSpineTimer.start(0);
         });
     }
-    if (deferredDownload && !m_archiveSpineTimer.isActive()) {
+    if (deferredDownload && archiveSpineActive() && !m_archiveSpineTimer.isActive()) {
         m_archiveSpineTimer.start(int(downloadDelay));
     }
     if (std::exchange(m_archiveSpineChanged, false)) {
