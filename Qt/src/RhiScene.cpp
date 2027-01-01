@@ -4369,7 +4369,8 @@ class Renderer {
         resize(dimensions, !finalTarget);
         // 两个档位共用场景纹理。低档由最终合成放大有效区域，整纹理时域消费者在恢复后重建历史。
         const bool lowResolution = frame.value("motionRenderLow").toBool();
-        sceneViewport = RhineRender::motionRenderViewport(size, viewSize, lowResolution,
+        const bool capResolution = frame.value("motionRenderCap").toBool() && !lowResolution;
+        sceneViewport = RhineRender::motionRenderViewport(size, viewSize, lowResolution, capResolution,
                                                          rhi->isYUpInFramebuffer());
         const bool wasCropped = croppedViewport;
         croppedViewport = sceneViewport.size() != size;
@@ -5124,7 +5125,8 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         const bool lowResolution = frame.value("motionRenderLow").toBool() &&
                                    renderer->settings.renderPercent * renderer->settings.supersample >
                                        RhineRender::MotionRenderPercent;
-        const bool restoredResolution = renderer->croppedViewport && !lowResolution;
+        const bool restoredResolution = renderer->croppedViewport && !lowResolution &&
+                                        !frame.value("motionRenderCap").toBool();
         const bool reset = frame.value("temporalReset").toBool() || originReset || contextReset ||
                            restoredResolution;
         QJsonObject submitted = frame;

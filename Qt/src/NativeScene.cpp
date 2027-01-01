@@ -693,6 +693,7 @@ void NativeScene::setDynamicResolution(bool enabled) {
     if (m_dynamicResolution != enabled) {
         m_dynamicResolution = enabled;
         m_motionResolution = {};
+        m_motionRenderCap = false;
         m_archivePlaybackScrollRequested = false;
         m_changed = true;
     }

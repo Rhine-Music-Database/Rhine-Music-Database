@@ -22,11 +22,17 @@ bool NativeScene::cameraSettled() const {
                          std::abs(m_fov - m_fovTarget) < CameraFovTolerance);
 }
 
+bool NativeScene::motionRenderCapped() const {
+    return RhineRender::motionRenderCapGate(m_dynamicResolution, m_sceneFreeze.has_value(), m_captureOnly,
+                                            m_viewer->isOpen(), m_mode == "boot", m_motionRenderCap) &&
+           RhineRender::currentRenderMode(qEnvironmentVariable("RHINE_AA_MODE"), false).supersampling;
+}
+
 bool NativeScene::detailSettled() const {
     // 镜头还在适配视口时不能算停稳：否则暂停中缩放窗口会把插值中的画面冻结下来。
     return m_mode == "detail" && m_detail >= .999 && std::abs(m_actor.lift.value - DetailLift) < .01 &&
            !m_motionResolution.low() &&
-           (m_reduced || m_decryption.settled()) && themeSettled() && cameraSettled();
+           (m_reduced || m_decryption.settled()) && themeSettled() && cameraSettled() && !motionRenderCapped();
 }
 
 bool NativeScene::archiveOverviewBreathingOnly() const {
@@ -92,6 +98,7 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
         drawBuffers.remove(ArchiveIndexDrawId);
         frame.remove("archiveOverview");
         frame.remove("motionRenderLow");
+        frame.remove("motionRenderCap");
         frame.remove("lightEmitter");
         frame.remove("selectedEmission");
         drawBuffers.remove(ArchiveSpineDrawId);
@@ -126,8 +133,10 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
          std::abs(m_actor.lift.velocity) > 0.002 || time - m_lastInteraction < 1.0);
     const bool landscapeDiscReturning = m_mode == "archive" && !m_sceneFreeze &&
                                         frame.value("songDetailOpacity").toDouble() > 0.;
+    const bool motionRenderCapActive = motionRenderCapped();
     m_changed = detailFading || archiveMoving || landscapeDiscReturning || !cameraSettled() ||
-                (m_motionResolution.active() && !m_sceneFreeze && !m_captureOnly && !m_viewer->isOpen());
+                (m_motionResolution.active() && !m_sceneFreeze && !m_captureOnly && !m_viewer->isOpen()) ||
+                motionRenderCapActive;
     return frame;
 }
 
@@ -297,6 +306,8 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     }
     if (m_motionResolution.low() && !m_sceneFreeze && !m_captureOnly) {
         frame["motionRenderLow"] = true;
+    } else if (motionRenderCapped()) {
+        frame["motionRenderCap"] = true;
     }
     if (useCoarseSpines) {
         frame["archiveSpineLowDetail"] = true;

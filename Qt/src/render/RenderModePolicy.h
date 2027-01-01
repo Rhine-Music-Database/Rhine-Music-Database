@@ -109,18 +109,44 @@ class MotionResolution {
     double m_scrollTravel = 0.;
 };
 
-/** 低档以输出尺寸为基准，等比缩小视口并保持纹理原点。 */
-inline QRect motionRenderViewport(QSize target, QSize output, bool low, bool yUpInFramebuffer) {
+/** 运动期超采样上限：低档保持原尺寸输入（由 motionRenderViewport 缩到 60%）；cap 时把绘制 extent 限制到不超过输出像素尺寸（渲染目标仍按 renderSize() 全尺寸配置）。 */
+inline QSize motionRenderExtent(QSize target, QSize output, bool low, bool cap) {
+    if (low) {
+        return target;
+    }
+    return cap && !output.isEmpty() ? target.boundedTo(output) : target;
+}
+#define RHINE_RENDER_MOTION_EXTENT_HOOK 1
+
+/**
+ * 运动期视口：低档以输出尺寸为基准等比缩到 60% 并保持纹理原点；非低档且 cap 时把 extent 限制到不超过输出像素尺寸。
+ * Y 偏移始终相对完整 target 计算，避免先裁剪 extent 再传入时非 OpenGL 后端的 Y 偏移退化为 0。
+ */
+inline QRect motionRenderViewport(QSize target, QSize output, bool low, bool cap, bool yUpInFramebuffer) {
     QSize extent = target;
     if (low && !target.isEmpty() && !output.isEmpty()) {
         constexpr double lowScale = MotionRenderPercent / 100.;
         const double scale = std::min({1., lowScale * output.width() / target.width(),
                                        lowScale * output.height() / target.height()});
         extent = {qMax(1, qRound(target.width() * scale)), qMax(1, qRound(target.height() * scale))};
+    } else if (cap && !low) {
+        extent = motionRenderExtent(target, output, false, true);
     }
     const int y = yUpInFramebuffer ? 0 : target.height() - extent.height();
     return {{0, y}, extent};
 }
+#define RHINE_RENDER_MOTION_VIEWPORT_CAP_HOOK 1
+
+/** 低档以输出尺寸为基准，等比缩小视口并保持纹理原点。 */
+inline QRect motionRenderViewport(QSize target, QSize output, bool low, bool yUpInFramebuffer) {
+    return motionRenderViewport(target, output, low, false, yUpInFramebuffer);
+}
+
+/** 超采样运动期封顶的廉价前置条件（supersampling 由调用方最后短路求值，避免每帧环境变量查询）。 */
+inline bool motionRenderCapGate(bool dynamicResolution, bool freeze, bool captureOnly, bool viewerOpen, bool boot, bool motionCap) {
+    return dynamicResolution && !freeze && !captureOnly && !viewerOpen && (boot || motionCap);
+}
+#define RHINE_RENDER_MOTION_CAP_GATE_HOOK 1
 
 /**
  * 用户请求的 AA/帧生成与最终生效值。

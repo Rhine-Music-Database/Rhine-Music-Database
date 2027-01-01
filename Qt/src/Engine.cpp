@@ -3524,6 +3524,7 @@ void Engine::step(double seconds) {
     currentSig.reference = m_frame.value("reference").toBool();
     currentSig.pendingAnimations = m_frame.value("pendingAnimations").toBool();
     currentSig.motionRenderLow = m_frame.value("motionRenderLow").toBool();
+    currentSig.motionRenderCap = m_frame.value("motionRenderCap").toBool();
     currentSig.archiveSpineLowDetail = m_frame.value("archiveSpineLowDetail").toBool();
     currentSig.valid = true;
 
@@ -3533,6 +3534,7 @@ void Engine::step(double seconds) {
                   currentSig.mobileHud == prevSig.mobileHud && currentSig.reference == prevSig.reference &&
                   currentSig.pendingAnimations == prevSig.pendingAnimations &&
                   currentSig.motionRenderLow == prevSig.motionRenderLow &&
+                  currentSig.motionRenderCap == prevSig.motionRenderCap &&
                   currentSig.archiveSpineLowDetail == prevSig.archiveSpineLowDetail &&
                   currentSig.hasSongPanelTop == prevSig.hasSongPanelTop &&
                   currentSig.selected == prevSig.selected &&

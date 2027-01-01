@@ -470,7 +470,8 @@ void NativeScene::update(double time, std::optional<Cinema> cinema, bool songDet
     }
     if (cinema || m_viewer->isOpen()) {
         m_motionResolution = {};
-    } else if (m_motionResolution.active() && seconds > 0) {
+        m_motionRenderCap = false;
+    } else if (seconds > 0) {
         constexpr double motionThreshold = .002;
         const bool scrolling = m_mode == "archive" && (m_archiveScrolling || m_dragTrack || m_momentum);
         const bool cameraMoving =
@@ -490,7 +491,10 @@ void NativeScene::update(double time, std::optional<Cinema> cinema, bool songDet
                                                    return std::abs(lift.velocity) > motionThreshold;
                                                });
         const bool settled = !cameraMoving && !discMoving && !m_archiveRacksDropping && !previewMoving;
-        m_motionResolution.advance(scrolling, settled);
+        if (m_motionResolution.active()) {
+            m_motionResolution.advance(scrolling, settled);
+        }
+        m_motionRenderCap = m_dynamicResolution && (scrolling || !settled || !cameraSettled());
     }
     if (archive && (m_archiveOverviewTarget || m_archiveOverview > 0.001)) {
         if (!m_overviewLightInitialized) {

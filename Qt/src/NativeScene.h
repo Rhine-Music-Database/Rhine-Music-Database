@@ -337,6 +337,7 @@ class NativeScene {
     double m_targetReveal = 0;
     bool m_dynamicResolution = true;
     RhineRender::MotionResolution m_motionResolution;
+    bool m_motionRenderCap = false;
     bool m_archivePlaybackScrollRequested = false;
     double m_detail = 0;
     double m_targetDetail = 0;
@@ -387,6 +388,7 @@ class NativeScene {
     SceneMotion::DragPosition m_startTrack;
     std::optional<SceneMotion::ArchivePlaneMomentum> m_momentum;
     double m_momentumTime = 0;
+    bool motionRenderCapped() const;
     bool activeActorVisible(bool songDetail) const;
     void update(double time, std::optional<Cinema> cinema, bool songDetail = false);
     void updateCamera(double seconds, std::optional<Cinema> cinema, const Actor &focusActor);
