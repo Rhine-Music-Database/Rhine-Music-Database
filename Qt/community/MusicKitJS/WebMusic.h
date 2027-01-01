@@ -66,7 +66,7 @@ class WebMusic final : public QObject {
     void receive(const QJsonObject &frame);
     void updateState(const QJsonObject &frame);
     void finish(qint64 id, const QJsonObject &result, const QString &error = {});
-    void terminate(const QString &error);
+    void terminate(const QString &error, const QString &playbackError = {});
     void invalidatePlayback();
     void stopPlayback();
 

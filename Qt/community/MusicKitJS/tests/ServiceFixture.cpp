@@ -1,5 +1,8 @@
 // 仅离线组件测试使用。沿用产品进程的相对目录和 stdin/stdout 协议，不装进应用包。
 #include <QFile>
+#ifdef Q_OS_WIN
+#include "../WindowsFrames.h"
+#endif
 #include <QSet>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -299,6 +302,11 @@ int main() {
                 if (name == "999") {
                     continue;
                 }
+#ifdef Q_OS_WIN
+                if (name == "998") {
+                    return WindowsMusic::playbackExit("DRM");
+                }
+#endif
                 sequence = 0;
                 position = args.at(1).toDouble();
                 playing = !args.at(2).toBool();

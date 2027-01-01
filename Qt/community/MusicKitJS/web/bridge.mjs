@@ -88,12 +88,24 @@ function finish(error) {
 }
 
 const interact = {
+    requiresGesture(error) {
+        // Chromium 的播放拒绝可能包在 SDK 的 MEDIA_PLAYBACK 中。
+        return (
+            window.chrome?.webview &&
+            [error, error?.error, error?.cause, error?.error?.cause].some(
+                (cause) => cause?.name === 'NotAllowedError',
+            )
+        );
+    },
     cancel() {
         finish(new Error('CANCELLED'));
     },
     ask(kind, work) {
         if (kind !== 'play' || prompt || cancelAuthorization) {
             throw new Error('CANCELLED');
+        }
+        if (window.chrome?.webview) {
+            document.querySelector('[role="status"]').textContent = '请确认一次，之后可以在莱茵控制播放。';
         }
         button.textContent = '继续播放';
         button.disabled = false;

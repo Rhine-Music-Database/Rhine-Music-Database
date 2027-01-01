@@ -710,3 +710,39 @@ test('导入去重先读喜爱状态、歌单和详情，凭证或权限错误�
         });
     }
 });
+
+test('WebView2 播放手势被 SDK 包装时仍可确认并恢复播放', async () => {
+    const frames = [];
+    const webview2 = { addEventListener() {}, postMessage: (message) => frames.push(message) };
+    const { sdk, run, button } = fixture(true, { webview2 });
+    const play = sdk.play.bind(sdk);
+    sdk.play = async () => {
+        sdk.play = play;
+        throw { code: 'MEDIA_PLAYBACK', cause: { name: 'NotAllowedError' } };
+    };
+    const result = run('playback', ['123', 0, false, 0.5], 1);
+    await setImmediate();
+    assert.ok(frames.some((f) => f.event === 'show'));
+    await button.onclick();
+    assert.equal((await result).value, true);
+    assert.ok(frames.some((f) => f.state?.playing));
+});
+
+test('WebView2 起播和清理同时失败，保留首个受保护媒体错误且不泄漏异常', async () => {
+    for (const code of ['MEDIA_LICENSE', 'WIDEVINE_CDM_EXPIRED', 'PLAYREADY_CBC_ENCRYPTION_ERROR']) {
+        const frames = [];
+        const webview2 = { addEventListener() {}, postMessage: (message) => frames.push(message) };
+        const { sdk, run } = fixture(true, { webview2 });
+        sdk.play = async () => {
+            throw { code, message: 'private-token' };
+        };
+        sdk.stop = async () => {
+            throw new Error('NO_QUEUE');
+        };
+        const result = await run('playback', ['123', 0, false, 0.5], 1);
+        await setImmediate();
+        assert.equal(result.error, 'DRM');
+        assert.equal(frames.find((f) => f.event === 'fatal')?.error, 'DRM');
+        assert.doesNotMatch(JSON.stringify(frames), /private-token/);
+    }
+});

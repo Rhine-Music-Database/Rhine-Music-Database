@@ -42,6 +42,10 @@ export function problem(error) {
         code.includes('KEY_SYSTEM') ||
         code.startsWith('MEDIA_KEY') ||
         code === 'MEDIA_LICENSE' ||
+        code === 'MEDIA_SESSION' ||
+        code === 'MEDIA_CERTIFICATE' ||
+        code === 'WIDEVINE_CDM_EXPIRED' ||
+        code === 'PLAYREADY_CBC_ENCRYPTION_ERROR' ||
         code === 'OUTPUT_RESTRICTED'
     ) {
         return 'DRM';
@@ -161,17 +165,17 @@ export class WebPlayer {
             });
             return Promise.race([execute(), cancelled]);
         });
-        this.serial = pending.catch(async () => {
+        this.serial = pending.catch(async (error) => {
             if (mayStart && command.generation === this.generation && this.hasQueue) {
                 this.current = null;
-                await this.stop(command.generation);
+                await this.stop(command.generation, requestFailure(command.op, error).error);
             }
         });
         return pending;
     }
 
     // 清空界面状态无法证明旧音频已经停止。拒绝或超时均让原生宿主退出。
-    async stop(generation) {
+    async stop(generation, reason) {
         let timer;
         try {
             const timeout = new Promise((_, reject) => {
@@ -179,7 +183,10 @@ export class WebPlayer {
             });
             await Promise.race([this.music.stop(), timeout]);
         } catch (error) {
-            if (generation === this.generation) this.publish({ event: 'fatal' });
+            if (generation === this.generation) {
+                const failure = error?.message === 'TIMEOUT' ? 'STOP_TIMEOUT' : 'STOP_FAILED';
+                this.publish({ event: 'fatal', error: reason || failure });
+            }
             return error || new Error('PLAYBACK');
         } finally {
             clearTimeout(timer);
@@ -230,7 +237,7 @@ export class WebPlayer {
             await this.music.play();
         } catch (error) {
             this.check(generation);
-            if (errorCode(error) !== 'USER_INTERACTION_REQUIRED') {
+            if (errorCode(error) !== 'USER_INTERACTION_REQUIRED' && !this.interact.requiresGesture?.(error)) {
                 throw error;
             }
             await this.interact.ask('play', () => {
@@ -303,7 +310,7 @@ export class WebPlayer {
     fail(code) {
         if (this.active) {
             this.sample(false, code);
-            void this.stop(this.generation);
+            void this.stop(this.generation, code);
         }
     }
 }

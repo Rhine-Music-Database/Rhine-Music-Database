@@ -1,4 +1,7 @@
 #include "WebMusic.h"
+#ifdef Q_OS_WIN
+#include "WindowsFrames.h"
+#endif
 #include "Catalog.h"
 #include "Mutation.h"
 #include "WebSongInfo.h"
@@ -31,7 +34,10 @@ QString messageFor(const QString &code) {
         {"RATE", "请求过于频繁，请稍后重试"},
         {"SIZE", "Apple Music 返回的数据过大"},
 #ifdef Q_OS_WIN
-        {"HOST", "Apple Music 播放组件不可用，请检查 Microsoft Edge WebView2 运行时后重试"},
+        {"HOST", "Apple Music 播放进程中断，请重试"},
+        {"STOP_TIMEOUT", "Apple Music 停止上一首超时，请重新播放"},
+        {"STOP_FAILED", "Apple Music 未能停止上一首，请重新播放"},
+        {"START", "Apple Music 播放组件启动失败，请检查安装包和 Microsoft Edge WebView2 运行时"},
 #else
         {"HOST", "Apple Music 播放组件不可用，请重新连接"},
 #endif
@@ -81,12 +87,21 @@ WebMusic::WebMusic(QString program, QString savedProfile, std::function<void()> 
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &WebMusic::readFrames);
     connect(&m_process, &QProcess::finished, this, [this] {
         if (!m_closing) {
+#ifdef Q_OS_WIN
+            const auto reason = WindowsMusic::exitError(m_process.exitCode());
+            terminate(QStringLiteral("HOST"), reason == "HOST" ? QString() : reason);
+#else
             terminate(QStringLiteral("HOST"));
+#endif
         }
     });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (!m_closing && error == QProcess::FailedToStart) {
+#ifdef Q_OS_WIN
+            terminate(QStringLiteral("START"));
+#else
             terminate(QStringLiteral("HOST"));
+#endif
         }
     });
 }
@@ -363,6 +378,9 @@ void WebMusic::updateState(const QJsonObject &frame) {
     m_state["ended"] = m_ended;
     m_state["finished"] = state["ended"].toBool();
     const auto error = state["error"].toString();
+#ifdef Q_OS_WIN
+    m_state["webMusicError"] = error;
+#endif
     m_state["error"] = error.isEmpty() ? QString() : messageFor(error);
     m_changed();
 }
@@ -386,6 +404,9 @@ void WebMusic::finish(qint64 id, const QJsonObject &result, const QString &error
         problem = "CANCELLED";
     } else if (playback && !problem.isEmpty()) {
         m_state = {{"ended", m_ended}, {"error", messageFor(problem)}, {"playing", false}};
+#ifdef Q_OS_WIN
+        m_state["webMusicError"] = problem;
+#endif
         if (m_changed) {
             m_changed();
         }
@@ -525,7 +546,7 @@ void WebMusic::logout() {
 }
 
 /** 切换来源或服务退出时，在放行其他播放器之前回收旧宿主，旧回包只能结算一次。 */
-void WebMusic::terminate(const QString &error) {
+void WebMusic::terminate(const QString &error, const QString &playbackError) {
     if (m_closing) {
         return;
     }
@@ -552,11 +573,22 @@ void WebMusic::terminate(const QString &error) {
     }
     m_state = {{"ended", m_ended}, {"playing", false}, {"requested", false}};
     if (error != "CANCELLED") {
-        m_state["error"] = messageFor(error);
+        const auto &reason = playbackError.isEmpty() ? error : playbackError;
+        m_state["error"] = messageFor(reason);
+#ifdef Q_OS_WIN
+        m_state["webMusicError"] = reason;
+#endif
     }
     for (const auto id : outstanding) {
-        if (m_pending.contains(id)) {
-            finish(id, {}, error);
+        if (auto it = m_pending.find(id); it != m_pending.end()) {
+            // 仅当前播放请求接收宿主报告的媒体错误。并发目录请求仍按连接中断处理。
+            if (!playbackError.isEmpty() && it->generation == m_generation - 1 &&
+                (it->operation == "playback" || it->operation == "control")) {
+                it->generation = m_generation;
+                finish(id, {}, playbackError);
+            } else {
+                finish(id, {}, error);
+            }
         }
     }
     m_closing = false;

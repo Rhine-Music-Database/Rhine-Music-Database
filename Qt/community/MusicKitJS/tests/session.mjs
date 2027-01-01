@@ -67,6 +67,26 @@ function mockApple() {
                     this.nowPlayingItem = { id: songs[0] };
                     return { items: [this.nowPlayingItem] };
                 },
+                async play() {
+                    // 在真正的隐藏 WebView2 中播放一秒静音 PCM，不能用模拟布尔值代替播放权限检查。
+                    const data = new Uint8Array(8044).fill(128);
+                    data.set([
+                        82, 73, 70, 70, 100, 31, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0, 1, 0,
+                        1, 0, 64, 31, 0, 0, 64, 31, 0, 0, 1, 0, 8, 0, 100, 97, 116, 97, 64, 31, 0, 0,
+                    ]);
+                    const url = URL.createObjectURL(new Blob([data], { type: 'audio/wav' }));
+                    this.audio = new Audio(url);
+                    try {
+                        await this.audio.play();
+                        this.isPlaying = !this.audio.paused;
+                    } finally {
+                        URL.revokeObjectURL(url);
+                    }
+                },
+                async pause() {
+                    this.audio.pause();
+                    this.isPlaying = !this.audio.paused;
+                },
                 async seekToTime(value) {
                     this.currentPlaybackTime = value;
                 },
@@ -151,6 +171,19 @@ async function request(profile, op, delayExit = false, eofOnly = false) {
                 if (generation === 1) {
                     const renew = JSON.parse((await lines.next()).value);
                     assert.deepEqual(renew, { v: 1, event: 'renewPaused', generation });
+                }
+            }
+            if (windows) {
+                for (const [id, action] of [
+                    [3, 'resume'],
+                    [4, 'pause'],
+                ]) {
+                    const control = { v: 1, id, op: 'control', args: [action, 0], generation: 2 };
+                    child.stdin.write(JSON.stringify(control) + '\n');
+                    const frame = JSON.parse((await lines.next()).value);
+                    assert.equal(frame.event, 'state', JSON.stringify(frame));
+                    assert.equal(frame.state.playing, action === 'resume');
+                    assert.deepEqual(JSON.parse((await lines.next()).value), { v: 1, id, value: true });
                 }
             }
             return;

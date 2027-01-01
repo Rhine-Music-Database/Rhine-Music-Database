@@ -89,6 +89,9 @@ QJsonObject PlaybackDiagnostics::numericFields(const QJsonObject &values) {
                             "outputBackend",
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
                             "webMusicPhase",
+#ifdef Q_OS_WIN
+                            "webMusicError",
+#endif
 #endif
                             "outputShareMode",
                             "sourceSampleRateHz",

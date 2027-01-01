@@ -203,6 +203,20 @@ int checkTransport() {
     WebMusic paused(WebMusic::executable(), identity["uid"].toString(), [] {});
     CHECK(request(paused, "playback", {"101", 4200, true, .5})["code"] == 200);
     CHECK(paused.authorized() && !paused.state()["playing"].toBool() && paused.state()["position"] == 4200);
+#ifdef Q_OS_WIN
+    // 播放失败后 SDK 无法停止，宿主在回复前退出。目录请求仍可通过原档案恢复。
+    const auto failed = request(paused, "playback", {"998", 0, false, .5});
+    CHECK(failed["message"].toString().contains("受保护") &&
+          paused.state()["error"] == failed["message"].toString());
+    PlaybackDiagnostics failureRecorder;
+    failureRecorder.start();
+    failureRecorder.record("snapshot", WebMusicDiagnostics::snapshot(paused.state()));
+    failureRecorder.stop();
+    const auto failureReport = failureRecorder.report();
+    CHECK(failureReport["events"].toArray().first().toObject()["webMusicError"] == 6);
+    CHECK(failureReport["codes"].toObject()["webMusicError"].toString().contains("6=DRM"));
+    CHECK(request(paused, "account")["code"] == 200);
+#endif
     WebMusic missing("/nonexistent/RhineMusicWebHost", {}, [] {});
     CHECK(request(missing, "search", {"unavailable"})["code"] == 503);
     return 0;

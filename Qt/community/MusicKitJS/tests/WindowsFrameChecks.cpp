@@ -34,7 +34,8 @@ bool checkProfiles() {
 bool checkWebMusicFrames() {
     using namespace WindowsMusic;
     const QJsonObject account{{"authorized", true}, {"token", "private"}};
-    if (!checkProfiles() ||
+    if (exitError(playbackExit("DRM")) != "DRM" || exitError(playbackExit("private")) != "PLAYBACK" ||
+        exitError(3) != "HOST" || exitError(-1) != "HOST" || !checkProfiles() ||
         response(1, "account", {{"value", account}})["value"].toObject() !=
             QJsonObject{{"authorized", true}} ||
         !playbackState(account).isEmpty() || !loginUrl("https://idmsa.apple.com/appleauth/auth") ||

@@ -56,6 +56,7 @@ test('SDK 停止超时也回收旧宿主', async (t) => {
     t.mock.timers.tick(2000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(events.at(-1).event, 'fatal');
+    assert.equal(events.at(-1).error, 'STOP_TIMEOUT');
     assert.equal(await pending, 'TIMEOUT');
 });
 

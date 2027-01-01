@@ -69,7 +69,8 @@ class Browser final : public QWindow {
         show();
         raise();
         requestActivate();
-        check(controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
+        // Windows 可能拒绝后台进程抢焦点，仍允许用户点击窗口。
+        controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }
 
     void release() {
@@ -183,7 +184,7 @@ class Host final : public QObject {
                         browser = OpenProcess(SYNCHRONIZE, FALSE, pid);
                     }
                     bind();
-                    load();
+                    preparePlayback();
                 });
                 return S_OK;
             });
@@ -204,6 +205,26 @@ class Host final : public QObject {
                 return S_OK;
             });
         check(environment->CreateCoreWebView2Controller(handle, created.Get()));
+    }
+
+    void preparePlayback() {
+        // Qt 中的点击不会把用户手势传给隐藏的 WebView2。仅允许本地播放器来源自动起播。
+        // 旧运行时或系统策略不支持时保留页面内点击确认。
+        ComPtr<ICoreWebView2_13> view;
+        ComPtr<ICoreWebView2Profile> profile;
+        ComPtr<ICoreWebView2Profile4> permissions;
+        const auto origin = QString::fromLatin1(Page).chopped(1).toStdWString();
+        if (SUCCEEDED(main.web.As(&view)) && SUCCEEDED(view->get_Profile(&profile)) &&
+            SUCCEEDED(profile.As(&permissions)) &&
+            SUCCEEDED(permissions->SetPermissionState(
+                COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, origin.c_str(), COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                Callback<ICoreWebView2SetPermissionStateCompletedHandler>([this](HRESULT) -> HRESULT {
+                    load();
+                    return S_OK;
+                }).Get()))) {
+            return;
+        }
+        load();
     }
 
     void load() {
@@ -437,7 +458,7 @@ class Host final : public QObject {
         } else if (event == "hide") {
             main.hide();
         } else if (event == "fatal") {
-            std::_Exit(3);
+            std::_Exit(playbackExit(message["error"]));
         } else if (event == "revoked") {
             send({{"v", 1}, {"event", "revoked"}});
         } else if (event == "renew") {

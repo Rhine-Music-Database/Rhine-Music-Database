@@ -27,6 +27,24 @@ inline QString safeError(const QJsonValue &input) {
     return codes.contains(input.toString()) ? input.toString() : QStringLiteral("HOST");
 }
 
+// SDK 无法停止时必须立即结束宿主。退出码独立于管道回包，避免覆盖首次播放错误。
+inline constexpr int PlaybackExit = 40;
+inline const QStringList PlaybackErrors{"PLAYBACK", "DRM",         "SUBSCRIPTION", "UNAVAILABLE",
+                                        "NETWORK",  "TIMEOUT",     "DENIED",       "DEVELOPER",
+                                        "RATE",     "STOP_FAILED", "STOP_TIMEOUT"};
+
+inline int playbackExit(const QJsonValue &reason) {
+    const int index = PlaybackErrors.indexOf(reason.toString());
+    return PlaybackExit + (index < 0 ? 0 : index);
+}
+
+inline QString exitError(int code) {
+    if (code >= PlaybackExit && code < PlaybackExit + PlaybackErrors.size()) {
+        return PlaybackErrors.at(code - PlaybackExit);
+    }
+    return QStringLiteral("HOST");
+}
+
 // 与原生 WebKit 宿主保持同一管道协议。账号和播放回复绝不透传 SDK 对象。
 inline QJsonObject response(qint64 id, const QString &operation, const QJsonObject &result) {
     QJsonObject reply{{"v", 1}, {"id", id}};
