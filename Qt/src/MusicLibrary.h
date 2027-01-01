@@ -1,5 +1,8 @@
 #pragma once
 #include "MusicPlayer.h"
+#ifdef RHINE_APPLE_MUSIC_LIVE
+#include "../apple-music/Catalog.h"
+#endif
 #include "MusicSearchBrowse.h"
 #include "CommentsController.h"
 #include "LocalMusicLibrary.h"
@@ -151,6 +154,7 @@ class MusicLibrary : public QObject {
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     bool deferWebSession(const QJsonObject &saved, std::function<void()> resume);
     bool webSessionPending() const { return bool(m_resumeWebSession); }
+    void queueWebImportPlaylist(const QString &id);
 #endif
     void changed();
     bool isLocal() const {
@@ -172,6 +176,9 @@ class MusicLibrary : public QObject {
     }
     void refreshLocal();
     void refreshApplePlaylists(bool force = true);
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    void refreshAfterAppleImport();
+#endif
     void ensureLocalCollections();
     static QString localLikedPlaylistId();
     static bool isLocalLikedItem(const QJsonObject &value);
@@ -534,6 +541,11 @@ class MusicLibrary : public QObject {
     bool discardOldLikedRead(int lane);
     void resumeLikedRefresh();
     ApplePlaylistRefresh m_applePlaylists;
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    AppleMusic::PageSequence m_appleSongs, m_appleAlbums, m_applePlaylistPages;
+    AppleMusic::PageSequence m_indexAlbums, m_indexPlaylists;
+    void advanceApplePage(MusicReply &result, int lane, bool first);
+#endif
     quint64 m_appleFavoriteRefresh = 0;
     void activateArchiveColumn(const QString &key, bool play = false, bool preserveDetail = false,
                                Change change = Change::General, const QJsonObject &playbackSong = {},
@@ -613,6 +625,7 @@ class MusicLibrary : public QObject {
     int m_searchIndexAlbumOffset = 0;
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     int m_webSearchPlaylistOffset = 0;
+    QSet<QString> m_webImportPlaylists;
 #endif
     qint64 m_searchPlaylistRetryAt = 0;
     qint64 m_searchAlbumRetryAt = 0;
@@ -692,6 +705,8 @@ class MusicLibrary : public QObject {
     QString m_accountError;
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     std::function<void()> m_resumeWebSession;
+    int m_webRestoreAttempt = 0;
+    bool retryWebAccount(bool confirmingLogin);
 #endif
     std::array<QString, 5> m_sourceErrors;
     void restoreCachedAccount();

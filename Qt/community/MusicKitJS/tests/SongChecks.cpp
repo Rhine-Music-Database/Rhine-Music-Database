@@ -1,18 +1,21 @@
 #include "WebSongInfo.h"
+#include "../../../tests/apple-music/SongProbe.h"
 #include "WebMusic.h"
-#include "WebSongFormats.h"
+#include "../../../apple-music/SongDetails.h"
 #include "WebMusicDiagnostics.h"
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QTimer>
 
-using namespace WebSongFormats;
+using namespace AppleMusic::Song;
 
-struct WebRateLimitTest {
-    static void expire(WebSongInfo &info) {
+namespace AppleMusic {
+struct SongInfoTestAccess {
+    static void expire(SongInfo &info) {
         info.m_limited = QDeadlineTimer(0);
     }
 };
+}
 
 namespace {
 #define CHECK(expression)                                                                                    \
@@ -36,11 +39,7 @@ QJsonObject candidate(QString name, QString artist = "Group", int delta = 0, int
             {"album", QJsonObject{{"name", "Archive"}}}};
 }
 
-QStringList recordings(const QJsonObject &track, const QJsonArray &songs) {
-    RecordingMatches matches;
-    matches.append(track, songs);
-    return matches.ids();
-}
+using AppleProbe::recordings;
 
 bool checkMatching() {
     const auto matches = [](QJsonObject input, QJsonObject song) {
@@ -175,6 +174,7 @@ bool checkAlternateReleases() {
     const auto input = track("Test Title", "Mitsukiyo");
     names.append(input, {candidate("Test Title", "ミツキヨ")});
     CHECK(!names.confident() && names.ids() == QStringList{"1"});
+    CHECK(names.confident(true));
     names.append(input, {candidate("Test Title", "Mitsukiyo", 100, 2)});
     CHECK(names.confident() && names.ids().first() == "2");
     const auto bilingual = queries(track("晚风 Evening Wind"));
@@ -321,7 +321,7 @@ bool checkBurst() {
         }
     });
     CHECK(jobs.isEmpty() && completed == 13);
-    WebRateLimitTest::expire(info);
+    AppleMusic::SongInfoTestAccess::expire(info);
     info.request("wiki", {track("retry")}, [&](QJsonValue, QString error) {
         if (error.contains("受限")) {
             ++completed;
@@ -363,7 +363,8 @@ bool checkNativeCache() {
             nullptr, scope, op, args, force,
             [&](auto deliver) {
                 deliver(
-                    {{"body", QJsonObject{{"code", fail ? 503 : 200}, {"value", QJsonObject{{"ok", true}}}}}},
+                    {{"body", QJsonObject{{"code", fail ? 503 : 200},
+                                          {"value", QJsonObject{{"ok", true}, {"items", QJsonArray{}}}}}}},
                     {});
             },
             [&](QJsonObject result, QString) { hit = result["_metadataCacheHit"].toBool(); });
@@ -373,18 +374,58 @@ bool checkNativeCache() {
         QJsonObject{{"kind", "playlist"}, {"id", "library-p.1"}, {"lastModifiedDate", "v1"}}};
     const QJsonArray newer{
         QJsonObject{{"kind", "playlist"}, {"id", "library-p.1"}, {"lastModifiedDate", "v2"}}};
+    const auto listing = [&](QJsonArray items, int offset) {
+        cache.request(
+            nullptr, scope, "userPlaylists", {scope, offset}, true,
+            [&](auto deliver) {
+                deliver({{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{{"items", items}}}}}}, {});
+            },
+            [](auto, auto) {});
+    };
+    CHECK(!read("detail", playlist) && !read("detail", playlist));
+    listing(playlist, 0);
+    CHECK(read("userPlaylists", {scope}));
     CHECK(!read("detail", playlist) && read("detail", playlist) && !read("detail", newer));
+    // 同一编号的不同类型、资料库映射和系统喜爱标记必须生成独立的详情键。
+    const QJsonArray detail{QJsonObject{{"kind", "song"}, {"id", "101"}}};
+    CHECK(!read("detail", detail) && read("detail", detail));
+    CHECK(!read("detail", {QJsonObject{{"kind", "album"}, {"id", "101"}}}));
+    CHECK(!read("detail", {QJsonObject{{"kind", "song"}, {"id", "101"}, {"libraryId", "i.x"}}}));
+    CHECK(!read("detail", {QJsonObject{{"kind", "song"}, {"id", "101"}, {"appleFavorites", true}}}));
+    CHECK(read("detail", detail));
+    listing({}, 50);
+    CHECK(read("detail", playlist));
+    CHECK(read("userPlaylists", {scope, 50}));
+    WebResponseCache::Reply latePage;
+    cache.request(
+        nullptr, scope, "userPlaylists", {scope, 100}, false,
+        [&](auto deliver) { latePage = std::move(deliver); }, [](auto, auto) {});
+    CHECK(bool(latePage));
+    listing({}, 0);
+    latePage({{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{{"items", playlist}}}}}}, {});
+    CHECK(!read("userPlaylists", {scope, 50}));
+    CHECK(!read("detail", playlist));
     for (const auto &op :
          {"artistAlbums", "trackPage", "userPlaylists", "likedSongs", "likedAlbums", "songs", "search"}) {
         CHECK(!read(op, {"101", 0}) && read(op, {"101", 0}));
         CHECK(!read(op, {"101", 1}) && !read(op, {"101", 0}, true));
     }
+    const auto baseline = cache.counters();
+    CHECK(!read("search", {"stats"}));
+    CHECK(read("search", {"stats"}));
+    CHECK(!read("search", {"stats"}, true));
+    const auto report = WebMusicDiagnostics::cacheReport(cache.counters(), baseline);
+    CHECK(report["metadata"].toObject()["hitRate"].toDouble() == 0.5);
+    CHECK(report["metadata"].toObject()["bypasses"] == 1);
+    CHECK(report["lyrics"].toObject()["hitRate"].isNull());
+    CHECK(!QJsonDocument(report).toJson().contains("stats"));
+    CHECK(WebMusicDiagnostics::cacheSummary({}).contains("歌词 —"));
     CHECK(!read("search", {"retry"}, false, true) && !read("search", {"retry"}));
     CHECK(!read("account", {}) && !read("account", {}));
     CHECK(!read("playback", {"101"}) && !read("playback", {"101"}));
     CHECK(!read("mutate", {}) && !read("mutate", {}));
     scope = "two";
-    CHECK(!read("detail", playlist) && read("detail", playlist));
+    CHECK(!read("detail", playlist) && !read("detail", playlist));
     WebResponseCache::Reply late;
     int settled = 0;
     cache.request(
@@ -432,6 +473,10 @@ bool checkDiagnostics() {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    if (app.arguments().size() == 3 && app.arguments()[1] == "--baseline") {
+        const auto root = qEnvironmentVariable("RHINE_APPLE_P0_OUTPUT");
+        return !root.isEmpty() && AppleProbe::captureSong(root, app.arguments()[2], "web") ? 0 : 1;
+    }
     const bool cancellation = checkSupersededLyrics();
     const bool missing = checkMissingRecording();
     const bool burst = checkBurst();

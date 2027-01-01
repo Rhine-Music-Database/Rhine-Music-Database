@@ -136,19 +136,16 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     auto &music = *m_music;
     const auto name = parts.value(1);
     const auto last = parts.constLast().toInt();
-#ifdef RHINE_MUSICKIT
-    if (music.isAppleMusic() && (name == "apple-settings" || name == "apple-offer"
-#if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
-                                 || name == "apple-import-netease"
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    if (name == "apple-import-netease" && music.isAppleMusic() && !music.uid.isEmpty() &&
+        !music.accountExpired) {
+        setPlaylistImportVisible(true);
+        return;
+    }
 #endif
-                                 )) {
-        if (name == "apple-settings") {
-            m_host->mediaControl("settings");
-        } else if (name == "apple-offer") {
-            m_host->mediaControl("offer");
-        } else {
-            setPlaylistImportVisible(true);
-        }
+#ifdef RHINE_MUSICKIT
+    if (music.isAppleMusic() && (name == "apple-settings" || name == "apple-offer")) {
+        m_host->mediaControl(name == "apple-settings" ? "settings" : "offer");
         return;
     }
 #endif

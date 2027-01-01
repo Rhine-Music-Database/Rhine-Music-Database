@@ -12,8 +12,6 @@ export function problem(error) {
         'NO_CATALOG',
         'UNAVAILABLE',
         'PLAYBACK',
-        'UNCONFIRMED',
-        'PARTIAL',
         'INVALID_RESPONSE',
     ];
     if (known.includes(error?.message)) {
@@ -44,6 +42,10 @@ export function problem(error) {
         code.includes('KEY_SYSTEM') ||
         code.startsWith('MEDIA_KEY') ||
         code === 'MEDIA_LICENSE' ||
+        code === 'MEDIA_SESSION' ||
+        code === 'MEDIA_CERTIFICATE' ||
+        code === 'WIDEVINE_CDM_EXPIRED' ||
+        code === 'PLAYREADY_CBC_ENCRYPTION_ERROR' ||
         code === 'OUTPUT_RESTRICTED'
     ) {
         return 'DRM';
@@ -52,6 +54,44 @@ export function problem(error) {
         return 'UNAVAILABLE';
     }
     return code === 'MEDIA_PLAYBACK' ? 'PLAYBACK' : 'NETWORK';
+}
+
+// MusicKit 可能同时返回 REQUEST_ERROR 和 HTTP 状态；检查 SDK 包装及 Error.cause。
+// 只传递白名单中的数值，绝不把异常对象或响应正文送到宿主。
+export function requestFailure(operation, error) {
+    // 只对幂等的喜爱状态核验透传可退避错误。歌单和详情仍只需认证和权限状态。
+    const importing = operation === 'importTracks';
+    const causes = new Set([error]);
+    let code = 'NETWORK';
+    let status;
+    for (const cause of causes) {
+        const detail = problem(cause);
+        if (code === 'NETWORK' || detail === 'AUTH') {
+            code = detail;
+        }
+        const raw = cause?.response?.status ?? cause?.status ?? cause?.statusCode;
+        const http = typeof raw === 'string' ? Number(raw) : raw;
+        // 包装层可能给出可重试的状态。明确的凭证错误或权限拒绝优先，禁止重发写入。
+        const importStatus = importing && [400, 404, 422, 429, 500, 502, 503].includes(http);
+        const retryStatus = operation === 'likedState' && [429, 500, 502, 503].includes(http);
+        if (http === 401 || http === 403 || (!status && (importStatus || retryStatus || http === 429))) {
+            status = http;
+        }
+        if (cause?.error) {
+            causes.add(cause.error);
+        }
+        if (cause?.cause) {
+            causes.add(cause.cause);
+        }
+    }
+    if (status === 401 && code !== 'AUTH') {
+        code = 'DEVELOPER';
+    } else if (status === 403 && code !== 'AUTH' && code !== 'SUBSCRIPTION') {
+        code = 'DENIED';
+    } else if (status === 429 && code === 'NETWORK') {
+        code = 'RATE';
+    }
+    return status ? { error: code, status } : { error: code };
 }
 
 // 一次只安装一首。Qt 持有完整队列，WebKit 只报告当前代的播放状态和一次自然结束。
@@ -74,11 +114,17 @@ export class WebPlayer {
         }
         music.addEventListener('playbackTimeDidChange', () => this.sample(true));
         music.addEventListener('drmUnsupported', () => this.fail('DRM'));
-        music.addEventListener('mediaPlaybackError', (event) => this.fail(problem(event)));
+        music.addEventListener('mediaPlaybackError', (event) =>
+            this.fail(requestFailure('playback', event).error),
+        );
     }
 
     get active() {
         return this.current !== null;
+    }
+
+    get paused() {
+        return this.active && !this.current.requested && this.music.isPlaying !== true;
     }
 
     // 先作废旧代，再串行触发 SDK 的异步调用。清队只影响未来项，须单独停止当前音频。
@@ -119,17 +165,17 @@ export class WebPlayer {
             });
             return Promise.race([execute(), cancelled]);
         });
-        this.serial = pending.catch(async () => {
+        this.serial = pending.catch(async (error) => {
             if (mayStart && command.generation === this.generation && this.hasQueue) {
                 this.current = null;
-                await this.stop(command.generation);
+                await this.stop(command.generation, requestFailure(command.op, error).error);
             }
         });
         return pending;
     }
 
     // 清空界面状态无法证明旧音频已经停止。拒绝或超时均让原生宿主退出。
-    async stop(generation) {
+    async stop(generation, reason) {
         let timer;
         try {
             const timeout = new Promise((_, reject) => {
@@ -137,7 +183,10 @@ export class WebPlayer {
             });
             await Promise.race([this.music.stop(), timeout]);
         } catch (error) {
-            if (generation === this.generation) this.publish({ event: 'fatal' });
+            if (generation === this.generation) {
+                const failure = error?.message === 'TIMEOUT' ? 'STOP_TIMEOUT' : 'STOP_FAILED';
+                this.publish({ event: 'fatal', error: reason || failure });
+            }
             return error || new Error('PLAYBACK');
         } finally {
             clearTimeout(timer);
@@ -188,7 +237,7 @@ export class WebPlayer {
             await this.music.play();
         } catch (error) {
             this.check(generation);
-            if (errorCode(error) !== 'USER_INTERACTION_REQUIRED') {
+            if (errorCode(error) !== 'USER_INTERACTION_REQUIRED' && !this.interact.requiresGesture?.(error)) {
                 throw error;
             }
             await this.interact.ask('play', () => {
@@ -261,7 +310,7 @@ export class WebPlayer {
     fail(code) {
         if (this.active) {
             this.sample(false, code);
-            void this.stop(this.generation);
+            void this.stop(this.generation, code);
         }
     }
 }

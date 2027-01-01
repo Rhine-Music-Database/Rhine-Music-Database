@@ -53,7 +53,7 @@ void MusicPlayer::prepareWebMusic(const QJsonObject &track, quint64 generation, 
     analysisBlocked = true;
     m_api->call(
         "playback", {id, m_resumePosition.value_or(0), paused, savedVolume ? volume : 1.0},
-        [this, track, reload](MusicReply reply) {
+        [this, track, reload, generation, id](MusicReply reply) {
             if (!reply.ok()) {
                 fail(reply.error, FailureReason::Provider, reply.failure);
                 return;
@@ -61,9 +61,34 @@ void MusicPlayer::prepareWebMusic(const QJsonObject &track, quint64 generation, 
             m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
                                   track["album"].toString(), track["cover"].toString());
             const auto update = QJsonObject::fromVariantMap(m_host->mediaState());
-            finishOnlinePlayback(track, {{"rehearsalAnalysis", false}}, reload,
+            // MusicKit JS 的 bitrate 只用于选流。先填入目录上限，再让播放器状态优先。
+            state["audioVariant"] = WebMusic::catalogQuality(track);
+            finishOnlinePlayback(track, {{"qualityId", "system"}, {"rehearsalAnalysis", false}}, reload,
                                  update.value("ended").toInteger());
             applyMediaState(update);
+
+            // 旧队列和资料库可能没有目录规格。仅在起播后按当前歌曲补查，复用已有缓存和代数。
+            if (generation != m_generation || failed || !state["audioVariant"].toString().isEmpty()) {
+                return;
+            }
+            // songs 的首个参数是 ID 数组。显式包装，避免旧版 Clang 选择 QJsonArray 拷贝构造。
+            m_api->call(
+                "songs", {QJsonValue(QJsonArray{id})},
+                [this, id](MusicReply result) {
+                    if (!result.ok() || failed || !state["audioVariant"].toString().isEmpty()) {
+                        return;
+                    }
+                    const auto song = result.value.toArray().at(0).toObject();
+                    if (song["id"] != id || song["provider"] != WebMusic::Id) {
+                        return;
+                    }
+                    const auto label = WebMusic::catalogQuality(song);
+                    if (!label.isEmpty()) {
+                        state["audioVariant"] = label;
+                        emit changed();
+                    }
+                },
+                valid(generation));
         },
         valid(generation));
 }

@@ -29,7 +29,14 @@ function readKey(secret) {
 }
 
 // The local CLI uses the same implementation. Never take these parameters from a request.
-export function issueForOrigin(team, keyId, secret, origin, now = Math.floor(Date.now() / 1000)) {
+export function issueForOrigin(
+    team,
+    keyId,
+    secret,
+    origin,
+    now = Math.floor(Date.now() / 1000),
+    extended = false,
+) {
     if (![team, keyId].every((id) => typeof id === 'string' && /^[A-Z0-9]{10}$/.test(id))) {
         throw new Error('INVALID_ID');
     }
@@ -39,7 +46,8 @@ export function issueForOrigin(team, keyId, secret, origin, now = Math.floor(Dat
     const key = readKey(secret);
     const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const header = encode({ alg: 'ES256', kid: keyId });
-    const expiresAt = now + 3600;
+    // 旧版仅接受一小时。服务只提供两种固定策略，绝不接收客户指定的有效期。
+    const expiresAt = now + (extended ? 3 * 24 * 3600 : 3600);
     const claims = encode({ iss: team, iat: now, exp: expiresAt, origin: [origin] });
     const data = header + '.' + claims;
     const signature = sign('sha256', Buffer.from(data), { key, dsaEncoding: 'ieee-p1363' });
@@ -57,8 +65,8 @@ export default async function onRequest({ request, env = process.env }) {
         'Cache-Control': 'private, no-store',
         'Content-Type': 'application/json; charset=utf-8',
         'X-Content-Type-Options': 'nosniff',
-        Vary: 'Origin',
-        'X-Rhine-Signer': 'node-v5',
+        Vary: 'Origin, Accept',
+        'X-Rhine-Signer': 'node-v6',
     };
     const reply = (status, body) => new Response(body ? JSON.stringify(body) : null, { status, headers });
 
@@ -120,11 +128,15 @@ export default async function onRequest({ request, env = process.env }) {
     }
 
     try {
+        const extended =
+            request.headers.get('Accept') === 'application/vnd.rhine.musickit.v6+json, application/json';
         const result = issueForOrigin(
             env.MUSICKIT_TEAM_ID,
             env.MUSICKIT_KEY_ID,
             env.MUSICKIT_PRIVATE_KEY,
             origin,
+            Math.floor(Date.now() / 1000),
+            extended,
         );
         return reply(200, result);
     } catch (error) {

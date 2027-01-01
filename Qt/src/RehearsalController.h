@@ -4,6 +4,7 @@
 #include "RehearsalEngine.h"
 #include "RehearsalQueue.h"
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QPointer>
@@ -215,6 +216,7 @@ class RehearsalController : public QObject {
     QTimer m_clock;
     std::shared_ptr<const QString> m_copy;
     QJsonObject m_document;
+    QJsonArray m_rawLines;
     QJsonArray m_tracks;
     QVariantList m_lines, m_trace, m_chords;
     QString m_title, m_cover, m_key, m_job, m_jobKey, m_manifest, m_status, m_lead;

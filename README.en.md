@@ -271,7 +271,7 @@ npm test
 
 [Platform configurations](cmake/platforms/) and the [community distribution](cmake/distributions/community.cmake) jointly determine available features. [Shared feature flags](cmake/Features.cmake) supports `RHINE_ENABLE_UPDATER`, `RHINE_ENABLE_SENTRY`, `RHINE_ENABLE_DSP`, `RHINE_ENABLE_SQL_CACHE`, `RHINE_ENABLE_D3D12_BACKEND`, and `RHINE_ENABLE_FIDELITYFX`. npm resets any options not explicitly passed on each run. Run `node --test scripts/test-distribution.cjs` to quickly verify configuration rules.
 
-The macOS community build includes [Apple Music (MusicKit JS)](Qt/community/MusicKitJS/README.md) by default. Its helper starts on demand when you select Apple Music. To exclude it from a build, run `RHINE_ENABLE_MUSICKIT_JS=OFF npm run build`.
+The Windows and macOS community builds include [Apple Music (MusicKit JS)](Qt/community/MusicKitJS/README.md) by default. Its helper starts on demand when you select Apple Music. To exclude it from a build, run `RHINE_ENABLE_MUSICKIT_JS=OFF npm run build`.
 
 To maintain two desktop builds side by side, prepare resources with a default build first, then verify trimmed builds in a separate directory (macOS example below).
 

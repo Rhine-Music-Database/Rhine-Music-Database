@@ -450,6 +450,28 @@ jobs:
           npm run build
           node scripts/check-distribution.cjs output/appstore/mac-build "output/appstore/Track 0.app"
           codesign --verify --deep --strict "output/appstore/Track 0.app"
+      - name: Verify Apple Music native and web baselines
+        if: runner.os == 'macOS'
+        env:
+          QT_ROOT: ${{ env.QT_ROOT_DIR }}
+        run: python3 scripts/testing/run-suite.py "Apple Music P0" python3 scripts/testing/apple-music.py
+      - name: Verify community Apple Music without SQLite
+        if: runner.os == 'macOS'
+        env:
+          QT_ROOT: ${{ env.QT_ROOT_DIR }}
+        run: |
+          cmake -S . -B output/apple-p0/no-sql -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT" -DRHINE_DISTRIBUTION=community -DRHINE_PACKAGE_APP=OFF \
+            -DRHINE_ENABLE_SQL_CACHE=OFF -DRHINE_ENABLE_SENTRY=OFF
+          cmake --build output/apple-p0/no-sql --target RhineWebMusicChecks --parallel 4
+          ctest --test-dir output/apple-p0/no-sql -R '^qt_community_web_(music|import_index)$' --no-tests=error --output-on-failure
+      - name: Upload Apple Music baseline
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple-music-p0-macOS
+          path: output/test-results/apple-music/
+          if-no-files-found: warn
       - name: Upload Sentry debug symbols
         if: inputs.release_version != '' && (runner.os == 'Windows' || runner.os == 'macOS')
         shell: bash
@@ -507,12 +529,13 @@ jobs:
           cache: true
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check MusicKit creation records, mock, lyrics and playback
+      - name: Check MusicKit creation records, mock and playback
         shell: bash
         run: |
-          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
+          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,PlaybackState}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
           python3 scripts/testing/run-suite.py "MusicKit 模拟服务" "$RUNNER_TEMP/MusicKitChecks"
-          swiftc Qt/appstore/MusicKit/{Resources,MusicService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitResourceChecks"
+          clang++ -std=c++20 -O2 -c Qt/apple-music/PlaylistEdit.cpp -o "$RUNNER_TEMP/PlaylistEdit.o"
+          swiftc -D RHINE_PLAYLIST_EDIT -import-objc-header Qt/appstore/MusicKit/MusicKitRules.h "$RUNNER_TEMP/PlaylistEdit.o" -lc++ Qt/appstore/MusicKit/{Resources,MusicService,PlaybackState,LocalLibrary,LibraryWrites,AppleMusicImportBackend,Catalog}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitResourceChecks"
           python3 scripts/testing/run-suite.py "MusicKit 资源与播放" "$RUNNER_TEMP/MusicKitResourceChecks"
       - name: Upload Swift test results
         if: always()
@@ -546,6 +569,18 @@ jobs:
           RHINE_IOS_QT: ${{ env.QT_ROOT_DIR }}
           RHINE_SENTRY_DSN: ''
           RHINE_SENTRY_ENVIRONMENT: development
+      - name: Verify unsigned App Store archive and debug symbols
+        if: inputs.release_version == ''
+        shell: bash
+        run: |
+          # Archive 会在静态库链接前执行额外的 strip，普通 Release 构建无法覆盖。
+          build=output/appstore/ios-device-build
+          archive="$RUNNER_TEMP/Track0.xcarchive"
+          xcodebuild -quiet -project "$build/RhineMusicDatabase.xcodeproj" -scheme RhineMusicDatabase \
+            -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
+            -jobs 4 CODE_SIGNING_ALLOWED=NO archive
+          python3 scripts/audit-ios.py "$archive/Products/Applications/RhineMusicDatabase.app" \
+            --distribution "$build/rhine-distribution.json"
       - name: Upload Sentry iOS debug symbols
         if: inputs.release_version != ''
         shell: bash

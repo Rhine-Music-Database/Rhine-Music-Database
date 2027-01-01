@@ -1,5 +1,6 @@
 #include "NativeScene.h"
 #include "NativeViewer.h"
+#include "SceneRackVisibility.h"
 #include <QJsonArray>
 #include <QElapsedTimer>
 #include <QSet>
@@ -22,6 +23,7 @@ bool NativeScene::cameraSettled() const {
 }
 
 bool NativeScene::detailSettled() const {
+    // 镜头还在适配视口时不能算停稳：否则暂停中缩放窗口会把插值中的画面冻结下来。
     return m_mode == "detail" && m_detail >= .999 && std::abs(m_actor.lift.value - DetailLift) < .01 &&
            !m_motionResolution.low() &&
            (m_reduced || m_decryption.settled()) && themeSettled() && cameraSettled();
@@ -191,20 +193,32 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                         sizeof(float));
         }
     }
+    // 抽取进度必须早于架体批次计算：架体可见性跟唱片实际抽出/回位走，而不是跟排版信号走。
+    const double detail = archiveLayout() && songDetail && m_mode == "detail" && !m_reduced
+                              ? std::min(m_detail, SceneMotion::smooth((m_actor.lift.value - 0.8) / 2.4))
+                              : m_detail;
+    const double aspect = m_height > 0. ? m_width / m_height : 1.;
+    // 启动镜头的缩放会延续到资料库。只有详情页能开始隐藏架体，回位时只延续已有的隐藏状态。
+    const bool returning = m_mode == "archive" && m_rackHidden;
+    m_rackHidden = (m_mode == "detail" || returning) &&
+                   songPageRackHidden(m_width < m_height, m_viewer->isOpen(), aspect, detail,
+                                      cameraSettled(), m_rackHidden);
     // 总览只降低盒脊文字细节，架上的唱片始终使用主题自身的实例网格和材质。
-    for (const auto &entry : m_appearance.instances) {
-        auto draw = entry.toObject();
-        const auto id = draw["id"].toInt();
-        retained.insert(id);
-        draw["count"] = m_drawnCells.size();
-        draw["matrices"] = QJsonArray{};
-        draw["themes"] = QJsonArray{};
-        draw["matrixBuffer"] = -1;
-        draw["themeBuffer"] = -1;
-        draw["theme"] = theme;
-        // All transparent rack materials share the same sorted instance buffers.
-        drawBuffers[id] = m_glassCase && draw["transparent"].toBool() ? glassInstances : instanceBytes;
-        draws.append(draw);
+    if (!m_rackHidden) {
+        for (const auto &entry : m_appearance.instances) {
+            auto draw = entry.toObject();
+            const auto id = draw["id"].toInt();
+            retained.insert(id);
+            draw["count"] = m_drawnCells.size();
+            draw["matrices"] = QJsonArray{};
+            draw["themes"] = QJsonArray{};
+            draw["matrixBuffer"] = -1;
+            draw["themeBuffer"] = -1;
+            draw["theme"] = theme;
+            // All transparent rack materials share the same sorted instance buffers.
+            drawBuffers[id] = m_glassCase && draw["transparent"].toBool() ? glassInstances : instanceBytes;
+            draws.append(draw);
+        }
     }
     QJsonArray returningKeys;
     double returningAgeMax = 0;
@@ -214,9 +228,6 @@ void NativeScene::emitFrame(double time, bool songDetail) {
         }
         returningAgeMax = std::max(returningAgeMax, actor.age);
     }
-    const double detail = archiveLayout() && songDetail && m_mode == "detail" && !m_reduced
-                              ? std::min(m_detail, SceneMotion::smooth((m_actor.lift.value - 0.8) / 2.4))
-                              : m_detail;
     constexpr double detailFadeEndLift = DetailLift - .25;
     const double previewLift = archiveLayout() ? ArchivePreviewLift : LegacyPreviewLift;
     const auto discFade = [previewLift](double lift) {
@@ -252,6 +263,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"viewerReady", false},
              {"viewerState", QJsonObject{}},
              {"mode", m_mode},
+             {"rackHidden", m_rackHidden},
              {"selected", m_selected},
              {"culledCards", 0},
              {"shadowCards", 0},
@@ -262,7 +274,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"returningAgeMax", returningAgeMax},
              {"time", time},
              {"draws", draws},
-             {"aspect", m_height > 0. ? m_width / m_height : 1.},
+             {"aspect", aspect},
              {"view", m_view.json()},
              {"projection", m_projection.json()},
              {"eye", m_eye.json()},
@@ -297,7 +309,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     QJsonArray actors;
     QByteArray actorBytes;
     const bool showSpines = m_glassCase || m_width >= m_height;
-    const bool drawRackSpines = showSpines && (m_glassCase || archiveLayout() || decorativeArchive());
+    // 隐藏架位书脊时，仍保留选中唱片自己的书脊。
+    const bool drawRackSpines =
+        showSpines && (m_glassCase || archiveLayout() || decorativeArchive()) && !m_rackHidden;
     const bool drawDetailSpine = showSpines && m_mode == "detail" && songDetail;
     QList<const Actor *> spineActors;
     const SceneMath::Frustum cameraFrustum(m_projection * m_view);

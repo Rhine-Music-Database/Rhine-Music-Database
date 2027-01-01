@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 
+from audit_licenses import audit_opencc
 from audit_render import audit_render
 
 if not __debug__:
@@ -32,7 +33,10 @@ assert info["CFBundleIdentifier"] == (bundle_id if store else "rhine.music.datab
 assert info["CFBundleExecutable"] == product
 binary = (app / product).read_bytes()
 audit_render(binary, "iOS")
-if store and app.parents[2].suffix == ".xcarchive":
+archive = app.parents[2].suffix == ".xcarchive"
+live_music = musickit and not (mock or local)
+cmake_release = app.parent.name == "Release" and (app.parents[1] / f"{product}.xcodeproj").is_dir()
+if store and (archive or (live_music and cmake_release)):
     def uuids(file):
         assert file.is_file(), f"Missing archive file: {file}"
         output = subprocess.check_output(["xcrun", "dwarfdump", "--uuid", file], text=True)
@@ -40,9 +44,28 @@ if store and app.parents[2].suffix == ".xcarchive":
         assert entries, f"No Mach-O UUID in {file}"
         return entries
 
-    dwarf = app.parents[2] / "dSYMs" / (app.name + ".dSYM") / "Contents/Resources/DWARF" / product
+    sdk = "iphonesimulator" if simulator else "iphoneos"
+    symbols = app.parents[2] / "dSYMs" if archive else app.parents[1] / "build" / f"Release-{sdk}"
+    dwarf = symbols / (app.name + ".dSYM") / "Contents/Resources/DWARF" / product
     expected, actual = uuids(app / product), uuids(dwarf)
-    assert expected == actual, f"Archive dSYM mismatch: app {expected}, dSYM {actual}"
+    assert expected == actual, f"dSYM mismatch: app {expected}, dSYM {actual}"
+    if live_music:
+        # UUID 相同也可能丢失行号。逐一检查公共层、原生桥接和播放静态库。
+        sources = subprocess.check_output(
+            ["xcrun", "dwarfdump", "--show-sources", dwarf], text=True
+        ).splitlines()
+        for unit in (
+            "apple-music/Catalog.cpp",
+            "apple-music/SongInfo.cpp",
+            "apple-music/ImportJob.cpp",
+            "appstore/MusicKit/AppleMusic.cpp",
+            "appstore/MusicKit/LiveMusicKitService.swift",
+            "src/AppleAudioPlayer.mm",
+            "src/AudioOutputFormatIOS.mm",
+        ):
+            assert any(
+                source.endswith(unit) for source in sources
+            ), f"Missing Apple Music debug information: {unit}"
 
 if store:
     camera = info.get("NSCameraUsageDescription")
@@ -157,6 +180,7 @@ assert not any(child.name.lower() == "resources" for child in app.iterdir()), (
     "Legacy bundle layout"
 )
 resources = app / "RhineAssets"
+audit_opencc(resources)
 bridge_files = [
     "MusicBridge/worker.cjs",
     "MusicBridge/ios-runtime.cjs",

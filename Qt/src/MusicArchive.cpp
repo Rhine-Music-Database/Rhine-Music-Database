@@ -1495,7 +1495,10 @@ void MusicLibrary::refreshApplePlaylists(bool force) {
         return;
     }
     // 自动校验沿用唱片架的有效期。导入与显式修改必须立即使旧目录失效。
-    if (!m_applePlaylists.begin(force, personalLoading || restoringAccount, QDateTime::currentMSecsSinceEpoch(),
+    // 并行的收藏写入可能还在阻塞歌曲刷新。此时不能提前消费歌单刷新请求。
+    const bool busy =
+        personalLoading || restoringAccount || (m_pendingLikedRefresh && m_pendingLikedRefresh());
+    if (!m_applePlaylists.begin(force, busy, QDateTime::currentMSecsSinceEpoch(),
                                 ArchiveCollectionFreshnessMs)) {
         return;
     }

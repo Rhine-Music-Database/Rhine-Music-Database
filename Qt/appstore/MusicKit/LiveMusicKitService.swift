@@ -25,9 +25,7 @@ final class LiveMusicKitService: MusicServiceProtocol {
     var authorized: Bool { MusicAuthorization.currentStatus == .authorized }
     var changed: (() -> Void)?
 #if !USE_MUSICKIT_LOCAL
-    var netease = NeteaseSong()
     var subscriptionChanged: (() -> Void)?
-    var libraryChanged: (() -> Void)?
 #endif
     private var observers = Set<AnyCancellable>()
     private var queueObserver: AnyCancellable?
@@ -124,19 +122,11 @@ final class LiveMusicKitService: MusicServiceProtocol {
 #if USE_MUSICKIT_LOCAL
         return try await LocalLibrary.perform(op, args)
 #else
-        if let track = args.first as? Object {
-            switch op {
-            case "lyrics":
-                let source = args.dropFirst().first as? String ?? "auto"
-                let refresh = args.dropFirst(2).first as? Bool ?? false
-                return try await LyricSources.load(track, source: source, netease: netease, refresh: refresh)
-            case "wiki": return try await netease.wiki(track)
-            case "comments", "commentReplies": return try await netease.comments(args, replies: op == "commentReplies")
-            default: break
-            }
-        }
         if op == "translateLyrics", let lines = args.first as? [Object] {
             return await LyricTranslation.translate(lines)
+        }
+        if op == "mutate", args.count == 2, let action = args[0] as? String, let data = args[1] as? Object {
+            return try await LibraryWrites.perform(action, data)
         }
         return try await Catalog.perform(op, args)
 #endif
@@ -144,10 +134,6 @@ final class LiveMusicKitService: MusicServiceProtocol {
 
     func control(_ action: String, _ value: Double) {
         switch action {
-#if !USE_MUSICKIT_LOCAL
-        case "clearLyricMatches":
-            Task { [netease] in await netease.clearMatches() }
-#endif
         case "settings":
 #if os(iOS)
             if let url = URL(string: UIApplication.openSettingsURLString) {
