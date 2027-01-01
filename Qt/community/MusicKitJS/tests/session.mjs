@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    existsSync,
+    copyFileSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -83,21 +92,44 @@ const binary = windows ? 'RhineMusicWebHost.exe' : 'Contents/MacOS/RhineMusicWeb
 const resources = windows ? 'MusicKitJS' : 'Contents/Resources';
 const info = 'Contents/Info.plist';
 
-async function request(profile, op, delayExit = false) {
-    const child = spawn(join(packaged ? original : app, binary), [], {
-        env: windows
-            ? {
-                  ...process.env,
-                  QT_QPA_PLATFORM: 'windows',
-                  TEMP: root,
-                  TMP: root,
-                  WEBVIEW2_USER_DATA_FOLDER: join(root, profile),
-              }
-            : { HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root },
+async function request(profile, op, delayExit = false, eofOnly = false) {
+    const env = windows
+        ? { ...process.env, QT_QPA_PLATFORM: 'windows', TEMP: root, TMP: root }
+        : { HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root };
+    if (windows) {
+        // 所有请求使用同一个冲突目录，确保正式宿主按 UUID 隔离账号。
+        env.WEBVIEW2_USER_DATA_FOLDER = join(root, 'conflict');
+        if (packaged) {
+            for (const key of Object.keys(env)) {
+                if (/^(path$|qt_|qml|qt6_)/i.test(key)) delete env[key];
+            }
+            const system = process.env.SystemRoot;
+            env.PATH = join(system, 'System32') + ';' + system;
+            env.QT_QPA_PLATFORM = 'windows';
+        }
+    }
+    const child = spawn(join(packaged ? original : app, binary), windows ? ['--isolated-test'] : [], {
+        env,
         stdio: ['pipe', 'pipe', 'ignore'],
     });
     const closed = once(child, 'close');
-    const timer = setTimeout(() => child.kill('SIGKILL'), 10000);
+    let pipeError;
+    child.stdin.on('error', (error) => {
+        pipeError = error;
+    });
+    const started = Date.now();
+    let timeout = '';
+    let closing;
+    let exited;
+    let failure;
+    child.once('exit', () => {
+        exited = Date.now();
+    });
+    const kill = (reason) => {
+        timeout = reason;
+        child.kill('SIGKILL');
+    };
+    const timer = setTimeout(() => kill('request'), 10000);
     let exitTimer;
     let logoutTimer;
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -126,7 +158,7 @@ async function request(profile, op, delayExit = false) {
         if (op === 'logout' && !packaged) {
             child.stdin.write(JSON.stringify({ v: 1, id: 2, op: 'account', args: [], generation: 0 }) + '\n');
             assert.equal(JSON.parse((await lines.next()).value).value?.authorized, true);
-            logoutTimer = setTimeout(() => child.kill('SIGKILL'), 5000);
+            logoutTimer = setTimeout(() => kill('logout'), 5000);
         }
         child.stdin.write(JSON.stringify({ v: 1, id: 1, op, args: [], generation: 0 }) + '\n');
         const frame = await lines.next();
@@ -139,33 +171,69 @@ async function request(profile, op, delayExit = false) {
             assert.ok(child.kill('SIGSTOP'));
             setTimeout(() => child.kill('SIGCONT'), 900).unref();
         }
-        child.stdin.end();
-        // 与 WebMusic::terminate 一致，从关闭输入管道开始计时，不能借用启动超时。
-        exitTimer = setTimeout(() => child.kill('SIGKILL'), 300);
         assert.equal(frame.done, false);
         const result = JSON.parse(frame.value);
         assert.equal(result.id, 1);
         return result;
+    } catch (error) {
+        failure = error;
+        throw error;
     } finally {
-        if (!child.stdin.writableEnded) {
-            child.stdin.end();
+        closing = Date.now();
+        clearTimeout(timer);
+        clearTimeout(logoutTimer);
+        if (!child.stdin.writableEnded && !(windows && child.killed)) {
+            // 对齐 WebMusic::terminate 的显式结束命令与 300ms 硬上限，管道 EOF 仍作兜底。
+            if (windows && !eofOnly) {
+                // 保持管道打开，防止仅靠 EOF 退出也能通过本测试。
+                child.stdin.write(JSON.stringify({ v: 1, op: 'shutdown' }) + '\n');
+            } else {
+                child.stdin.end();
+            }
+            exitTimer = setTimeout(() => kill('shutdown'), 300);
         }
         const [code, signal] = await closed;
         clearTimeout(exitTimer);
-        clearTimeout(logoutTimer);
-        clearTimeout(timer);
-        if (delayExit) {
+        const timing = JSON.stringify({
+            op,
+            code,
+            signal,
+            timeout,
+            pipe: pipeError?.code,
+            requestMs: closing - started,
+            exitMs: exited - closing,
+            closeMs: Date.now() - closing,
+        });
+        if (failure) {
+            console.error(timing);
+        } else if (delayExit) {
             assert.equal(signal, 'SIGKILL', '测试必须覆盖正式播放服务的退出超时');
         } else {
-            assert.equal(code, 0);
+            assert.equal(code, 0, timing);
+            assert.ifError(pipeError);
         }
     }
 }
 
 async function verify() {
+    const profiles = join(root, 'RhineMusicDatabase', 'MusicKitJS');
+    const stale = join(profiles, 'anonymous', randomUUID());
+    const linked = join(profiles, 'anonymous', randomUUID());
+    const sentinel = join(profiles, randomUUID());
+    if (windows) {
+        mkdirSync(stale, { recursive: true });
+        writeFileSync(stale + '.guest', '');
+        mkdirSync(sentinel);
+        writeFileSync(join(sentinel, 'keep'), 'persistent');
+        symlinkSync(sentinel, linked, 'junction');
+        writeFileSync(linked + '.guest', '');
+    }
     if (packaged) {
         // 直接运行待发布的宿主与原始页面。空档案退出无需配置 SDK，也不会发起授权或网络请求。
         assert.deepEqual(await request('', 'logout'), { v: 1, id: 1, value: true });
+        assert(!existsSync(stale));
+        assert.equal(readFileSync(join(linked, 'keep'), 'utf8'), 'persistent');
+        assert(!existsSync(join(root, 'conflict')));
         return;
     }
     mkdirSync(dirname(join(app, binary)), { recursive: true });
@@ -205,6 +273,11 @@ async function verify() {
             true,
             '重启后未恢复授权，轮次 ' + round,
         );
+        if (windows) {
+            assert(existsSync(join(profiles, profile)));
+            assert(!existsSync(join(root, 'conflict')));
+            assert(!existsSync(stale));
+        }
         if (round === 2) {
             await request(profile, 'playback');
             assert.equal((await request(profile, 'account')).value?.authorized, true);
@@ -214,7 +287,7 @@ async function verify() {
         if (round === 1) {
             assert.equal((await request(profile, 'account', true)).value?.authorized, true);
             assert.equal((await request(profile, 'account')).value?.authorized, true);
-            assert.equal((await request(randomUUID(), 'account')).error, 'SESSION');
+            assert.equal((await request(randomUUID(), 'account', false, true)).error, 'SESSION');
             assert.equal((await request(profile, 'logout')).value, true);
             assert.equal((await request(profile, 'account')).error, 'SESSION');
         }

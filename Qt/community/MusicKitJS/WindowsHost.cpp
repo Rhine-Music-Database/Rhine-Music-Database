@@ -1,12 +1,11 @@
 #include "WindowsFrames.h"
+#include "WindowsProfile.h"
 #include <QCloseEvent>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QStandardPaths>
-#include <QTemporaryDir>
 #include <QTimer>
-#include <QUuid>
 #include <QWindow>
 #include <windows.h>
 #include <shlwapi.h>
@@ -120,6 +119,14 @@ class Host final : public QObject {
     ~Host() override {
         popup.release();
         main.release();
+        environment.Reset();
+        if (browser) {
+            // 不阻塞退出。仍被浏览器占用或异常退出的匿名目录由下次启动回收。
+            if (WaitForSingleObject(browser, 0) == WAIT_OBJECT_0) {
+                storage.cleanup();
+            }
+            CloseHandle(browser);
+        }
     }
 
     void accept(const QJsonObject &command) {
@@ -144,7 +151,8 @@ class Host final : public QObject {
     Browser main;
     Browser popup;
     QByteArray html;
-    std::unique_ptr<QTemporaryDir> temporary;
+    Profile storage;
+    HANDLE browser = nullptr;
     QList<QJsonObject> waiting;
     QHash<qint64, QString> running;
     bool initialized = false;
@@ -154,25 +162,26 @@ class Host final : public QObject {
     qint64 login = 0;
 
     void setup(const QString &profile) {
-        QString folder;
-        if (profile.isEmpty()) {
-            temporary = std::make_unique<QTemporaryDir>();
-            require(temporary->isValid());
-            folder = temporary->path();
-        } else {
-            const QUuid uuid(profile);
-            require(!uuid.isNull() && uuid.toString(QUuid::WithoutBraces) == profile);
-            const auto local = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-            require(!local.isEmpty());
-            folder = local + "/RhineMusicDatabase/MusicKitJS/" + profile;
-            // WebView2 创建档案目录。离线测试用临时目录覆盖它，不在真实目录留下空档案。
-        }
-        const auto path = QDir::toNativeSeparators(folder).toStdWString();
+        const auto local = QCoreApplication::arguments().contains("--isolated-test")
+                               ? QDir::tempPath()
+                               : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        require(!local.isEmpty() && storage.open(local + "/RhineMusicDatabase/MusicKitJS", profile));
+        const auto path = QDir::toNativeSeparators(storage.folder).toStdWString();
         auto created = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [this](HRESULT hr, ICoreWebView2Environment *env) -> HRESULT {
                 check(hr);
                 environment = env;
+                ComPtr<ICoreWebView2Environment7> paths;
+                check(environment.As(&paths));
+                LPWSTR actual = nullptr;
+                check(paths->get_UserDataFolder(&actual));
+                require(QFileInfo(takeString(actual)) == QFileInfo(storage.folder));
                 create(main, [this] {
+                    if (!storage.persistent()) {
+                        UINT32 pid = 0;
+                        check(main.web->get_BrowserProcessId(&pid));
+                        browser = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                    }
                     bind();
                     load();
                 });
@@ -373,7 +382,7 @@ class Host final : public QObject {
             login = id;
             popupOpened = false;
         }
-        command["restore"] = !temporary && operation != "loginBegin";
+        command["restore"] = storage.persistent() && operation != "loginBegin";
         running.insert(id, operation);
         post(command);
     }
@@ -471,14 +480,20 @@ void readCommands(Host *host) {
             require(end <= FrameLimit);
             const auto command = QJsonDocument::fromJson(pending.left(end)).object();
             pending.remove(0, end + 1);
+            if (command["v"] == 1 && command["op"] == "shutdown") {
+                QMetaObject::invokeMethod(host, [] { QCoreApplication::exit(0); }, Qt::QueuedConnection);
+                return;
+            }
             QMetaObject::invokeMethod(host, [host, command] { host->accept(command); }, Qt::QueuedConnection);
         }
     }
-    QMetaObject::invokeMethod(host, [] { QCoreApplication::quit(); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(host, [] { QCoreApplication::exit(0); }, Qt::QueuedConnection);
 }
 }
 
 int main(int argc, char **argv) {
+    // 禁止继承的 WebView2 环境覆盖账号目录。组策略覆盖由创建后的实际路径校验兜底。
+    qunsetenv("WEBVIEW2_USER_DATA_FOLDER");
     check(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
     int result = 0;
     {

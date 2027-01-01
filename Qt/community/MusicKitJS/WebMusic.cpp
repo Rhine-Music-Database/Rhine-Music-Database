@@ -537,6 +537,10 @@ void WebMusic::terminate(const QString &error) {
     m_buffer.clear();
     const auto outstanding = m_pending.keys();
     if (m_process.state() != QProcess::NotRunning) {
+#ifdef Q_OS_WIN
+        // 明确结束命令流，宿主不必等待 Windows 管道的最后一个写句柄关闭。
+        m_process.write(encode({{"v", 1}, {"op", "shutdown"}}));
+#endif
         m_process.closeWriteChannel();
         if (!m_process.waitForFinished(300)) {
             m_process.kill();

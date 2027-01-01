@@ -1,9 +1,41 @@
 #include "../WindowsFrames.h"
+#include "../WindowsProfile.h"
+#include <QTemporaryDir>
+
+namespace {
+bool checkProfiles() {
+    using WindowsMusic::Profile;
+    QTemporaryDir root;
+    Profile account, other, guest, invalid;
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!root.isValid() || invalid.open(root.path(), "../") || !account.open(root.path(), id) ||
+        !guest.open(root.path(), {}) || guest.persistent() || !account.persistent()) {
+        return false;
+    }
+    const auto unrelated = root.filePath("anonymous/" + id);
+    if (!QDir().mkpath(unrelated)) {
+        return false;
+    }
+    QString stale;
+    {
+        Profile interrupted;
+        if (!interrupted.open(root.path(), {})) {
+            return false;
+        }
+        stale = interrupted.folder;
+    }
+    return other.open(root.path(), QUuid::createUuid().toString(QUuid::WithoutBraces)) &&
+           QFileInfo::exists(unrelated) && other.folder != account.folder &&
+           account.folder == root.filePath(id) && QFileInfo::exists(account.folder) &&
+           QFileInfo::exists(guest.folder) && !QFileInfo::exists(stale);
+}
+}
 
 bool checkWebMusicFrames() {
     using namespace WindowsMusic;
     const QJsonObject account{{"authorized", true}, {"token", "private"}};
-    if (response(1, "account", {{"value", account}})["value"].toObject() !=
+    if (!checkProfiles() ||
+        response(1, "account", {{"value", account}})["value"].toObject() !=
             QJsonObject{{"authorized", true}} ||
         !playbackState(account).isEmpty() || !loginUrl("https://idmsa.apple.com/appleauth/auth") ||
         !loginUrl("https://music.apple.com.cn/") || loginUrl("https://apple.com.example.org/") ||
