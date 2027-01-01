@@ -407,6 +407,18 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
     const auto complete = [this, success, done, route, values](MusicReply result) {
         // 写入期间启动的状态读取也必须作废，不能在确认结果后回填旧状态。
         ++m_subscriptionGeneration;
+        const auto invalidate = [this] {
+#ifdef RHINE_APPLE_MUSIC_LIVE
+            if (isAppleMusic()) {
+#ifdef RHINE_MUSICKIT
+                host->invalidateAppleCatalog();
+#endif
+                // 社区版由播放服务在整笔写入完成时作废 Apple 目录，保留歌词和其他来源。
+                return;
+            }
+#endif
+            host->invalidateMetadata();
+        };
         bool ok = result.ok();
         const auto body = result.value.toObject();
         const auto nestedCode = body["body"].toObject()["code"].toInt(200);
@@ -418,7 +430,7 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
             if (status.isEmpty()) {
                 status = QStringLiteral("平台未确认歌单修改，请刷新后核实");
             }
-            host->invalidateMetadata();
+            invalidate();
         } else if (ok && route == "/playlist/tracks" && body["applied"] == false) {
             // 插件可在正常响应中拒绝写入。原生 MusicKit 成功时允许返回空对象。
             ok = false;
@@ -426,17 +438,17 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
             if (status.isEmpty()) {
                 status = QStringLiteral("平台未确认歌单曲目修改，请刷新后核实");
             }
-            host->invalidateMetadata();
+            invalidate();
         } else if (ok && route == "/playlist/tracks/order" &&
             (body["applied"] != true || body["code"].toInt(200) != 200)) {
             ok = false;
             status = "平台未确认排序，请刷新后重试";
-            host->invalidateMetadata();
+            invalidate();
         } else if (ok && nestedCode != 200) {
             ok = false;
             status = providerName() + QStringLiteral("返回 ") + QString::number(nestedCode);
         } else if (ok) {
-            host->invalidateMetadata();
+            invalidate();
             status = QStringLiteral("已同步至") + providerName();
             if (success) {
                 success(body);
@@ -449,7 +461,7 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
             status = result.error;
             if (!isAppleMusic()) subscriptionStates.clear();
             // 写入可能已经生效；下次刷新必须绕开旧列表缓存，不能自动再写。
-            host->invalidateMetadata();
+            invalidate();
         }
         writeLoading = false;
         m_syncingFavoriteId.clear();

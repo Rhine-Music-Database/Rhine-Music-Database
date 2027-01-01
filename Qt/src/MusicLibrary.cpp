@@ -370,6 +370,11 @@ void MusicLibrary::reloadPluginState() {
 void MusicLibrary::clearCaches(StorageCoordinator::Completion done) {
     ++m_archiveCacheGeneration;
     m_applePlaylists = {};
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    m_appleSongs = {};
+    m_appleAlbums = {};
+    m_applePlaylistPages = {};
+#endif
     m_restoredArchiveCollections = {};
     if (!m_archiveRevalidationKey.isEmpty()) {
         m_archiveRevalidationKey.clear();
@@ -1530,6 +1535,29 @@ void MusicLibrary::replaceSourceList(int lane, QJsonArray nextItems) {
     }
 }
 
+#ifdef RHINE_APPLE_MUSIC_LIVE
+void MusicLibrary::refreshAfterAppleImport() {
+    if (!isAppleMusic() || uid.isEmpty() || accountExpired) {
+        return;
+    }
+    // 只让本账号的 Apple 目录失效。先原位刷新歌曲，完成后由 completePersonal 接续歌单。
+    host->invalidateAppleCatalog();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 首屏只有歌单摘要，不能替代已完成的曲目索引。按 ID 刷新，保留其它歌单。
+    const auto playlists = std::exchange(m_webImportPlaylists, {});
+    for (const auto &id : playlists) {
+        const QJsonObject playlist{{"provider", provider}, {"kind", "playlist"}, {"id", id}};
+        const auto existing = m_searchCollections.constFind(archiveItemKey(playlist));
+        const auto item = existing == m_searchCollections.cend() ? playlist : existing->item;
+        refreshSearchCollection(item);
+    }
+#endif
+    m_pendingLikedRefresh = validAccountSource(m_accountGeneration);
+    resumeLikedRefresh();
+    refreshApplePlaylists();
+}
+#endif
+
 bool MusicLibrary::discardOldLikedRead(int lane) {
     if (lane != 1 || !m_pendingLikedRefresh || !m_pendingLikedRefresh()) return false;
     completePersonal(lane);
@@ -1631,6 +1659,9 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                 completePersonal(lane, result.error);
                 return;
             }
+#ifdef RHINE_APPLE_MUSIC_LIVE
+            advanceApplePage(result, lane, true);
+#endif
             const auto page = result.value.toObject();
             const auto items = page["items"].toArray();
             if (lane == 1) {
@@ -1782,6 +1813,17 @@ void MusicLibrary::next(int direction) {
     selectedPhysical = -1;
     changed();
 }
+
+#ifdef RHINE_APPLE_MUSIC_LIVE
+void MusicLibrary::advanceApplePage(MusicReply &result, int lane, bool first) {
+    if (!isAppleMusic()) {
+        return;
+    }
+    auto &pages = lane == 1 ? m_appleSongs : lane == 4 ? m_appleAlbums : m_applePlaylistPages;
+    const int offset = lane == 1 ? likedCursor : lane == 4 ? albumCursor : playlistCursor;
+    result.value = pages.advance(result.value.toObject(), first ? 0 : offset);
+}
+#endif
 
 void MusicLibrary::completePersonalPage(int lane, const MusicReply &result) {
     const auto page = result.value.toObject();
@@ -1958,6 +2000,9 @@ void MusicLibrary::loadMoreSource(int lane) {
                 completePersonal(lane, result.error);
                 return;
             }
+#ifdef RHINE_APPLE_MUSIC_LIVE
+            advanceApplePage(result, lane, false);
+#endif
             const auto page = result.value.toObject();
             const auto items = page["items"].toArray();
             if (lane == 1) {

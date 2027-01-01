@@ -265,6 +265,15 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         m_music->status = "发现新版本 " + m_updater.latestVersion() + "，可在设置中前往发布页面更新";
     });
 #endif
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    // 用户可能只打开了导入页，还没启动任务。切源或授权失效也要关闭这张表单。
+    connect(music, &MusicLibrary::invalidated, this, [this] {
+        if (m_playlistImportVisible &&
+            (!m_music->isAppleMusic() || m_music->uid.isEmpty() || m_music->accountExpired)) {
+            setPlaylistImportVisible(false);
+        }
+    });
+#endif
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::finishPage);
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::ensureSearchFilled);
     connect(music, &MusicLibrary::invalidated, this, [this] {
@@ -1070,6 +1079,12 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
                     const auto artist = entry.toObject();
                     const auto id = artist["id"].toString();
                     const auto name = artist["name"].toString();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+                    // 目录关系可能只有可跳转的 ID，分组改用歌曲上的完整署名。
+                    if (m_music->isAppleMusic() && name.trimmed().isEmpty()) {
+                        continue;
+                    }
+#endif
                     labels.append({id.isEmpty() ? "name:" + name : "artist:" + id, name});
                 }
                 if (labels.isEmpty()) {

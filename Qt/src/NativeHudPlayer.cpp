@@ -37,6 +37,14 @@ void NativeHud::playerBar(double width) {
     if (state.modernBar && !player.loading && !player.failed && !player.trial &&
         !player.actualQuality.isEmpty()) {
         state.quality = PlayerBar::qualityLabel(m_music->provider, player.actualQuality);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (m_music->isAppleMusic()) {
+            const auto variant = player.state["audioVariant"].toString();
+            if (!variant.isEmpty()) {
+                state.quality = variant;
+            }
+        }
+#endif
     }
     state.positionMs = player.state["position"].toDouble();
     state.durationMs = player.state["duration"].toDouble();

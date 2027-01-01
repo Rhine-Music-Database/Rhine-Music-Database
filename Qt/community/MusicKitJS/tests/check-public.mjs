@@ -53,13 +53,15 @@ async function request(op, args, expectedError = '') {
 try {
     send('init', { profile: '' });
     const first = await request('search', ['jazz', 'song', 0]);
-    assert(
-        first.items.length > 0 &&
-            first.items.every(
-                (item) =>
-                    item.kind === 'song' && item.provider === 'apple.web' && /^\d+$/.test(item.catalogId),
-            ),
-    );
+    // 这里直接读取宿主，provider、key 和曲目 ID 列表由 Qt 目录层生成。
+    const catalogSong = (item) =>
+        item.kind === 'song' &&
+        item.id === item.catalogId &&
+        /^\d+$/.test(item.catalogId) &&
+        !Object.hasOwn(item, 'provider') &&
+        !Object.hasOwn(item, 'key');
+    assert(first.items.length > 0 && first.items.every(catalogSong));
+    assert(first.more && first.rawCount >= first.items.length);
     const next = await request('search', ['jazz', 'song', first.rawCount]);
     assert(next.items.length > 0);
     assert(next.items[0].id !== first.items[0].id);
@@ -69,12 +71,25 @@ try {
     const genres = await request('categories', []);
     assert(genres.length > 0);
     for (const tab of ['charts', 'playlists', 'albums']) {
-        assert((await request('discover', [tab, 0, ''])).items.length > 0);
+        const { items } = await request('discover', [tab, 0, '']);
+        assert(items.length > 0);
+        if (tab === 'playlists') {
+            const covers = items.filter((item) => item.cover).length;
+            assert(covers >= items.length / 2, '大部分热门歌单缺少封面');
+        }
+        if (tab === 'charts') {
+            assert(
+                items.some((item) => item.audioVariants?.length),
+                '歌曲榜未请求音质信息',
+            );
+        }
     }
     const albums = await request('search', ['jazz', 'album', 0]);
     const album = await request('detail', [albums.items[0]]);
+    assert.equal(album.length, 2);
     assert.equal(album[0].kind, 'album');
-    assert(album[1].length > 0 && album[2].length >= album[1].length);
+    assert.equal(album[0].id, albums.items[0].id);
+    assert(album[1].length > 0 && album[1].every(catalogSong));
     const artists = await request('search', ['jazz', 'artist', 0]);
     const artist = artists.items[0];
     assert((await request('artistAlbums', [artist.id, 0])).items.length > 0);

@@ -472,11 +472,6 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
                 if (owner) {
                     emit owner->appleSubscriptionChanged();
                 }
-            },
-            [owner = QPointer(this)] {
-                if (owner) {
-                    emit owner->appleLibraryChanged();
-                }
             });
     }
 #endif
@@ -730,6 +725,11 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                 }
             });
         }
+        if (operation == "importTracks" && (m_webMusic->verifiedProfile().isEmpty() ||
+                                            values["_appleProfile"] != m_webMusic->verifiedProfile())) {
+            callback(requestFailure("host", "auth.required"), QStringLiteral("请先连接 Apple Music"));
+            return;
+        }
         m_webSongInfo->dispatch(*m_webMusic, cacheManager(), operation, values, std::move(callback));
         return;
     }
@@ -767,6 +767,15 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
     const auto args = values["args"].toArray();
     const bool forceRead = values["_bypassCache"].toBool();
     const auto ticket = appleResponses.lookup(cacheManager(), epoch, nativeOperation, args, forceRead);
+    std::function<void()> discarded;
+    if (nativeOperation == "lyrics" && ticket.serial && !forceRead) {
+        // 清缓存后不能重新请求旧歌词。让仍在等待的控制器结束加载，切歌由原有代次检查过滤。
+        discarded = [this, requestEpoch = epoch, callback] {
+            if (!stopped && epoch == requestEpoch) {
+                callback(requestFailure("host", "request.cancelled"), QStringLiteral("歌词请求已取消"));
+            }
+        };
+    }
     appleResponses.resolve(
         cacheManager(), ticket, forceRead,
         [this, nativeOperation, args, callback = std::move(callback),
@@ -786,8 +795,8 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
             }
             AppleMusic::request(nativeOperation, args,
                                 [owner = QPointer(this), callback = std::move(callback), trace, session,
-                                 serial, read](QJsonObject body) {
-                                    if (owner && !owner->stopped) {
+                                 serial, read, requestEpoch](QJsonObject body) {
+                                    if (owner && !owner->stopped && owner->epoch == requestEpoch) {
                                         QElapsedTimer callbackTimer;
                                         if (trace) {
                                             callbackTimer.start();
@@ -816,7 +825,8 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                                         }
                                     }
                                 });
-        });
+        },
+        std::move(discarded));
     return;
 #endif
     // 跳过缓存标记只作用于宿主层，不在缓存键和下游插件参数中透传。
@@ -2273,6 +2283,25 @@ void Host::open(QString url) {
 bool Host::systemDark() const {
     return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
 }
+#ifdef RHINE_APPLE_MUSIC_LIVE
+void Host::invalidateAppleCatalog() {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (provider != WebMusic::Id) {
+        return;
+    }
+    if (remote) {
+        remote->call("host.invalidateAppleCatalog");
+    } else if (m_webSongInfo) {
+        m_webSongInfo->responses.invalidateCatalog(m_cacheManager.get());
+    }
+#else
+    appleResponses.invalidateCatalog();
+    if (m_cacheManager) {
+        m_cacheManager->clear("metadata", [](QJsonObject) {});
+    }
+#endif
+}
+#endif
 void Host::invalidateMetadata() {
     if (remote) {
         remote->call("host.invalidateMetadata");
@@ -2399,6 +2428,7 @@ void Host::clearCache() {
 #endif
 #ifdef RHINE_MUSICKIT
     appleResponses.clear();
+    AppleMusic::control("clearLyricMatches", 0);
     if (m_cacheManager) m_cacheManager->clear("lyrics", [](QJsonObject) {});
 #endif
     clearNetworkImages();
@@ -2838,6 +2868,13 @@ void Host::enablePlaybackDiagnostics(bool enabled) {
 }
 
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
+QJsonObject Host::webCacheCounters() const {
+    if (remote) {
+        return remote->call("host.webCacheCounters")["value"].toObject();
+    }
+    return m_webSongInfo ? m_webSongInfo->responses.counters() : QJsonObject{};
+}
+
 void Host::clearWebSongInfo() {
     if (m_cacheManager) {
         m_cacheManager->clear(WebResponseCache::Lyrics, [](QJsonObject) {});
@@ -2855,7 +2892,11 @@ QJsonObject Host::playbackSnapshot() const {
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     if (provider == WebMusic::Id) {
         const auto state = m_webMusic ? m_webMusic->state() : QVariantMap{};
-        return PlaybackDiagnostics::numericFields(WebMusicDiagnostics::snapshot(state));
+        auto snapshot = PlaybackDiagnostics::numericFields(WebMusicDiagnostics::snapshot(state));
+        if (m_webSongInfo) {
+            snapshot["appleResponseCache"] = m_webSongInfo->responses.counters();
+        }
+        return snapshot;
     }
 #endif
     auto values = audio ? audio->diagnosticState() : QJsonObject();

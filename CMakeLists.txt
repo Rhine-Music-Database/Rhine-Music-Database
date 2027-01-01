@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.24)
 if(CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
    AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4")
@@ -870,12 +870,12 @@ if(NOT RHINE_IN_PROCESS_PLAYBACK)
         set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
         install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
     endif()
-    if(RHINE_DISTRIBUTION STREQUAL "community" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    if(RHINE_DISTRIBUTION STREQUAL "community" AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
         file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/rhine-musickit-js.txt"
              CONTENT "$<IF:$<BOOL:${RHINE_ENABLE_MUSICKIT_JS}>,ON,OFF>")
         if(RHINE_ENABLE_MUSICKIT_JS)
             add_subdirectory(Qt/community/MusicKitJS)
-        else()
+        elseif(APPLE)
             # 同一构建目录从开启切到关闭时，避免旧的 WebKit 宿主随主包再次发布。
             add_custom_target(
                 RhineMusicWebHostCleanup
@@ -957,6 +957,20 @@ if(APPLE)
 endif()
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     include(Qt/MusicKit.cmake)
+endif()
+# 仅在已装配 Apple Music 适配器的发行版中编译公共业务层。
+if(TARGET RhineMusicKit OR TARGET RhineMusicWebHost)
+    add_subdirectory(Qt/apple-music)
+endif()
+if(RHINE_DISTRIBUTION STREQUAL "appstore" AND CMAKE_GENERATOR STREQUAL "Xcode")
+    set_property(TARGET RhineMusicDatabase PROPERTY XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES)
+    # Archive 会在主程序链接前剥离静态库的行号。保留中间符号供 dsymutil 采集，最终应用仍由 Xcode 精简。
+    foreach(target RhineCore RhineAudioOutput RhineApplePlayback RhineMusicKit RhineAppleMusicCore)
+        if(TARGET ${target})
+            set_target_properties(${target} PROPERTIES XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES
+                                                       XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT NO)
+        endif()
+    endforeach()
 endif()
 if(IOS)
     target_sources(RhineCore PRIVATE Qt/src/IOSDisplayLink.mm Qt/src/IOSDisplayLink.h Qt/src/PlatformIOS.mm
@@ -1041,6 +1055,10 @@ if(RHINE_ENABLE_DSP AND APPLE AND (NOT IOS OR CMAKE_OSX_SYSROOT MATCHES "[Ss]imu
         qt_import_plugins(RhineAppleDspRegression EXCLUDE Qt6::QFFmpegMediaPlugin)
     endif()
     set_target_properties(RhineAppleDspRegression PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
+endif()
+# 商店版的独立离线测试只链接 Mock，正式构建不注册测试目标。
+if(APPLE AND NOT IOS AND RHINE_DISTRIBUTION STREQUAL "appstore" AND USE_MUSICKIT_MOCK AND NOT RHINE_RELEASE_BUILD)
+    add_subdirectory(Qt/tests/apple-music)
 endif()
 # 其余回归依赖桌面路径。
 if(RHINE_IN_PROCESS_PLAYBACK)

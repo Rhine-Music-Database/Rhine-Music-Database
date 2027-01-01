@@ -138,6 +138,8 @@ export async function fetchDeveloperToken(origin, signal, send = fetch) {
         response = await send(tokenEndpoint, {
             method: 'POST',
             mode: 'cors',
+            // 旧签发服务忽略 Accept，新服务据此选择三天策略。空 POST 不包含任何账号信息。
+            headers: { Accept: 'application/vnd.rhine.musickit.v6+json, application/json' },
             credentials: 'omit',
             referrerPolicy: 'no-referrer',
             redirect: 'error',
@@ -192,7 +194,14 @@ export async function fetchDeveloperToken(origin, signal, send = fetch) {
         throw new Error('EDGE_RESPONSE');
     }
     signal.throwIfAborted();
-    const token = payload?.developerToken;
+    const credentials = developerCredentials(payload?.developerToken, origin);
+    if (payload?.expiresAt !== credentials.expiresAt) {
+        throw new Error('EDGE_RESPONSE');
+    }
+    return credentials;
+}
+
+export function developerCredentials(token, origin) {
     if (typeof token !== 'string' || token.length > 4096) {
         throw new Error('EDGE_RESPONSE');
     }
@@ -201,9 +210,9 @@ export async function fetchDeveloperToken(origin, signal, send = fetch) {
         throw new Error('TOKEN_ORIGIN');
     }
     if (
-        !Number.isSafeInteger(payload.expiresAt) ||
-        claims.exp !== payload.expiresAt ||
-        claims.exp - claims.iat > 3600 ||
+        !Number.isSafeInteger(claims.exp) ||
+        !Number.isSafeInteger(claims.iat) ||
+        claims.exp - claims.iat > 3 * 24 * 3600 ||
         claims.exp <= Date.now() / 1000 + 300
     ) {
         throw new Error('EDGE_RESPONSE');

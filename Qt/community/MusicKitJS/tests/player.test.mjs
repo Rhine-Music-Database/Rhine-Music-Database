@@ -56,6 +56,7 @@ test('SDK 停止超时也回收旧宿主', async (t) => {
     t.mock.timers.tick(2000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(events.at(-1).event, 'fatal');
+    assert.equal(events.at(-1).error, 'STOP_TIMEOUT');
     assert.equal(await pending, 'TIMEOUT');
 });
 
@@ -112,6 +113,21 @@ function fixture() {
     const player = new WebPlayer(music, states, (message) => events.push(message), interact);
     return { player, music, calls, events, interact, listeners };
 }
+
+test('MusicKit 的目标码率和曲目支持列表不能作为当前音质上报', async () => {
+    const { player, music, events, listeners } = fixture();
+    music.bitrate = 256000;
+    await player.run(play());
+    music.nowPlayingItem.attributes = { audioVariants: ['lossless', 'hi-res-lossless'] };
+    const initial = events.at(-1).state;
+    assert.equal(initial.playing, true);
+    assert(!Object.hasOwn(initial, 'audioVariant'));
+    assert(!Object.hasOwn(initial, 'bitrate'));
+    music.bitrate = 64000;
+    listeners.playbackBitrateDidChange?.();
+    listeners.playbackStateDidChange();
+    assert.deepEqual(events.at(-1).state, initial);
+});
 
 test('只提交指定单曲，暂停恢复、定位和音量均沿用 Qt 单位与意图', async () => {
     const { player, music, calls, events } = fixture();

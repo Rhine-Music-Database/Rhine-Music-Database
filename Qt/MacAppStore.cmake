@@ -4,12 +4,6 @@ set(RHINE_MAC_PROFILE "" CACHE STRING "Mac provisioning profile name for the Mus
 set(RHINE_MAC_BUILD_NUMBER "1" CACHE STRING "Mac App Store build number")
 set(RHINE_MAC_BUNDLE_VERSION "${RHINE_MAC_BUILD_NUMBER}")
 set_target_properties(RhineCore RhineMusicDatabase PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
-# 与 iOS 商店版对齐：保留调试符号并在 Release/Archive 输出独立 dSYM 到 Organizer 采集目录。
-foreach(target RhineMusicDatabase RhineCore RhineAudioOutput RhineApplePlayback RhineMusicKit)
-    if(TARGET ${target})
-        set_property(TARGET ${target} PROPERTY XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES)
-    endif()
-endforeach()
 if(TARGET RhineMusicKit)
     set_target_properties(RhineMusicKit PROPERTIES
         XCODE_ATTRIBUTE_SWIFT_OPTIMIZATION_LEVEL "$<IF:$<CONFIG:Debug>,-Onone,-O>"

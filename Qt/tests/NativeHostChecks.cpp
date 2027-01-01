@@ -1431,3 +1431,4 @@ bool checkShortArchiveRows(Glyphs &glyphs) {
     }
     return ok;
 }
+

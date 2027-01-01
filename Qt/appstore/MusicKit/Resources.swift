@@ -196,12 +196,6 @@ extension Dictionary where Key == String, Value == Any {
 // A library ID is private to the current account. Keep both identities when Apple
 // supplies a catalog counterpart, including on tracks nested in library playlists.
 enum Resources {
-    static func artistAliases(in rows: [Object]) -> [String] {
-        rows.flatMap { row in
-            ["alias", "alia", "transNames"].flatMap { row[$0] as? [String] ?? [] }
-        }
-    }
-
     static let types = ["song": "songs", "artist": "artists", "album": "albums", "playlist": "playlists"]
 
     static func identifier(_ value: String) throws -> String {
@@ -245,17 +239,6 @@ enum Resources {
         return library.isEmpty ? [id] : ["library-" + (try identifier(library)), id]
     }
 
-    // Library playlists do not expose a dedicated favorites type. Exclude
-    // editable and public namesakes before matching the localized system name.
-    static func isFavoritePlaylist(_ row: Object) -> Bool {
-        let a = row.object("attributes")
-        guard row.text("type") == "library-playlists", a["canEdit"] as? Bool == false,
-            a["isPublic"] as? Bool == false, a["hasCatalog"] as? Bool == true,
-            !a.object("playParams").text("globalId").isEmpty else { return false }
-        return ["喜爱歌曲", "喜爱的歌曲", "喜愛歌曲", "喜愛的歌曲", "最愛歌曲", "最愛的歌曲",
-            "Favorite Songs", "Favourite Songs"].contains(a.text("name"))
-    }
-
     static func item(_ row: Object) -> Object? {
         let type = row.text("type")
         let library = type.hasPrefix("library-")
@@ -268,11 +251,6 @@ enum Resources {
         let params = a.object("playParams")
         let counterpart = edges.object("catalog").rows.first ?? [:]
         let catalog = library ? (counterpart.text("id").isEmpty ? params.text("catalogId") : counterpart.text("id")) : raw
-        // Ignore the short, empty title marker returned by some imported libraries.
-        // Never drop a playable song or a normal import solely by its title.
-        if type == "library-songs", a.text("name") == "标题", params.isEmpty, catalog.isEmpty,
-            a.text("artistName").isEmpty, a.text("albumName").isEmpty, a.object("artwork").text("url").isEmpty,
-            let duration = a["durationInMillis"] as? Int, (0...1500).contains(duration) { return nil }
         let id = library && (catalog.isEmpty || kind == "playlist") ? "library-" + raw : catalog
         let primary = a.object("artwork").text("url")
         let fallback = counterpart.object("attributes").object("artwork").text("url")
@@ -288,15 +266,14 @@ enum Resources {
             owned = true
         }
         let canAdd = libraryPlaylist && (editable == true || owned)
-        let favoritePlaylist = isFavoritePlaylist(row)
         let artists = edges.object("artists").rows.map {
             ["id": $0.text("id"), "name": $0.object("attributes").text("name")]
         }
-        return [
-            "id": id, "key": "apple:\(kind):\(id)", "kind": kind, "provider": "apple",
+        var result: Object = [
+            "id": id, "kind": kind,
             "catalogId": catalog, "libraryId": library ? raw : "",
-            "title": favoritePlaylist ? "喜爱歌曲" : a.text("name"),
-            "appleFavorites": favoritePlaylist, "lastModifiedDate": a.text("lastModifiedDate"),
+            "title": a.text("name"),
+            "appleFavorites": false, "lastModifiedDate": a.text("lastModifiedDate"),
             "album": a.text("albumName"), "albumID": edges.object("albums").rows.first?.text("id") ?? "",
             "artist": a["artistName"] as? String ?? a.text("curatorName"), "artists": artists,
             "creatorID": owned ? "apple" : "", "owned": owned, "canAddTracks": canAdd, "date": a.text("releaseDate"),
@@ -306,6 +283,17 @@ enum Resources {
                 ?? a.object("editorialNotes").text("standard"),
             "sourceUrl": a.text("url"), "audioVariants": a["audioVariants"] as? [String] ?? [],
         ]
+        if type == "library-songs" && catalog.isEmpty {
+            result["emptyImport"] = params.isEmpty && a.text("artistName").isEmpty &&
+                a.text("albumName").isEmpty && primary.isEmpty && a["durationInMillis"] is Int
+        }
+        if libraryPlaylist {
+            result["canEdit"] = editable
+            result["isPublic"] = a["isPublic"] as? Bool
+            result["hasCatalog"] = a["hasCatalog"] as? Bool == true
+            result["hasGlobalId"] = !params.text("globalId").isEmpty
+        }
+        return result
     }
 
     static func allowsPlaylistWrite(_ row: Object, id: String, forRename: Bool) -> Bool {
@@ -344,74 +332,63 @@ enum Resources {
         throw MusicFailure.message("本机资料库尚未找到此歌单，请等待 Apple Music 同步后重试。")
     }
 
-    // 曲库、资料库和原生条目可以用不同 ID 表示同一首歌。只接受 Apple 明确关联的 ID。
-    static func trackIDs(_ id: String, params: Object = [:], catalog: String = "") -> Set<String> {
-        Set([id, params.text("id"), params.text("catalogId"), catalog].filter { !$0.isEmpty })
-    }
-
-    // 只移动原有的原生条目。服务端和设备必须与用户开始拖动时看到的顺序一致。
-    static func reorderIndices(entries: [Set<String>], serverTracks: [Object],
-                               expected: [String], ids: [String]) throws -> [Int] {
-        let count = expected.count
-        guard count > 1, entries.count == count, serverTracks.count == count,
-              ids.count == count, Set(ids).count == count else {
+#if RHINE_PLAYLIST_EDIT
+    // 只投影身份。原生条目和播放参数始终留在 MusicKit，避免为大歌单构造整页 JSON。
+    static func editIndices(_ action: String, values: Object, entries: [[String]],
+                            serverTracks: [Object]) throws -> [Int] {
+        let moving = action == "reorder"
+        let count = entries.count
+        guard (moving || action == "remove"), count > 0, count == serverTracks.count,
+              count <= Int(Int32.max) / 12 else { throw MusicFailure.message("歌单尚未同步，请稍后重试") }
+        let expected = values["expected"] as? [String] ?? []
+        let requested = values["ids"] as? [String] ?? []
+        guard !moving || (expected.count == count && requested.count == count) else {
             throw MusicFailure.message("歌单曲目不完整或重复，请刷新后重试")
         }
-        var positions = [String: Int]()
-        var seen = Set<String>()
-        for (index, row) in serverTracks.enumerated() {
-            let native = entries[index]
-            let remote = trackIDs(row.text("id"), params: row.object("attributes").object("playParams"),
-                catalog: row.object("relationships").object("catalog").rows.first?.text("id") ?? "")
-            let aliases = native.union(remote)
-            // 初始详情可能未展开 catalog 关系，仍以确切的资料库 ID 匹配该条目。
-            let libraryID = row.text("type") == "library-songs" ? "library-" + row.text("id") : ""
-            guard let song = item(row), song.text("kind") == "song", !expected[index].isEmpty,
-                  song.text("id") == expected[index] || libraryID == expected[index],
-                  !native.isDisjoint(with: remote), seen.isDisjoint(with: aliases),
-                  positions[expected[index]] == nil else {
-                throw MusicFailure.message("歌单顺序不同步或含重复曲目，请刷新后重试")
+        var tokens = [String: Int32](minimumCapacity: count * 3)
+        func token(_ value: String) -> Int32 {
+            if value.isEmpty { return 0 }
+            if let existing = tokens[value] { return existing }
+            let next = Int32(tokens.count + 1)
+            tokens[value] = next
+            return next
+        }
+        var rows = [RhinePlaylistEntry]()
+        rows.reserveCapacity(count)
+        for (index, server) in serverTracks.enumerated() {
+            let local = entries[index]
+            let params = server.object("attributes").object("playParams")
+            let linked = server.object("relationships").object("catalog").rows.first?.text("id") ?? ""
+            let type = server.text("type")
+            let raw = server.text("id")
+            let row = RhinePlaylistEntry(
+                nativeID: token(local.first ?? ""),
+                nativeItem: local.count > 1 ? token(local[1]) : 0,
+                nativeCatalog: local.count > 2 ? token(local[2]) : 0,
+                remoteID: token(raw), remoteItem: token(params.text("id")),
+                remoteCatalog: token(params.text("catalogId")), linkedCatalog: token(linked),
+                libraryID: moving && type == "library-songs" ? token("library-" + raw) : 0,
+                expected: moving ? token(expected[index]) : 0, requested: moving ? token(requested[index]) : 0,
+                song: (type == "songs" || type == "library-songs") && (!moving || (try? identifier(raw)) != nil) ? 1 : 0
+            )
+            if let message = rhineCheckPlaylistEntry(row) {
+                throw MusicFailure.message(String(cString: message))
             }
-            seen.formUnion(aliases)
-            positions[expected[index]] = index
+            rows.append(row)
         }
-        return try ids.map {
-            guard let index = positions[$0] else { throw MusicFailure.invalid }
-            return index
-        }
-    }
-
-    static func removalIndex(_ ids: [String?], song: String) throws -> Int {
-        try removalIndex(entries: ids.map { trackIDs($0 ?? "") }, song: song, libraryId: "")
-    }
-
-    static func removalIndex(entries: [Set<String>], song: String, libraryId: String,
-                             serverTracks: [Object]? = nil) throws -> Int {
+        let song = values.text("tracks")
         let raw = song.hasPrefix("library-") ? String(song.dropFirst(8)) : song
-        let target = trackIDs(try identifier(raw), catalog: libraryId)
-        // edit(items:) 会覆盖整张歌单。原生数据落后、缺页或顺序不一致时禁止写回。
-        if let serverTracks, serverTracks.count != entries.count {
-            throw MusicFailure.message("歌单尚未同步，请稍后重试")
+        let target = moving ? 0 : token(try identifier(raw))
+        var indices = [Int32](repeating: -1, count: count)
+        if let message = rhinePlaylistEdit(moving ? RhinePlaylistReorder : RhinePlaylistRemove, rows,
+                                           Int32(count), target, token(values.text("libraryId")), &indices) {
+            throw MusicFailure.message(String(cString: message))
         }
-        var match: Int?
-        for (index, entry) in entries.enumerated() {
-            guard !entry.isEmpty else { throw MusicFailure.message("歌单包含不可用的曲目") }
-            var aliases = entry
-            if let row = serverTracks?[index] {
-                let remote = trackIDs(row.text("id"), params: row.object("attributes").object("playParams"),
-                    catalog: row.object("relationships").object("catalog").rows.first?.text("id") ?? "")
-                guard !entry.isDisjoint(with: remote) else {
-                    throw MusicFailure.message("歌单顺序尚未同步，请稍后重试")
-                }
-                aliases.formUnion(remote)
-            }
-            if aliases.isDisjoint(with: target) { continue }
-            guard match == nil else { throw MusicFailure.message("歌单有重复歌曲，无法单独移除") }
-            match = index
-        }
-        guard let match else { throw MusicFailure.message("未在歌单中找到此曲，请刷新后重试") }
-        return match
+        if !moving { indices.removeLast() }
+        guard indices.allSatisfy({ $0 >= 0 && $0 < count }) else { throw MusicFailure.invalid }
+        return indices.map(Int.init)
     }
+#endif
 
     static func offset(_ operation: String, _ args: [Any]) -> Int {
         let value: Any?
@@ -454,15 +431,6 @@ enum Resources {
             next = groups.text("next")
         }
         return result
-    }
-
-    static func resolveLink(_ first: String) throws -> Object {
-        guard let url = URLComponents(string: first), url.scheme == "https", url.host == "music.apple.com"
-        else { throw MusicFailure.invalid }
-        let parts = url.path.split(separator: "/").map(String.init)
-        guard let kind = parts.dropLast().first(where: { types[$0] != nil }) else { throw MusicFailure.invalid }
-        let song = kind == "album" ? url.queryItems?.first { $0.name == "i" }?.value : nil
-        return ["kind": song == nil ? kind : "song", "id": try identifier(song ?? parts.last ?? "")]
     }
 
     static func location(_ kind: String, _ id: String, catalog: String) throws -> String {

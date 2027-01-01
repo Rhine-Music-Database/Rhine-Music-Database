@@ -27,6 +27,13 @@ Item {
         function focusInputLayer() {}
     }
 
+    Component {
+        id: reportPage
+        PlaylistImportPage {
+            backend: rhine
+        }
+    }
+
     // 直接校验 Overlay.qml 中 importLoader 的进出场动画与无障碍降级行为。
     Item {
         id: overlayHost
@@ -127,6 +134,45 @@ Item {
     TestCase {
         name: "PlaylistImportTransition"
         when: windowShown
+
+        // 横竖屏各实例化一次状态卡，只检查当前可见的布局。
+        function visibleText(item, text) {
+            if (!item.visible) {
+                return null;
+            }
+            if (item.text === text) {
+                return item;
+            }
+            for (const child of item.children) {
+                const match = visibleText(child, text);
+                if (match) {
+                    return match;
+                }
+            }
+            return null;
+        }
+
+        function test_partial_manual_write_data() {
+            return [
+                { tag: "portrait", width: 393, height: 852 },
+                { tag: "landscape", width: 1024, height: 768 }
+            ];
+        }
+
+        function test_partial_manual_write(data) {
+            const warning = "歌曲已加入歌单，未能确认是否同时加入资料库。";
+            rhine.playlistImportState = { phase: "completed", writtenCount: 1, libraryWarning: warning };
+            const page = createTemporaryObject(reportPage, root, { width: data.width, height: data.height });
+            verify(page);
+            compare(page.isCompleted, true);
+            const message = visibleText(page, warning);
+            verify(message !== null, "完成页应单独提示附加入库失败");
+            tryVerify(() => message.width > 0 && message.height > 0);
+            compare(page.failedList.length, 0);
+            rhine.playlistImportState = { phase: "completed", writtenCount: 1 };
+            tryCompare(message, "visible", false);
+            rhine.playlistImportState = { phase: "idle" };
+        }
 
         function test_enter_exit_and_reduced() {
             rhine.state = { playlistImportVisible: true, reduced: false, dark: false, glassCase: false };
