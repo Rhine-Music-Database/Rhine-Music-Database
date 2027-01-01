@@ -937,6 +937,15 @@ Item {
                         font.weight: Font.Bold
                     }
 
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.importState.libraryWarning || ""
+                        visible: text.length > 0
+                        color: root.accentText
+                        font.pixelSize: 13
+                        wrapMode: Text.Wrap
+                    }
+
                     Rectangle {
                         visible: root.importState.isTruncated === true
                         Layout.fillWidth: true

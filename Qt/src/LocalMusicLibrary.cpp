@@ -606,8 +606,60 @@ void LocalMusicLibrary::removeRoot(int index) {
     }
     emit changed();
 }
+QJsonObject LocalMusicLibrary::enrichAlbum(QJsonObject album, const QJsonArray &tracks) {
+    QString cover = album["cover"].toString();
+    QString artist = album["artist"].toString().trimmed();
+    QString date;
+    QString copyright;
+    QString publisher;
+    QString description;
+    QString comment;
+    qint64 totalDuration = 0;
+    for (const auto &entry : tracks) {
+        const auto track = entry.toObject();
+        if (cover.isEmpty()) {
+            cover = track["cover"].toString();
+        }
+        if (artist.isEmpty()) {
+            artist = track["artist"].toString().trimmed();
+        }
+        if (date.isEmpty()) {
+            date = track["date"].toString().trimmed();
+        }
+        if (copyright.isEmpty()) {
+            copyright = track["copyright"].toString().trimmed();
+        }
+        if (publisher.isEmpty()) {
+            publisher = track["publisher"].toString().trimmed();
+        }
+        if (description.isEmpty()) {
+            description = track["description"].toString().trimmed();
+        }
+        if (comment.isEmpty()) {
+            comment = track["comment"].toString().trimmed();
+        }
+        totalDuration += std::max<qint64>(0, qRound64(track["duration"].toDouble()));
+    }
+    album["cover"] = cover;
+    if (!artist.isEmpty()) {
+        album["artist"] = artist;
+    }
+    if (!tracks.isEmpty() || !album.contains("date")) {
+        album["date"] = date;
+    }
+    album["copyright"] = copyright;
+    album["publisher"] = publisher;
+    album["description"] = description.isEmpty() ? comment : description;
+    album["descriptionSource"] =
+        description.isEmpty() && !comment.isEmpty() ? QStringLiteral("comment") : QStringLiteral("description");
+    album["duration"] = totalDuration;
+    album["trackCount"] = int(tracks.size());
+    return album;
+}
+
 QJsonArray LocalMusicLibrary::collections(QString kind) const {
     QMap<QString, QJsonObject> values;
+    QMap<QString, QJsonArray> groupedTracks;
     for (const auto &entry : songs()) {
         const auto song = entry.toObject();
         QString id;
@@ -632,12 +684,22 @@ QJsonArray LocalMusicLibrary::collections(QString kind) const {
                                                   {"title", title},
                                                   {"cover", song["cover"]},
                                                   {"artist", song["artist"]}});
+        if (value["cover"].toString().isEmpty() && !song["cover"].toString().isEmpty()) {
+            value["cover"] = song["cover"];
+        }
         value["trackCount"] = value["trackCount"].toInt() + 1;
         values[id] = value;
+        if (kind == "album") {
+            groupedTracks[id].append(song);
+        }
     }
     QJsonArray result;
-    for (const auto &value : values) {
-        result.append(value);
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        if (kind == "album") {
+            result.append(enrichAlbum(it.value(), groupedTracks.value(it.key())));
+        } else {
+            result.append(it.value());
+        }
     }
     return result;
 }

@@ -84,6 +84,12 @@ def sources():
 
 def binaries(pbx):
     static = set(build.glob('Release-iphoneos/*.a')) | set(build.glob('_deps/**/Release-iphoneos/*.a'))
+    # 子目录静态库不会落到工程顶层，单独核验 Live 目标的公共业务层。
+    common = build / 'Qt/apple-music/Release-iphoneos/libRhineAppleMusicCore.a'
+    require(common.is_file() and common.name in pbx, '缺少 Apple Music 公共库，见 ' +
+            locate('Qt/apple-music/CMakeLists.txt', 'RhineAppleMusicCore STATIC'))
+    if common.is_file():
+        static.add(common)
     for path in re.findall(r'/\* (/[^*\n]+?\.(?:framework|a)) \*/ = {isa = PBXFileReference', pbx):
         lib = Path(path)
         if lib.suffix == '.framework':
@@ -108,8 +114,8 @@ def binaries(pbx):
             paths = re.findall(r'cmd LC_RPATH\s+cmdsize \d+\s+path (\S+)', command('otool', '-l', str(file)))
             require(all(p.startswith(('@executable_path/', '@loader_path/', '/usr/lib/swift')) for p in paths)
                     and (file != main or '@rpath/' not in linked or '@executable_path/Frameworks' in paths), f'运行路径异常 `{label}` {paths}')
-        if file == main or file.name in ('libRhineCore.a', 'libRhineMusicKit.a'):
-            require(not re.search(r'PluginInstaller|PluginMarketSource|AppUpdater|MockMusicKitService|NodeMobile|EchoSiren', symbols),
+        if file == main or file.name in ('libRhineCore.a', 'libRhineMusicKit.a', common.name):
+            require(not re.search(r'PluginInstaller|PluginMarketSource|AppUpdater|MockMusicKitService|NodeMobile|EchoSiren|RhineMusicWebHost|WebResponseCache', symbols),
                     f'发现禁用模块符号 `{label}`，检查 ' + locate('CMakeLists.txt', 'REMOVE_ITEM RHINE_PLAYBACK_SOURCES'))
     checks.append(f'检查主程序、{len(dynamic)-1} 个嵌入框架和 {len(static)} 个静态库。nm 读取 Mach-O 符号，跳过嵌入的 LLVM bitcode，静态库命中不代表最终链接。')
     raw = main.read_bytes()
@@ -132,7 +138,8 @@ def device():
     require(not any(marker in pbx for marker in ('librhine_dsp.a', 'AutoEq.cpp', 'autoeq_catalog.json',
                                                 'qrc_rhine_autoeq', 'AcousticTuning.cpp')),
             'MusicKit 商店工程不应包含声学调音和耳机预设')
-    for name in ('MockMusicKitService.swift', 'EchoSiren.cpp', 'BridgeProcessIOS.cpp', 'PluginService.cpp',
+    for name in ('WebMusic.cpp', 'WebMusicHost.mm', 'WebMusicPlayback.cpp', 'WebResponseCache.cpp',
+                 'MockMusicKitService.swift', 'EchoSiren.cpp', 'BridgeProcessIOS.cpp', 'PluginService.cpp',
                  'PluginInstaller.cpp', 'PluginControl.cpp', 'PluginMarketSource.cpp', 'PluginPackage.cpp',
                  'HostPlugins.cpp', 'AppUpdater.cpp', 'MusicPlayerTelemetry.cpp', 'NodeMobile.framework'):
         require(not any(name in line and 'isa = PBXBuildFile' in line for line in pbx.splitlines()),
@@ -182,7 +189,7 @@ def report():
     p0 = [
         '确认显式 App ID、MusicKit 服务、签名和真机订阅。未签名包不能提审。' + locate('Qt/IOS.cmake', 'XCODE_ATTRIBUTE_DEVELOPMENT_TEAM'),
         '分别核实 MusicKit 使用范围、歌词展示与翻译权、评论及回复、百科和外部歌单解析许可，未解决前暂缓提交。' + locate('Qt/src/LyricsController.cpp', 'api("apple").call("lyrics"'),
-        '发布隐私政策并核对歌词、评论和 Playlist Out 的留存情况及商店隐私问卷。' + locate('Qt/MusicKit.cmake', 'set(RHINE_PRIVACY_URL') + '、' + locate('Qt/appstore/MusicKit/LyricSources.swift', 'bikonoo'),
+        '发布隐私政策并核对歌词、评论和 Playlist Out 的留存情况及商店隐私问卷。' + locate('Qt/MusicKit.cmake', 'set(RHINE_PRIVACY_URL') + '、' + locate('Qt/apple-music/SongInfo.cpp', 'bikonoo'),
         '根据最终依赖和实际加密用途确认出口分类与对应声明。' + locate('Qt/MusicKit.cmake', 'set(RHINE_NON_EXEMPT_ENCRYPTION'),
     ]
     if any('AppleTransitionAudio.mm' in line for line in hits['弃用接口候选']):

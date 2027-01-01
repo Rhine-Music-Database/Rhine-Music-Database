@@ -1021,12 +1021,22 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     const auto usable = width - 106;
     QString actual = player.actualQuality.isEmpty() ? QStringLiteral("尚未确认")
                                                     : PlayerBar::qualityLabel(music.provider, player.actualQuality);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (music.provider == WebMusic::Id) {
+        if (player.current.isEmpty()) {
+            actual = "尚未播放";
+        } else if (const auto variant = player.state["audioVariant"].toString(); !variant.isEmpty()) {
+            actual = variant;
+        }
+    }
+#else
     if (music.isAppleMusic()) {
         actual = player.state["audioVariant"].toString();
         if (actual.isEmpty()) {
             actual = "尚未确认";
         }
     }
+#endif
     if (player.failed) {
         actual = "音源不可用";
     } else if (player.loading) {
@@ -1040,7 +1050,13 @@ void NativeHud::qualityPanel(double x, double y, double width) {
         model.systemManaged = true;
         model.fromSettings = m_qualityFromSettings;
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
-        model.caption = "由 Apple Music 控制";
+        const auto &song = m_qualityFromSettings ? player.current : music.current;
+        const auto variant = WebMusic::catalogQuality(song);
+        const bool sameSong =
+            m_qualityFromSettings || PlaybackQueue::identity(song) == PlaybackQueue::identity(player.current);
+        model.caption = variant.isEmpty() || (sameSong && variant == actual)
+                            ? QStringLiteral("由 Apple Music 控制")
+                            : QStringLiteral("曲目") + variant;
         model.options = {{"", "自动", "当前设备和订阅决定可用音质", "Apple Music"}};
 #else
         model.caption = "由 MusicKit 报告";
@@ -1067,7 +1083,9 @@ void NativeHud::qualityPanel(double x, double y, double width) {
             text(option.detail, left, top + 46, 13);
             top += 86;
         }
+#ifndef RHINE_COMMUNITY_MUSICKIT_JS
         text("超过 48 kHz 需外接数模转换器（DAC）。", left, top + 12, 13);
+#endif
         return;
     }
     const auto options = MusicPlayer::qualityOptions(music.provider);

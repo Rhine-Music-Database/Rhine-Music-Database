@@ -17,6 +17,10 @@ class WebMusic final : public QObject {
   public:
     static inline const QString Id = QStringLiteral("apple.web");
     static QJsonObject descriptor();
+#ifdef Q_OS_MACOS
+    static void prepareLoginWindow();
+#endif
+    static QString catalogQuality(const QJsonObject &song);
     // 资料库详情使用原标识，收藏只接受目录标识。
     static QJsonValue favoriteId(const QJsonObject &item) {
         if ((item["kind"] == "album" || item["kind"] == "playlist") &&
@@ -54,6 +58,7 @@ class WebMusic final : public QObject {
         Reply reply;
         QTimer *timeout;
         QByteArray partial;
+        QJsonArray arguments;
     };
     void start();
     void send(const QString &operation, const QJsonArray &arguments, Reply reply = {});
@@ -61,12 +66,13 @@ class WebMusic final : public QObject {
     void receive(const QJsonObject &frame);
     void updateState(const QJsonObject &frame);
     void finish(qint64 id, const QJsonObject &result, const QString &error = {});
-    void terminate(const QString &error);
+    void terminate(const QString &error, const QString &playbackError = {});
     void invalidatePlayback();
     void stopPlayback();
 
     QString m_program;
     QString m_profile;
+    QString m_songId;
     std::function<void()> m_changed;
     std::function<void()> m_revoked;
     QProcess m_process;
@@ -78,6 +84,7 @@ class WebMusic final : public QObject {
     qint64 m_sequence = 0;
     qint64 m_ended = 0;
     bool m_authorized = false;
+    bool m_missingSession = false;
     bool m_closing = false;
     bool m_loggingOut = false;
 };

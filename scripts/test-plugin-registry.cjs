@@ -756,6 +756,56 @@ test('旧版聚合插件升级后保留原平台播放和导入资料，其他�
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')), previous);
 });
 
+test('试听回退的 Worker 保留权限、登录过期与网络错误，并校验音源契约', { timeout: 10000 }, async (t) => {
+    const registry = createRegistry(t, {
+        trial: {
+            manifest: manifest('trial', {}, {
+                operations: { playback: true, preview: true },
+                capabilities: { preview: true },
+            }),
+            entry: `module.exports.create = () => ({
+                async dispatchNative(operation, [track]) {
+                    if (track.id === 'network') {
+                        throw Object.assign(new Error('timeout'), { code: 503, retryable: true });
+                    }
+                    if (operation === 'playback') {
+                        throw Object.assign(new Error('restricted'), { code: 403 });
+                    }
+                    if (track.id === 'expired') {
+                        throw Object.assign(new Error('expired'), { code: 401, authExpired: true });
+                    }
+                    return { url: track.id === 'empty' ? '' : 'https://example.test/clip', tier: 'standard' };
+                },
+            });`,
+        },
+    });
+    const child = spawn(process.execPath, ['MusicBridge/worker.cjs'], {
+        cwd: path.resolve(__dirname, '..'),
+        stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    t.after(() => child.kill());
+    const lines = readline.createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const write = (message) => child.stdin.write(JSON.stringify(message) + '\n');
+    write({
+        control: 'plugins.configure',
+        userRoot: registry.pluginsRoot,
+        clientVersion: '1.3.26',
+        platform: 'darwin',
+    });
+    const request = async (operation, id) => {
+        write({ id, route: '/native/trial/' + operation, params: { args: [{ id }, 'standard'] } });
+        const { value } = await lines.next();
+        return JSON.parse(value).body;
+    };
+    assert.equal((await request('playback', 'restricted')).code, 403);
+    assert.equal((await request('preview', 'restricted')).value.tier, 'standard');
+    const auth = await request('preview', 'expired');
+    assert.equal(auth.code, 401);
+    assert.equal(auth.authExpired, true);
+    assert.equal((await request('playback', 'network')).retryable, true);
+    assert.equal((await request('preview', 'empty')).failureReason, 'plugin.invalid-result');
+});
+
 test('validates playbackReport contracts, playback arguments and worker allowlist gating', async (t) => {
     const context = createHostContext({ clientVersion: '1.3.26', platform: 'darwin' });
     assert.equal(context.features.operations.includes('playbackReport'), true);

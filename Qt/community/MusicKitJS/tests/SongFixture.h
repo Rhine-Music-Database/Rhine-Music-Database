@@ -6,6 +6,10 @@
 
 // 只替换公开元数据的 HTTP 传输。控制器、服务 IPC、歌曲匹配与文档解析全部使用产品实现。
 struct WebMusicTestAccess {
+    static WebMusic &web(Host &host) {
+        return *host.m_webMusic;
+    }
+
     static inline QHash<QString, int> requests;
     static int count(const QString &path) {
         return requests.value(path);

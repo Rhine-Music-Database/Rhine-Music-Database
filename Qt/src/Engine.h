@@ -30,6 +30,11 @@ class AppleHudGlass;
 #ifdef Q_OS_WIN
 class QShortcut;
 #endif
+#ifdef RHINE_APPLE_MUSIC_LIVE
+namespace AppleMusic {
+class ImportSession;
+}
+#endif
 class Engine : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
@@ -662,6 +667,10 @@ class Engine : public QObject {
     QJsonObject m_stateSnapshot;
     QJsonArray m_hitsSnapshot;
     QVariantMap m_state;
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    std::unique_ptr<AppleMusic::ImportSession> m_appleImport;
+    AppleMusic::ImportSession &appleImport();
+#endif
     QVariantMap m_playlistImportState;
     QVariantMap m_importSearchState;
     quint64 m_importSearchGeneration = 0;
