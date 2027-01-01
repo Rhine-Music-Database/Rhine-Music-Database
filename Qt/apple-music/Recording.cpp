@@ -9,6 +9,7 @@
 #ifdef Q_OS_DARWIN
 #include <CoreFoundation/CoreFoundation.h>
 #elif defined(Q_OS_WIN)
+#include <QtCore/qt_windows.h>
 #include <icu.h>
 #include <memory>
 #endif
@@ -45,10 +46,23 @@ QString transform(const QString &text, bool latin) {
     return result;
 #elif defined(Q_OS_WIN)
     // 复用 Windows 系统 ICU。每个线程只创建一次转换器，避免逐条候选重复加载词典。
+    // 仅匹配录音时才需要 ICU。旧版 Windows 不提供合并的 icu.dll。
+    // 系统模块与进程同寿命，线程退出时仍可释放转换器。
+    static const auto module = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) {
+        return latin ? QString() : text;
+    }
+    static const auto create = reinterpret_cast<decltype(&utrans_openU)>(GetProcAddress(module, "utrans_openU"));
+    static const auto close = reinterpret_cast<decltype(&utrans_close)>(GetProcAddress(module, "utrans_close"));
+    static const auto convert =
+        reinterpret_cast<decltype(&utrans_transUChars)>(GetProcAddress(module, "utrans_transUChars"));
+    if (!create || !close || !convert) {
+        return latin ? QString() : text;
+    }
     const auto open = [](const char16_t *id) {
         UErrorCode status = U_ZERO_ERROR;
-        auto *handle = utrans_openU(id, -1, UTRANS_FORWARD, nullptr, 0, nullptr, &status);
-        return std::unique_ptr<UTransliterator, decltype(&utrans_close)>(handle, utrans_close);
+        auto *handle = create(id, -1, UTRANS_FORWARD, nullptr, 0, nullptr, &status);
+        return std::unique_ptr<UTransliterator, decltype(&utrans_close)>(handle, close);
     };
     static thread_local const auto hans = open(u"Hant-Hans");
     static thread_local const auto roman = open(u"Any-Latin");
@@ -59,7 +73,7 @@ QString transform(const QString &text, bool latin) {
         int32_t limit = length;
         output.resize(8 * output.size() + 1);
         UErrorCode status = U_ZERO_ERROR;
-        utrans_transUChars(converter.get(), output.data(), &length, int32_t(output.size()), 0, &limit, &status);
+        convert(converter.get(), output.data(), &length, int32_t(output.size()), 0, &limit, &status);
         if (U_SUCCESS(status)) {
             return QString::fromUtf16(output.data(), length);
         }

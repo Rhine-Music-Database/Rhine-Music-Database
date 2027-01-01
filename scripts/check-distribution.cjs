@@ -34,6 +34,13 @@ if (win) {
         for (const name of [layout.executable, 'RhinePlaybackService.exe']) {
             const binary = fs.readFileSync(path.join(app, name));
             assert(binary.includes('apple.web', 0, 'utf16le'), name + ' missing Apple Music provider');
+            if (values.expect === 'default') {
+                // 直接依赖合并版 ICU 会使 1809 上的所有音源都无法启动。
+                const imports = execFileSync('dumpbin.exe', ['/nologo', '/dependents', path.join(app, name)], {
+                    encoding: 'utf8',
+                });
+                assert.doesNotMatch(imports, /^\s*icu\.dll\s*$/im, name + ' requires Windows 10 1903');
+            }
         }
     }
     for (const file of [
