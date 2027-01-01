@@ -179,7 +179,9 @@ Item {
             verify(importLoader.visible);
             verify(importLoader.opacity < 1);
             verify(importSlide.x > 0);
-            tryCompare(importLoader, "opacity", 1, 1000);
+            // 透明度可能先进入浮点比较容差，等并行动画结束再检查两个终值。
+            tryCompare(importEnter, "running", false, 1000);
+            compare(importLoader.opacity, 1);
             compare(importSlide.x, 0);
 
             rhine.state = { playlistImportVisible: false, reduced: false, dark: false, glassCase: false };

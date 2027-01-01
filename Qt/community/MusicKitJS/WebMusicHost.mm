@@ -80,11 +80,12 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
 @property(nonatomic) BOOL opening;
 @property(nonatomic) BOOL login;
 @property(nonatomic) BOOL popupOpened;
+@property(nonatomic) BOOL loggingOut;
 @property(nonatomic) NSInteger running;
 @end
 
-// 管道断开时直接 exit 会丢失刚完成的授权。先释放网页，再等同一网站存储完成查询。
-// 只请求存储类型的记录，不读取、复制或导出 SDK 保存的内容。
+// 管道断开后先释放页面，等持久档案完成存储查询。这个独立宿主无需保存 AppKit 窗口状态，
+// 每帧也已显式 fflush。完成清理即退出，避免 AppKit 在终止通知后阻塞到父进程强杀。
 static void stopHost() {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -95,13 +96,12 @@ static void stopHost() {
         host.window.contentView = nil;
         host.web = nil;
         if (!store.isPersistent) {
-            [NSApp terminate:nil];
-            return;
+            _exit(0);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
           [store fetchDataRecordsOfTypes:[NSSet setWithObject:WKWebsiteDataTypeLocalStorage]
                        completionHandler:^(NSArray<WKWebsiteDataRecord *> *) {
-                         [NSApp terminate:nil];
+                         _exit(0);
                        }];
         });
       });
@@ -223,8 +223,33 @@ static void stopHost() {
     [self.web loadHTMLString:self.html baseURL:[NSURL URLWithString:PageURL]];
 }
 
+// WebKit 的 SQLiteStorageArea 会在 500ms 的事务窗口后异步提交 localStorage。
+// 登录一旦回报，父进程就可能立即结束宿主。先让存储进程处理写入，再跨过提交窗口
+// 查询同一档案。这里只请求存储类型，不读取账号内容。查询本身不是强制刷盘接口。
+- (void)finishPersistentLogin:(NSDictionary *)reply {
+    WKWebsiteDataStore *store = self.web.configuration.websiteDataStore;
+    NSSet *types = [NSSet setWithObject:WKWebsiteDataTypeLocalStorage];
+    void (^complete)(NSArray<WKWebsiteDataRecord *> *) = ^(NSArray<WKWebsiteDataRecord *> *) {
+      --self->_running;
+      self.login = NO;
+      if (self.web && !self.loggingOut) {
+          writeFrame(reply);
+      }
+    };
+    [store fetchDataRecordsOfTypes:types
+                 completionHandler:^(NSArray<WKWebsiteDataRecord *> *) {
+                   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 550 * NSEC_PER_MSEC),
+                                  dispatch_get_main_queue(), ^{
+                                    [store fetchDataRecordsOfTypes:types completionHandler:complete];
+                                  });
+                 }];
+}
+
 - (void)execute:(NSDictionary *)command {
     ++_running;
+    if ([command[@"op"] isEqual:@"logout"]) {
+        self.loggingOut = YES;
+    }
     if ([command[@"op"] isEqual:@"loginBegin"]) {
         if (self.login) {
             --_running;
@@ -245,11 +270,6 @@ static void stopHost() {
                     inFrame:nil
              inContentWorld:WKContentWorld.pageWorld
           completionHandler:^(id value, NSError *error) {
-            --self->_running;
-            if ([command[@"op"] isEqual:@"loginBegin"]) {
-                self.login = NO;
-                [self.popup close];
-            }
             NSMutableDictionary *reply = [@{@"v" : @1, @"id" : command[@"id"]} mutableCopy];
             if (error || ![value isKindOfClass:NSDictionary.class]) {
                 reply[@"error"] = @"HOST";
@@ -268,6 +288,20 @@ static void stopHost() {
             } else {
                 reply[@"value"] = value[@"value"] ?: NSNull.null;
             }
+            if ([command[@"op"] isEqual:@"loginBegin"]) {
+                // 授权调用已结束。保存期间不再接受弹窗，也不把宿主主动关闭当作用户取消。
+                self.popupOpened = YES;
+                NSWindow *popup = self.popup;
+                self.popup = nil;
+                [popup close];
+                if ([reply[@"value"][@"authorized"] isEqual:@YES] &&
+                    self.web.configuration.websiteDataStore.isPersistent) {
+                    [self finishPersistentLogin:reply];
+                    return;
+                }
+                self.login = NO;
+            }
+            --self->_running;
             if ([command[@"op"] isEqual:@"logout"]) {
                 WKWebsiteDataStore *store = self.web.configuration.websiteDataStore;
                 [store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
@@ -421,7 +455,7 @@ static void stopHost() {
 - (void)windowWillClose:(NSNotification *)note {
     if (note.object == self.popup) {
         self.popup = nil;
-        if (self.login) {
+        if (self.login && !self.loggingOut) {
             [self.web evaluateJavaScript:@"window.rhineMusic.popupClosed()" completionHandler:nil];
         }
     }

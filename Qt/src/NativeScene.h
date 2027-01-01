@@ -348,6 +348,7 @@ class NativeScene {
     double m_idleGain = 0;
     double m_pulseGain = 1;
     double m_clearance = 0;
+    bool m_rackHidden = false;
     bool m_canInspect = false;
     bool m_looping = false;
     bool m_profileFrames = false;

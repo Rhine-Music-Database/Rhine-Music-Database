@@ -2236,6 +2236,10 @@ class Renderer {
         for (auto v : f["draws"].toArray()) {
             auto d = v.toObject();
             const auto name = d["name"].toString();
+            // 除实例批次外，归位中的卡片也可能单独产出架体网格。
+            if ((name == "Glass_Rack" || name == "Glass_RackGlass") && f.value("rackHidden").toBool()) {
+                continue;
+            }
             // #148：近正方形歌曲页顶部已无唱片区，按装配归属隐藏整个实体组，而不是只挑部分材质名。
             if (hideRecordForShortSongPage(f)) {
                 const auto scope = d.value("rhineSceneScope").toString();

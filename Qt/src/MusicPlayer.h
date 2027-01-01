@@ -170,6 +170,8 @@ class MusicPlayer : public QObject {
     void prepareWebMusic(const QJsonObject &track, quint64 generation, bool reload);
 #endif
     QString effectivePlaybackQuality() const;
+    void loadOnlineSource(const QJsonObject &track, const QJsonObject &audio, bool reload,
+                          AudioPlayer::CacheOptions options, bool fallbackPreview = false);
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false,
                               std::optional<qint64> ended = std::nullopt);
     void applyMediaState(const QJsonObject &update);

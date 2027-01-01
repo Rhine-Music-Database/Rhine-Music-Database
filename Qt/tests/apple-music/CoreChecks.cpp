@@ -69,6 +69,8 @@ bool lyrics() {
     CHECK(lrc("[00:00]甲", "lrclib", QString(250001, 'a')).isEmpty());
     CHECK(lrc("[00:00]甲", "lrclib", QString(250000, 'a'))["timing"] == "line");
     CHECK(lrc("", "lrclib", "  单行  ")["timing"] == "none");
+    const auto plain = lrc("", "lrclib", "繁體歌詞");
+    CHECK(plain["lines"].isArray() && plain["lines"].toArray().isEmpty() && plain["plainText"] == "繁體歌詞");
     CHECK(lrc(QStringLiteral("[00:01]一\n").repeated(5001), "netease").isEmpty());
     CHECK(lrc("[24:00:00]太晚\n[nan:01]无效\n[00:-1]回退", "lrclib").isEmpty());
     const auto xml = QByteArrayLiteral(R"(<tt><head><amll:meta key="appleMusicId" value="9"/>
@@ -81,6 +83,13 @@ bool lyrics() {
     CHECK(rows.at(0).toObject()["translation"] == "头部" && rows.at(1).toObject()["translation"] == "译文");
     const auto words = rows.at(0).toObject()["words"].toArray();
     CHECK(words[0].toObject()["text"] == "A " && words[1].toObject()["endMs"] == 3000);
+    // 与歌词字形转换用例对应，计时片段之外的标点仅保留在整行中。
+    const auto punctuated = ttml("<tt><body><p begin='1'><span begin='1' end='2'>头</span>"
+                                 "<span begin='2' end='3'>发</span>！</p></body></tt>", "123");
+    const auto row = punctuated["lines"].toArray().at(0).toObject();
+    const auto timed = row["words"].toArray();
+    CHECK(row["text"] == "头发！" && timed.size() == 2);
+    CHECK(timed[0].toObject()["text"] == "头" && timed[1].toObject()["text"] == "发");
     CHECK(ttml(xml, "8").isEmpty());
     CHECK(ttml("<!DOCTYPE tt><tt><p begin='1'>x</p></tt>", "9").isEmpty());
     CHECK(ttml("<tt><p begin='0'>x</p><p>" + QByteArray("<i>").repeated(49) +

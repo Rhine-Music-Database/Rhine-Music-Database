@@ -112,7 +112,7 @@ const binary = windows ? 'RhineMusicWebHost.exe' : 'Contents/MacOS/RhineMusicWeb
 const resources = windows ? 'MusicKitJS' : 'Contents/Resources';
 const info = 'Contents/Info.plist';
 
-async function request(profile, op, delayExit = false, eofOnly = false) {
+async function request(profile, op, exitMode = 'normal', eofOnly = false) {
     const env = windows
         ? { ...process.env, QT_QPA_PLATFORM: 'windows', TEMP: root, TMP: root }
         : { HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root };
@@ -197,9 +197,9 @@ async function request(profile, op, delayExit = false, eofOnly = false) {
         const frame = await lines.next();
         clearTimeout(logoutTimer);
         // 收到授权结果立即模拟换源或退出，不能用等待掩盖未完成的存储写入。
-        if (delayExit && windows) {
+        if (exitMode === 'kill') {
             assert.ok(child.kill('SIGKILL'));
-        } else if (delayExit) {
+        } else if (exitMode === 'timeout') {
             // 仅挂起本次启动的隔离宿主，模拟 WebKit 退出超过父进程等待时间。兜底恢复以免残留。
             assert.ok(child.kill('SIGSTOP'));
             setTimeout(() => child.kill('SIGCONT'), 900).unref();
@@ -239,8 +239,8 @@ async function request(profile, op, delayExit = false, eofOnly = false) {
         });
         if (failure) {
             console.error(timing);
-        } else if (delayExit) {
-            assert.equal(signal, 'SIGKILL', '测试必须覆盖正式播放服务的退出超时');
+        } else if (exitMode !== 'normal') {
+            assert.equal(signal, 'SIGKILL', timing);
         } else {
             assert.equal(code, 0, timing);
             assert.ifError(pipeError);
@@ -297,14 +297,19 @@ async function verify() {
     if (!windows) {
         execFileSync('/usr/bin/codesign', ['-f', '-s', '-', app], { stdio: 'pipe' });
     }
+    const forcedExit = windows ? 'kill' : 'timeout';
     const rounds = windows ? 2 : 10;
     for (let round = 1; round <= rounds; ++round) {
         const profile = randomUUID();
-        assert.equal((await request(profile, 'loginBegin', round === 1)).value?.authorized, true);
+        // 首轮保留父进程的 300ms 退出上限。另测成功回报后立即强杀，不给 WebKit 退出清理机会。
+        const exit = round === 1 ? forcedExit : round % 2 === 1 ? 'kill' : 'normal';
+        const login = await request(profile, 'loginBegin', exit);
+        assert.equal(login.value?.authorized, true, '授权失败，轮次 ' + round + '，' + login.error);
+        const restored = await request(profile, 'account');
         assert.equal(
-            (await request(profile, 'account')).value?.authorized,
+            restored.value?.authorized,
             true,
-            '重启后未恢复授权，轮次 ' + round,
+            '重启后未恢复授权，轮次 ' + round + '，' + restored.error,
         );
         if (windows) {
             assert(existsSync(join(profiles, profile)));
@@ -318,9 +323,9 @@ async function verify() {
             assert.equal((await request(profile, 'account')).error, 'SESSION');
         }
         if (round === 1) {
-            assert.equal((await request(profile, 'account', true)).value?.authorized, true);
+            assert.equal((await request(profile, 'account', forcedExit)).value?.authorized, true);
             assert.equal((await request(profile, 'account')).value?.authorized, true);
-            assert.equal((await request(randomUUID(), 'account', false, true)).error, 'SESSION');
+            assert.equal((await request(randomUUID(), 'account', 'normal', true)).error, 'SESSION');
             assert.equal((await request(profile, 'logout')).value, true);
             assert.equal((await request(profile, 'account')).error, 'SESSION');
         }

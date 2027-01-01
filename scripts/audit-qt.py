@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 
+from audit_licenses import audit_opencc
 from audit_render import audit_render
 
 app = pathlib.Path(sys.argv[1]).resolve()
@@ -26,6 +27,7 @@ else:
     resources = app / "resources"
     executable = app / "RHINE MUSIC DATABASE.exe"
 assert executable.is_file()
+audit_opencc(resources)
 audit_render(executable.read_bytes(), "macOS" if mac else "Linux" if linux else "Windows")
 if mac:
     service_app = app / "Contents/Helpers/RhinePlaybackService.app"
