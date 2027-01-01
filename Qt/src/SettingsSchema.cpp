@@ -10,7 +10,6 @@
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
 #include "PlatformFeatures.h"
-#include "ProviderRegistry.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -133,11 +132,6 @@ QVector<SettingChoice> appendReplaceChoices() {
     return {{"replace", QStringLiteral("替换为所在列表")}, {"append", QStringLiteral("仅添加当前单曲")}};
 }
 
-QVector<SettingChoice> alternativeChoices() {
-    return {{Off, QStringLiteral("关闭（使用平台默认音质）")},
-            {On, QStringLiteral("开启（音质由来源决定）")}};
-}
-
 QVector<SettingChoice> fsrChoices() {
     return {{"native", QStringLiteral("原生 AA")},
             {"quality", QStringLiteral("高质量")},
@@ -202,11 +196,6 @@ bool debugModeEnabled(const SettingsContext &context) {
 
 bool qualityVisible(const SettingsContext &context) {
     return context.music && !context.music->isLocal();
-}
-
-bool alternativeVisible(const SettingsContext &context) {
-    return context.music && !context.music->isLocal() &&
-           ProviderRegistry::instance().capability(context.music->provider, "alternativeSource", false);
 }
 
 bool officialVisible(const SettingsContext &context) {
@@ -901,19 +890,6 @@ const QVector<SettingDescriptor> &descriptors() {
                  .defaultValue = On,
                  .choices = onOffChoices()});
         }
-        add({.id = "alternative",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Player,
-                         .action = "alternative",
-                         .actionPrefix = "setting:alternative:"},
-             .storage = StorageType::PlayerAlternative,
-             .order = 150,
-             .titleEn = "ALTERNATE SOURCE",
-             .titleZh = "替代音源",
-             .defaultValue = Off,
-             .choices = alternativeChoices(),
-             .visible = alternativeVisible});
 #if RHINE_DSP
         if (playback.dsp) {
             int dspOrder = 160;
@@ -1717,7 +1693,6 @@ QString normalize(const SettingDescriptor &descriptor, const SettingsContext &co
         }
         return hasChoice(fallback) ? fallback : firstChoice;
     }
-    case StorageType::PlayerAlternative:
     case StorageType::ExternalBool:
     case StorageType::HudCachedBool:
     case StorageType::Capability:
@@ -1817,8 +1792,6 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
         if (context.music) {
             if (descriptor.storage == StorageType::PlayerQuality) {
                 value.raw = context.music->player.quality;
-            } else if (descriptor.storage == StorageType::PlayerAlternative) {
-                value.raw = context.music->player.alternative ? On : Off;
             }
         }
         break;

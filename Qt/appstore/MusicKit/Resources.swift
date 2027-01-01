@@ -5,14 +5,25 @@ typealias Object = [String: Any]
 struct QueueTrack: Codable, Equatable {
     let id: String
     let libraryId: String?
+    var current: Bool?
+    var row: Int?
 
     // 每次换曲只补足接下来的三首，避免连续向还未落定的系统队尾追加。
     static let lookahead = 3
 
     // Order the desired queue starting at the anchor track. When wrap is enabled,
     // tracks preceding the anchor follow the tail so loop-all avoids a full rebuild.
-    static func upcoming(_ tracks: [Self], from anchor: String, wrap: Bool) -> [Self] {
-        guard let index = tracks.firstIndex(where: { $0.id == anchor }) else { return [] }
+    static func upcoming(_ tracks: [Self], from anchor: String, wrap: Bool, currentIndex: Int = 0) -> [Self] {
+        let index: Int
+        if let selected = tracks.firstIndex(where: { $0.current == true }) {
+            // 从实际选中行反推已安装队列的起点。重复的歌曲 ID 不能用作行号。
+            guard tracks.indices.contains(currentIndex), wrap || selected >= currentIndex else { return [] }
+            index = (selected - currentIndex + tracks.count) % tracks.count
+            guard tracks[index].id == anchor else { return [] }
+        } else {
+            guard let first = tracks.firstIndex(where: { $0.id == anchor }) else { return [] }
+            index = first
+        }
         let after = Array(tracks[index...])
         return wrap ? after + Array(tracks[..<index]) : after
     }
@@ -185,6 +196,12 @@ extension Dictionary where Key == String, Value == Any {
 // A library ID is private to the current account. Keep both identities when Apple
 // supplies a catalog counterpart, including on tracks nested in library playlists.
 enum Resources {
+    static func artistAliases(in rows: [Object]) -> [String] {
+        rows.flatMap { row in
+            ["alias", "alia", "transNames"].flatMap { row[$0] as? [String] ?? [] }
+        }
+    }
+
     static let types = ["song": "songs", "artist": "artists", "album": "albums", "playlist": "playlists"]
 
     static func identifier(_ value: String) throws -> String {
@@ -297,9 +314,71 @@ enum Resources {
         return !forRename || item["owned"] as? Bool == true
     }
 
+    // REST 仅用于核对权限和资料库标识。改名必须使用本机资料库返回的对象。
+    static func renamePlaylist<NativePlaylist>(
+        _ row: Object, id: String,
+        lookup: (String) async throws -> NativePlaylist?,
+        edit: (NativePlaylist) async throws -> String
+    ) async throws -> String {
+        guard allowsPlaylistWrite(row, id: id, forRename: true) else {
+            throw MusicFailure.message("此歌单不可编辑。")
+        }
+        let raw = try rawPlaylistID(id)
+        var candidates = [raw]
+        let params = row.object("attributes").object("playParams")
+        if let alternate = try? rawPlaylistID(params.text("id")), alternate != raw {
+            candidates.append(alternate)
+        }
+        for candidate in candidates {
+            try Task.checkCancellation()
+            guard let playlist = try await lookup(candidate) else { continue }
+            try Task.checkCancellation()
+            do {
+                return try await edit(playlist)
+            } catch let error as NSError where
+                error.domain == "MPModelLibrarySDKPlaylistEditChangeRequestOperationErrorDomain" && error.code == -10004 {
+                // 写入结果不确定，不能换一个 ID 再发起编辑。
+                throw MusicFailure.message("Apple Music 未能确认改名，请刷新资料库核对歌单名称后再试。")
+            }
+        }
+        throw MusicFailure.message("本机资料库尚未找到此歌单，请等待 Apple Music 同步后重试。")
+    }
+
     // 曲库、资料库和原生条目可以用不同 ID 表示同一首歌。只接受 Apple 明确关联的 ID。
     static func trackIDs(_ id: String, params: Object = [:], catalog: String = "") -> Set<String> {
         Set([id, params.text("id"), params.text("catalogId"), catalog].filter { !$0.isEmpty })
+    }
+
+    // 只移动原有的原生条目。服务端和设备必须与用户开始拖动时看到的顺序一致。
+    static func reorderIndices(entries: [Set<String>], serverTracks: [Object],
+                               expected: [String], ids: [String]) throws -> [Int] {
+        let count = expected.count
+        guard count > 1, entries.count == count, serverTracks.count == count,
+              ids.count == count, Set(ids).count == count else {
+            throw MusicFailure.message("歌单曲目不完整或重复，请刷新后重试")
+        }
+        var positions = [String: Int]()
+        var seen = Set<String>()
+        for (index, row) in serverTracks.enumerated() {
+            let native = entries[index]
+            let remote = trackIDs(row.text("id"), params: row.object("attributes").object("playParams"),
+                catalog: row.object("relationships").object("catalog").rows.first?.text("id") ?? "")
+            let aliases = native.union(remote)
+            // 初始详情可能未展开 catalog 关系，仍以确切的资料库 ID 匹配该条目。
+            let libraryID = row.text("type") == "library-songs" ? "library-" + row.text("id") : ""
+            guard let song = item(row), song.text("kind") == "song", !expected[index].isEmpty,
+                  song.text("id") == expected[index] || libraryID == expected[index],
+                  !native.isDisjoint(with: remote), seen.isDisjoint(with: aliases),
+                  positions[expected[index]] == nil else {
+                throw MusicFailure.message("歌单顺序不同步或含重复曲目，请刷新后重试")
+            }
+            seen.formUnion(aliases)
+            positions[expected[index]] = index
+        }
+        return try ids.map {
+            guard let index = positions[$0] else { throw MusicFailure.invalid }
+            return index
+        }
     }
 
     static func removalIndex(_ ids: [String?], song: String) throws -> Int {

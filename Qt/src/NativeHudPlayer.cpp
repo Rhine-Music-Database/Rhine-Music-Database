@@ -40,6 +40,10 @@ void NativeHud::playerBar(double width) {
     }
     state.positionMs = player.state["position"].toDouble();
     state.durationMs = player.state["duration"].toDouble();
+    // 拖动只改变进度条和时间标签，不向播放服务写入中间位置。
+    if (seekPreview && state.durationMs > 0. && player.state["seekable"].toBool()) {
+        state.positionMs = *seekPreview * state.durationMs;
+    }
     state.volume = player.state["volume"].toDouble();
     state.playing = player.state["playing"].toBool();
     state.loading = player.loading;
@@ -145,6 +149,20 @@ void NativeHud::playerBar(double width) {
     playerVolumeRect = drawing.volume;
 }
 
+// 播放页的图标由 HUD 直接绘制，与原生玻璃面板共用一次按下和取消事件。
+bool NativeHud::setSongPress(const QString &action) {
+    if (!m_responsive.compact() || !m_responsive.showsSongPage() || !frame["glassCase"].toBool() ||
+        (action.isEmpty() && m_songPressAction.isEmpty())) {
+        return false;
+    }
+    if (!action.isEmpty() && action != m_songPressAction) {
+        m_songPressAction = action;
+        m_songPressMotion = {};
+    }
+    m_songPressMotion.set(!action.isEmpty(), lastTime, reduced, .09, .16);
+    return true;
+}
+
 bool NativeHud::setGlassSeekExpanded(bool expanded) {
     const bool hasSeek = playerSeekRect.has_value() ||
                          (m_responsive.compact() && !state().value("seek").isNull());
@@ -168,6 +186,19 @@ double NativeHud::playMorph(double time) const {
     return m_playMorphFrom + (target - m_playMorphFrom) * eased;
 }
 
+// 同一首歌可以出现多次。序号和内嵌列表都优先使用正在播放的那一行。
+int NativeHud::currentQueueIndex() const {
+    const auto &player = m_music->player;
+    if (player.current.isEmpty()) {
+        return -1;
+    }
+    const auto &queue = player.queue;
+    return queue.index() >= 0 &&
+                   PlaybackQueue::identity(queue.current()) == PlaybackQueue::identity(player.current)
+               ? queue.index()
+               : queue.indexOf(player.current);
+}
+
 /** 队列面板 */
 void NativeHud::playerPanel(double x, double y, double width) {
     const auto &player = m_music->player;
@@ -186,7 +217,7 @@ void NativeHud::playerPanel(double x, double y, double width) {
     model.cover = player.coverImage;
     model.mode = player.mode;
     model.status = player.status;
-    model.currentIndex = player.queue.indexOf(player.current);
+    model.currentIndex = currentQueueIndex();
     model.offset = queueOffset;
     model.rowShift = queueShift;
     model.playing = player.state["playing"].toBool();

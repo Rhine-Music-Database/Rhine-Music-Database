@@ -2,6 +2,341 @@ import Foundation
 
 @main
 struct MusicKitChecks {
+    static func checkRecordingMatch() async throws {
+        func track(_ title: String, _ artist: String = "Group", _ album: String = "Archive") -> Object {
+            ["provider": "apple", "kind": "song", "title": title, "artist": artist, "album": album, "duration": 180000]
+        }
+        func song(_ name: String, _ artist: String = "Group", _ album: String = "Archive",
+                  delta: Int = 0, id: Int = 1) -> Object {
+            ["id": id, "name": name, "artists": [["name": artist]], "album": ["name": album], "duration": 180000 + delta]
+        }
+        let source = track("晚风")
+        let translated = song("晚风 Evening Wind", delta: 1)
+        precondition(NeteaseSong.sameRecording(source, candidate: translated))
+        precondition(NeteaseSong.sameRecording(track("晚风 Evening Wind"), candidate: song("Evening Wind")))
+        precondition(NeteaseSong.sameRecording(source, candidate: song("Evening Wind（晚风）", delta: 100)))
+        precondition(NeteaseSong.sameRecording(source, candidate: song("晚风 Evening Wind (The Garden)")))
+        precondition(NeteaseSong.sameRecording(track("晚风 (其二)"), candidate: song("晚风（其二） Evening Wind II")))
+        precondition(NeteaseSong.sameRecording(track("⼥神 (游戏《星空》周年同人曲)"), candidate: song("女神 Goddess")))
+        precondition(NeteaseSong.sameRecording(track("晨曦【手游《星空》印象曲】"), candidate: song("晨曦")))
+        precondition(NeteaseSong.sameRecording(track("Dawn (黎明《星空》主题曲)"), candidate: song("Dawn（黎明）（《星空》主题曲）")))
+        precondition(NeteaseSong.sameRecording(track("Flight, Pt. 2"), candidate: song("Flight Part.2")))
+        for wrong in [song("晚风 Evening Wind", delta: 101), song("晚风 Evening Wind", "Else"),
+                      song("晚风（其二） Evening Wind II"), song("晚风 Part 2"), song("晚风 Evening Wind (Live)"),
+                      song("晚风（伴奏）"), song("晚风 Evening Wind", delta: -180000)] {
+            precondition(!NeteaseSong.sameRecording(source, candidate: wrong))
+        }
+        precondition(!NeteaseSong.sameRecording(track("晚风 West"), candidate: translated))
+        precondition(!NeteaseSong.sameRecording(track("晚风 (中文版)"), candidate: translated))
+        precondition(!NeteaseSong.sameRecording(track("Feels", "Singer", "FEELS"),
+                                                candidate: song("Feels", "其他歌手", "Feels", delta: 1502)))
+        precondition(!NeteaseSong.sameRecording(track("Homecoming", "Singer & Producer"),
+                                                candidate: song("Homecoming", "无关歌手")))
+        precondition(!NeteaseSong.sameRecording(track("Homecoming", "Singer & 乐团"),
+                                                candidate: song("Homecoming", "Alice & Bob")))
+        precondition(NeteaseSong.sameRecording(track("Homecoming", "Role (CV: Singer)"),
+                                               candidate: song("Homecoming", "歌手", delta: 60)))
+        precondition(!NeteaseSong.sameRecording(track("Homecoming", "Singer"),
+                                                candidate: song("Homecoming", "歌手", delta: 2001)))
+        precondition(!NeteaseSong.sameRecording(track("Rain (feat. A)"), candidate: song("Rain (feat. B)")))
+        precondition(!NeteaseSong.sameRecording(track("Rain (feat. Guest)", "First"),
+                                                candidate: song("Rain (feat. Guest)", "Second")))
+        var billedGuest = track("Rain (feat. Guest)", "First & Guest")
+        billedGuest["artists"] = [["name": "First"], ["name": "Guest"]]
+        var unrelated = song("Rain", "Second", "Other")
+        unrelated["artists"] = [["name": "Second"], ["name": "Guest"]]
+        precondition(!NeteaseSong.sameRecording(billedGuest, candidate: unrelated))
+        unrelated["artists"] = [["name": "First"], ["name": "Guest"]]
+        precondition(NeteaseSong.sameRecording(billedGuest, candidate: unrelated))
+        for suffix in [" Live at Shanghai", " (Piano Solo)", " Another Remix by DJ", " (Piano)", " Acoustic Session"] {
+            var variant = song("晚风" + suffix)
+            precondition(!NeteaseSong.sameRecording(source, candidate: variant), suffix)
+            variant["alias"] = ["晚风"]
+            precondition(!NeteaseSong.sameRecording(source, candidate: variant), suffix)
+            precondition(!NeteaseSong.sameRecording(track("晚风" + suffix), candidate: song("晚风")), suffix)
+        }
+        precondition(!NeteaseSong.sameRecording(track("City (Clean)"), candidate: song("City (Explicit)")))
+        precondition(!NeteaseSong.sameRecording(track("City"), candidate: song("City [Clean]")))
+        precondition(NeteaseSong.sameRecording(track("City (Clean)"), candidate: song("City [Clean]")))
+        precondition(NeteaseSong.sameRecording(track("Live Forever"), candidate: song("Live Forever")))
+        precondition(!NeteaseSong.sameRecording(track("Rain (feat. A)", "Group & Producer"),
+                                                candidate: song("Rain", "Group & Other")))
+        precondition(NeteaseSong.sameRecording(track("Song", "角色（CV：小夏）"), candidate: song("Song", "小夏")))
+        precondition(NeteaseSong.sameRecording(track("Song", "Role (Vo.Summer)"), candidate: song("Song", "Summer")))
+        precondition(NeteaseSong.sameRecording(track("Song", "Mitsukiyo"), candidate: song("Song", "ミツキヨ")))
+        var alias = song("Song")
+        alias["artists"] = [["name": "小夏", "alia": ["Summer"]]]
+        precondition(NeteaseSong.sameRecording(track("Song", "Summer", "Other"), candidate: alias))
+
+        func selected(_ rows: [Object]) async throws -> String {
+            var result = ""
+            let api = NeteaseSong { request in
+                let url = request.url!
+                if url.path == "/api/search/get/web" {
+                    return try JSONSerialization.data(withJSONObject: ["result": ["songs": rows]])
+                }
+                precondition(url.path == "/api/song/play/about/block/page")
+                result = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+                    .first { $0.name == "songId" }!.value!
+                return Data(#"{"data":{"blocks":[]}}"#.utf8)
+            }
+            _ = try await api.wiki(source)
+            return result
+        }
+        let ambiguous = try await selected([translated, song("晚风 Other Wind", id: 2)])
+        precondition(ambiguous.isEmpty)
+        let direct = try await selected([translated, song("晚风", delta: 20, id: 2)])
+        precondition(direct == "2")
+        let close = try await selected([song("晚风", delta: 3600), song("晚风", "Group", "Other", delta: 1, id: 3)])
+        precondition(close == "3")
+        var exact = song("晚风", id: 77)
+        exact["artists"] = [["name": "Group", "alias": ["别名"]] as Object]
+        let preferred = try await selected([song("晚风", "Group", "Other", delta: 3900, id: 78), exact])
+        precondition(preferred == "77")
+        print("NetEase bilingual titles, artist credits, ambiguity and ranking checks passed")
+    }
+
+    static func checkNeteaseLifecycle() async throws {
+        let track: Object = ["provider": "apple", "kind": "song", "title": "Rain",
+                             "artist": "Group", "album": "Archive", "duration": 180000]
+        // Cancel the outer caller while the first query is in flight. This also catches
+        // unstructured tasks that outlive their last subscriber and issue the next query.
+        for reset in [false, true] {
+            let (events, signal) = AsyncStream<String>.makeStream()
+            var iterator = events.makeAsyncIterator()
+            let client = NeteaseSong { _ in
+                signal.yield("started")
+                defer { signal.yield(Task.isCancelled ? "cancelled" : "finished") }
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                return Data(#"{"result":{"songCount":0}}"#.utf8)
+            }
+            let caller = Task { try await LyricSources.load(track, source: "netease", netease: client) }
+            let first = await iterator.next()
+            precondition(first == "started")
+            if reset { await client.clearMatches() } else { caller.cancel() }
+            do {
+                _ = try await caller.value
+                preconditionFailure("Cancelled search returned normally")
+            } catch is CancellationError { }
+            let next = await iterator.next()
+            precondition(next == "cancelled")
+            signal.finish()
+        }
+
+        // A cancelled lyric subscriber must not cancel an overview still using the same query.
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (release, resume) = AsyncStream<Void>.makeStream()
+        var start = started.makeAsyncIterator()
+        var lookups = 0
+        let shared = NeteaseSong { request in
+            if request.url?.path == "/api/search/get/web" {
+                lookups += 1
+                signal.yield()
+                for await _ in release { break }
+                return Data(#"{"result":{"songs":[{"id":7,"name":"Rain","artists":[{"name":"Group"}],"duration":180000}]}}"#.utf8)
+            }
+            precondition(request.url?.path == "/api/song/play/about/block/page")
+            return Data(#"{"data":{"blocks":[]}}"#.utf8)
+        }
+        let overview = Task { try await shared.wiki(track) }
+        _ = await start.next()
+        let subscriber = Task { try await shared.lyrics(track) }
+        await Task.yield()
+        subscriber.cancel()
+        resume.finish()
+        do {
+            _ = try await subscriber.value
+            preconditionFailure("Cancelled subscriber returned normally")
+        } catch is CancellationError { }
+        _ = try await overview.value
+        signal.finish()
+        precondition(lookups == 1)
+
+        var searches = 0
+        let retry = NeteaseSong { request in
+            let url = request.url!
+            if url.path == "/api/search/get/web" {
+                searches += 1
+                if searches == 1 { throw URLError(.timedOut) }
+                let song: Object = ["id": searches + 75, "name": "Rain", "artists": [["name": "Group"]], "duration": 180000]
+                return try JSONSerialization.data(withJSONObject: ["result": ["songs": [song]]])
+            }
+            precondition(url.path == "/api/song/lyric")
+            if url.query!.contains("id=77") { return Data(#"{"uncollected":true}"#.utf8) }
+            return Data(#"{"lrc":{"lyric":"[00:00.11]test"}}"#.utf8)
+        }
+        let empty = try await retry.lyrics(track)
+        precondition(empty == nil && searches == 2)
+        let recovered = try await retry.lyrics(track)
+        let cached = try await retry.lyrics(track)
+        precondition(recovered?.text("sourceTrackId") == "78" && cached?.text("sourceTrackId") == "78" && searches == 3)
+        let refreshed = try await LyricSources.load(track, source: "netease", netease: retry, refresh: true)
+        precondition(refreshed.text("sourceTrackId") == "79" && searches == 4)
+        await retry.clearMatches()
+        let cleared = try await retry.lyrics(track)
+        precondition(cleared?.text("sourceTrackId") == "80" && searches == 5)
+
+        for code in [405, 406, 429] {
+            var time: TimeInterval = 100
+            var attempts = 0
+            let limited = NeteaseSong(now: { time }) { _ in
+                attempts += 1
+                if attempts == 1 { return try JSONSerialization.data(withJSONObject: ["code": code]) }
+                return Data(#"{"result":{"songCount":0}}"#.utf8)
+            }
+            do {
+                _ = try await LyricSources.load(track, source: "netease", netease: limited)
+                preconditionFailure("Rate limit not propagated")
+            } catch is NeteaseSong.RateLimit { }
+            var other = track
+            other["title"] = "Other"
+            await limited.clearMatches()
+            time += 59
+            do {
+                _ = try await limited.wiki(other)
+                preconditionFailure("Cooldown missing on another song")
+            } catch is NeteaseSong.RateLimit { }
+            do {
+                _ = try await limited.comments([track, "", "hot", 0, ""], replies: false)
+                preconditionFailure("Cooldown missing on comments")
+            } catch is NeteaseSong.RateLimit { }
+            precondition(attempts == 1)
+            time += 2
+            _ = try await limited.wiki(other)
+            precondition(attempts > 1)
+        }
+        print("NetEase cancellation, cache invalidation, retry and cooldown checks passed")
+    }
+
+    static func checkNeteaseSong() async throws {
+        let track: Object = ["provider": "apple", "kind": "song", "id": "library-i.private", "catalogId": "123",
+                             "title": "飛鳥 (feat. 阿夏)", "artist": "北风", "artists": [["id": "private"]],
+                             "album": "Archive", "duration": 220000]
+        let song: Object = ["id": "77", "name": "飞鸟", "ar": [["name": "北风"]], "dt": 220100,
+                            "al": ["name": "Archive"]]
+        precondition(NeteaseSong.sameRecording(track, candidate: song))
+        var source = track
+        var candidate = song
+        source["title"] = "Moon (From \"Film\")"
+        candidate["name"] = "Moon"
+        precondition(NeteaseSong.sameRecording(source, candidate: candidate))
+        source["title"] = "光年之外 (電影《太空旅客》中文主題曲)"
+        candidate["name"] = "光年之外"
+        precondition(NeteaseSong.sameRecording(source, candidate: candidate))
+        source["title"] = "Star"
+        candidate["name"] = "星星"
+        candidate["alias"] = ["Star"]
+        precondition(NeteaseSong.sameRecording(source, candidate: candidate))
+        candidate["name"] = "Star"
+        candidate["ar"] = [["name": "另一位"]]
+        precondition(!NeteaseSong.sameRecording(source, candidate: candidate))
+        candidate["ar"] = song["ar"]
+        for suffix in [" (Live)", " (Instrumental)", " (翻唱)", " (粤语)", " (Remix)", " (Sped Up)"] {
+            candidate["name"] = "Star" + suffix
+            precondition(!NeteaseSong.sameRecording(source, candidate: candidate))
+        }
+        candidate["name"] = "Star"
+        candidate["al"] = ["name": "Live at the Hall"]
+        precondition(!NeteaseSong.sameRecording(source, candidate: candidate))
+
+        var searches = 0
+        var pages = 0
+        let api = NeteaseSong { request in
+            let url = request.url!
+            precondition(url.host == "music.163.com" && !url.absoluteString.contains("private"))
+            precondition(request.value(forHTTPHeaderField: "Lrclib-App-Id") == nil)
+            let query = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!
+                .queryItems!.map { ($0.name, $0.value ?? "") })
+            switch url.path {
+            case "/api/search/get/web":
+                searches += 1
+                if searches == 1 { throw URLError(.timedOut) }
+                precondition(query["s"] == "飞鸟 北风")
+                return try JSONSerialization.data(withJSONObject: ["result": ["songs": [song, song]]])
+            case "/api/song/play/about/block/page":
+                precondition(query["songId"] == "77")
+                return Data(#"{"code":200,"data":{"blocks":[{"code":"SONG_PLAY_ABOUT_SONG_BASIC","creatives":[{"creativeType":"songTag","uiElement":{"mainTitle":{"title":"曲风"}},"resources":[{"uiElement":{"mainTitle":{"title":"流行"}}}]},{"creativeType":"bpm","uiElement":{"mainTitle":{"title":"BPM"},"textLinks":[{"text":"120"}]}}]}]}}"#.utf8)
+            case "/api/v2/resource/comments":
+                precondition(query["threadId"] == "R_SO_4_77")
+                pages += 1
+                if pages == 1 {
+                    precondition(query["sortType"] == "2" && query["cursor"] == "normalHot#0")
+                } else {
+                    precondition(query["sortType"] == "3" && query["cursor"] == "next#2" && query["pageNo"] == "2")
+                }
+                return Data(#"{"code":200,"data":{"totalCount":30,"hasMore":true,"cursor":"next#2","comments":[{"commentId":9007199254740993,"user":{"nickname":"R"},"content":"test","replyCount":2},{"commentId":4,"content":" ","contentStickerExt":{}},{"commentId":5,"contentStickerExt":[]}]}}"#.utf8)
+            case "/api/resource/comment/floor/get":
+                precondition(query["threadId"] == "R_SO_4_77" && query["parentCommentId"] == "9007199254740993")
+                return Data(#"{"data":{"comments":[{"commentId":2,"content":"reply"}],"hasMore":true,"time":1234}}"#.utf8)
+            case "/api/song/lyric":
+                precondition(query["id"] == "77")
+                return Data(#"{"lrc":{"lyric":"[00:00.50]test"}}"#.utf8)
+            default: preconditionFailure("Unexpected URL \(url)")
+            }
+        }
+        async let overview = api.wiki(track)
+        async let preview = api.comments([track, "private", "hot", 0, ""], replies: false)
+        let (wiki, hot) = try await (overview, preview)
+        precondition(wiki == "曲风：流行\nBPM：120\n来源：网易云音乐百科")
+        let first = (hot["comments"] as! [Object])[0]
+        precondition((hot["comments"] as! [Object]).map { $0.text("content") } == ["test", "图片评论", "图片评论"])
+        precondition(first.text("id") == "9007199254740993" && first.text("nickname") == "R")
+        precondition(hot["hasMore"] as? Bool == true && hot["totalCount"] as? Int == 30)
+        let end = try await api.comments([track, "private", "new", 1, hot.text("cursor")], replies: false)
+        precondition(end["hasMore"] as? Bool == false)
+        let floor = try await api.comments([track, "private", first.text("id"), "-1", 20], replies: true)
+        precondition(floor.text("time") == "1234" && floor["hasMore"] as? Bool == true)
+        let doc = try await LyricSources.load(track, source: "netease", netease: api) { _ in
+            preconditionFailure("Explicit NetEase selection must skip AMLL and LRCLIB")
+        }
+        precondition(doc.text("sourceTrackId") == "77" && searches == 2 && pages == 2)
+        var tried = [String]()
+        let alternate = try await LyricSources.load(track, source: "netease") { request in
+            let url = request.url!
+            if url.path == "/api/search/get/web" {
+                var other = song
+                other["id"] = 78
+                let rows = tried.isEmpty ? [song] : [song, other]
+                return try JSONSerialization.data(withJSONObject: ["result": ["songs": rows]])
+            }
+            let id = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "id" }!.value!
+            tried.append(id)
+            if id == "77" { return Data(#"{"uncollected":true}"#.utf8) }
+            return Data(#"{"lrc":{"lyric":"[00:01.00]test"}}"#.utf8)
+        }
+        precondition(alternate.text("sourceTrackId") == "78" && tried == ["77", "78"])
+        for choice in ["amll", "lrclib"] {
+            var count = 0
+            let empty = try await LyricSources.load(track, source: choice) { request in
+                count += 1
+                let host = request.url!.host
+                precondition(choice == "lrclib" ? host == "lrclib.net" : host != "lrclib.net" && host != "music.163.com")
+                return nil
+            }
+            precondition(empty.isEmpty && count == (choice == "amll" ? 4 : 1))
+        }
+        let missing = NeteaseSong { request in
+            precondition(request.url?.path == "/api/search/get/web")
+            return Data(#"{"code":200,"result":{"songCount":0}}"#.utf8)
+        }
+        let noComments = try await missing.comments([track, "private", "hot", 0, ""], replies: false)
+        precondition((noComments["comments"] as? [Object])?.isEmpty == true)
+        let unavailable = NeteaseSong { _ in Data(#"{"code":503}"#.utf8) }
+        do {
+            _ = try await unavailable.wiki(track)
+            preconditionFailure("A service failure must not be cached as an empty wiki")
+        } catch MusicFailure.message { }
+        var attempts = 0
+        do {
+            _ = try await LyricSources.load(track, source: "netease") { _ in
+                attempts += 1
+                throw CancellationError()
+            }
+            preconditionFailure("Cancelled searches should not retry")
+        } catch is CancellationError { precondition(attempts == 1) }
+        print("NetEase matching, wiki, comment pagination, replies and manual source checks passed")
+    }
+
     static func checkLyrics() async throws {
         let track: Object = ["provider": "apple", "kind": "song", "id": "library-i.private",
                              "catalogId": "123", "title": "Example + Song", "artist": "Example Band",
@@ -107,7 +442,7 @@ struct MusicKitChecks {
         precondition(calls[1].value(forHTTPHeaderField: "Lrclib-App-Id") == nil)
         precondition(calls[1].value(forHTTPHeaderField: "Referer") == "https://music.163.com/")
 
-        // AMLL 与 LRCLIB 均未命中时，按本地/塞壬同款严格匹配回退网易云歌词源并解析翻译。
+        // AMLL 与 LRCLIB 均未命中时，按录音匹配回退网易云歌词源并解析翻译。
         let neteaseTrack: Object = [
             "provider": "apple", "kind": "song", "id": "library-i.ne",
             "catalogId": "", "title": "Starlight", "artist": "Rhine Band",
@@ -125,9 +460,9 @@ struct MusicKitChecks {
             "id": 1003, "name": "Starlight", "duration": 181500,
             "artists": [["name": "Rhine Band"]], "album": ["name": "Archive"]
         ]
-        precondition(!LyricSources.sameRecording(neteaseTrack, candidate: wrongVersion))
-        precondition(!LyricSources.sameRecording(neteaseTrack, candidate: wrongDuration))
-        precondition(LyricSources.sameRecording(neteaseTrack, candidate: matchedSong))
+        precondition(!NeteaseSong.sameRecording(neteaseTrack, candidate: wrongVersion))
+        precondition(!NeteaseSong.sameRecording(neteaseTrack, candidate: wrongDuration))
+        precondition(NeteaseSong.sameRecording(neteaseTrack, candidate: matchedSong))
         calls = []
         let neteaseDoc = try await LyricSources.load(neteaseTrack) { request in
             calls.append(request)
@@ -173,9 +508,9 @@ struct MusicKitChecks {
             "catalogId": "", "title": "铁花飞", "artist": "Monster Siren Records",
             "duration": 242613, "album": "铁花飞"
         ]
-        precondition(!LyricSources.sameRecording(tieHuaMixedArtist, candidate: tieHuaCover))
-        precondition(LyricSources.sameRecording(tieHuaMixedArtist, candidate: tieHuaSong))
-        precondition(LyricSources.sameRecording(tieHuaCrossLang, candidate: tieHuaSong))
+        precondition(!NeteaseSong.sameRecording(tieHuaMixedArtist, candidate: tieHuaCover))
+        precondition(NeteaseSong.sameRecording(tieHuaMixedArtist, candidate: tieHuaSong))
+        precondition(NeteaseSong.sameRecording(tieHuaCrossLang, candidate: tieHuaSong))
         for trackCase in [tieHuaMixedArtist, tieHuaCrossLang] {
             let doc = try await LyricSources.load(trackCase) { request in
                 if request.url?.host == "lrclib.net" {
@@ -227,6 +562,15 @@ struct MusicKitChecks {
                 precondition(scenario == .timeout)
                 continue
             }
+            let genres = try await service.perform("categories", []) as! [[String: String]]
+            precondition(genres.isEmpty == (scenario == .empty))
+            if let genre = genres.first?["id"] {
+                for (tab, kind) in [("charts", "song"), ("albums", "album"), ("playlists", "playlist")] {
+                    let result = try await service.perform("discover", [tab, 0, "genre:" + genre]) as! Object
+                    let items = result["items"] as! [Object]
+                    precondition(!items.isEmpty && items.allSatisfy { $0.text("kind") == kind })
+                }
+            }
             for id in ["201", "301"] {
                 let detail = try await service.perform("detail", [["id": id]]) as! [Any]
                 precondition(!(detail[1] as! [Object]).isEmpty)
@@ -236,6 +580,7 @@ struct MusicKitChecks {
             precondition(!lyrics.isEmpty && missing.isEmpty)
             let vip = try await service.perform("vip", []) as! Object
             precondition((vip.text("vipLevel") == "none") == (scenario == .unsubscribed))
+            precondition(vip["cloudLibrary"] as? Bool == (scenario != .unsubscribed))
             precondition(vip["canBecomeSubscriber"] as? Bool == (scenario == .unsubscribed))
             do {
                 _ = try await service.perform("playback", [ref, 0.0, false, false])
@@ -261,14 +606,41 @@ struct MusicKitChecks {
         }
         let service = MockMusicKitService(fixture: url)
         _ = try await service.perform("loginBegin", [])
+        // 两个连续的同曲条目要推进一次队列，真正的单曲循环则不推进。
+        let copies = MockMusicKitService(fixture: url, clock: { now })
+        _ = try await copies.perform("loginBegin", [])
+        _ = try await copies.perform("playback", [ref, 0.0, false, false])
+        let repeated = try JSONDecoder().decode([QueueTrack].self,
+            from: Data(#"[{"id":"101","row":0},{"id":"101","current":true,"row":1},{"id":"102","row":2}]"#.utf8))
+        let start = copies.state()["musicKitAdvance"] as! Int
+        copies.setQueue(repeated, mode: "one")
+        for _ in 0..<2 {
+            now += 12001
+            let looped = copies.state()
+            precondition(looped.text("musicKitTrack") == "101" && looped["playing"] as? Bool == true)
+            precondition(looped["musicKitAdvance"] as? Int == start && looped["ended"] as? Int == 0)
+            precondition(looped["musicKitQueueIndex"] as? Int == 1)
+        }
+        copies.setQueue([repeated[0], repeated[0], repeated[2]], mode: "off")
+        now += 12001
+        let second = copies.state()
+        precondition(second.text("musicKitTrack") == "101" && second["musicKitAdvance"] as? Int == start + 1,
+                     "The second copy must advance the queue even though the song ID stayed the same")
+        copies.setQueue(repeated, mode: "off")
+        now += 12001
+        precondition(copies.state().text("musicKitTrack") == "102", "Playback must leave the second copy")
+        precondition(copies.state()["musicKitQueueIndex"] as? Int == 2)
+        copies.control("stop", 0)
         let link = try await service.perform("resolveLink", ["https://music.apple.com/us/album/example/201?i=101"]) as! Object
         precondition(link.text("id") == "101" && link.text("kind") == "song")
         precondition((try? Resources.resolveLink("https://example.org/us/song/101")) == nil)
         let result = try await service.perform("mutate", ["/playlist/create", ["name": "Test"]]) as! Object
+        precondition(result["applied"] as? Bool == true)
         let list = result.object("item")
         precondition(list["owned"] as? Bool == true)
         let id = list.text("id")
-        _ = try await service.perform("mutate", ["/playlist/name/update", ["id": id, "name": "Updated"]])
+        let renamed = try await service.perform("mutate", ["/playlist/name/update", ["id": id, "name": "Updated"]]) as! Object
+        precondition(renamed["applied"] as? Bool == true && renamed.text("name") == "Updated")
         for track in ["101", "102", "101"] {
             _ = try await service.perform("mutate", ["/playlist/tracks", ["pid": id, "op": "add", "tracks": track]])
         }
@@ -336,6 +708,44 @@ struct MusicKitChecks {
         precondition(QueueTrack.upcoming(small, from: "2", wrap: false).map(\.id) == ["2", "3"])
         precondition(QueueTrack.upcoming(small, from: "2", wrap: true).map(\.id) == ["2", "3", "0", "1"])
         precondition(QueueTrack.upcoming(small, from: "missing", wrap: true).isEmpty)
+        let copies = try! JSONDecoder().decode([QueueTrack].self,
+            from: Data(#"[{"id":"A"},{"id":"A","current":true},{"id":"B"}]"#.utf8))
+        precondition(QueueTrack.upcoming(copies, from: "A", wrap: false).map(\.id) == ["A", "B"],
+                     "The current row, not the first matching ID, anchors the MusicKit queue")
+        precondition(QueueTrack.upcoming(copies, from: "A", wrap: true).map(\.id) == ["A", "B", "A"])
+        let installedCopies = QueueTrack.upcoming(copies, from: "A", wrap: false, currentIndex: 1)
+        precondition(QueueTrack.appendableTail(installedCopies, installed: ["A", "A"], currentIndex: 1) ==
+                     [copies[2]])
+        precondition(QueueTrack.upcoming(copies, from: "B", wrap: true, currentIndex: 2).map(\.id) == ["B", "A", "A"])
+        precondition(QueueTrack.upcoming(copies, from: "B", wrap: false, currentIndex: 2).isEmpty)
+        var repeatedPlayback = PlaybackState()
+        let firstA = PlaybackState.Upcoming(entryID: "a1", trackID: "A", duration: 60)
+        let secondA = PlaybackState.Upcoming(entryID: "a2", trackID: "A", duration: 60)
+        repeatedPlayback.install([firstA, secondA], current: firstA.entryID)
+        precondition(repeatedPlayback.advance(to: secondA.entryID)?.trackID == "A")
+        precondition(repeatedPlayback.currentIndex == 1 && repeatedPlayback.advances == 1)
+        precondition(repeatedPlayback.advance(to: secondA.entryID) == nil && repeatedPlayback.advances == 1)
+        _ = repeatedPlayback.replaceUpcoming(current: secondA, entryID: "updated", tail: [])
+        precondition(repeatedPlayback.advances == 1)
+        // 从队列中段起播，跨过 B 后只观察到第二个 A，系统索引与客户端行号不同。
+        let rows = try! JSONDecoder().decode([QueueTrack].self,
+            from: Data(#"[{"id":"A","row":0},{"id":"C","row":1},{"id":"A","current":true,"row":2},{"id":"B","row":3}]"#.utf8))
+        let desired = QueueTrack.upcoming(rows, from: "A", wrap: true)
+        let between = PlaybackState.Upcoming(entryID: "b", trackID: "B", duration: 60)
+        repeatedPlayback.install([firstA, between], current: firstA.entryID)
+        repeatedPlayback.mapQueueRows(desired)
+        precondition(repeatedPlayback.currentQueueRow == 2)
+        repeatedPlayback.append([secondA])
+        repeatedPlayback.mapQueueRows(desired)
+        precondition(repeatedPlayback.advance(to: secondA.entryID)?.trackID == "A")
+        precondition(repeatedPlayback.currentIndex == 2 && repeatedPlayback.currentQueueRow == 0)
+        _ = repeatedPlayback.replaceUpcoming(current: secondA, entryID: "retained", tail: [between])
+        precondition(repeatedPlayback.currentQueueRow == nil)
+        repeatedPlayback.mapQueueRows([rows[0], rows[3]])
+        precondition(repeatedPlayback.advance(to: between.entryID)?.trackID == "B")
+        precondition(repeatedPlayback.currentQueueRow == 3)
+        repeatedPlayback.reset()
+        precondition(repeatedPlayback.currentQueueRow == nil)
         precondition(QueueTrack.appendableTail(small, installed: ["1", "0"], currentIndex: 0) == nil)
         precondition(QueueTrack.appendableTail(small, installed: [], currentIndex: 0) == nil)
 
@@ -361,6 +771,61 @@ struct MusicKitChecks {
         precondition(reordered.advance(to: "c") == nil)
     }
 
+    static func checkPlaylistRename(_ row: Object, nativeID: String, other: Object) async throws {
+        let restID = row.text("id")
+        let id = "library-" + restID
+        var reads = [String]()
+        var writes = 0
+        let name = try await Resources.renamePlaylist(row, id: id, lookup: { candidate in
+            reads.append(candidate)
+            return candidate == nativeID ? "native playlist" : nil
+        }, edit: { playlist in
+            precondition(playlist == "native playlist")
+            writes += 1
+            return "终末回响"
+        })
+        precondition(name == "终末回响" && reads == [restID, nativeID] && writes == 1)
+
+        // 暂未同步时禁止把 REST 对象传给 edit，也不能按同名或 catalogId 改另一张歌单。
+        reads.removeAll()
+        do {
+            _ = try await Resources.renamePlaylist(row, id: id, lookup: { candidate -> String? in
+                reads.append(candidate)
+                return nil
+            }, edit: { _ in preconditionFailure("Edited a missing local playlist") })
+            preconditionFailure("Missing playlist reported success")
+        } catch MusicFailure.message(let message) {
+            precondition(message.contains("同步") && reads == [restID, nativeID])
+        }
+        for (resource, target) in [(other, "library-" + other.text("id")), (row, "library-p.other")] {
+            do {
+                _ = try await Resources.renamePlaylist(resource, id: target, lookup: { _ -> String? in
+                    preconditionFailure("Looked up an unowned or mismatched playlist")
+                }, edit: { _ in preconditionFailure("Unexpected edit") })
+                preconditionFailure("Unexpected rename success")
+            } catch MusicFailure.message(let message) {
+                precondition(message.contains("不可编辑"))
+            }
+        }
+
+        // 首个标识已命中时，系统写入报错不能再尝试另一个标识。
+        reads.removeAll()
+        writes = 0
+        do {
+            _ = try await Resources.renamePlaylist(row, id: id, lookup: { candidate in
+                reads.append(candidate)
+                return candidate
+            }, edit: { _ in
+                writes += 1
+                throw NSError(domain: "MPModelLibrarySDKPlaylistEditChangeRequestOperationErrorDomain", code: -10004)
+            })
+            preconditionFailure("MusicKit failure reported success")
+        } catch MusicFailure.message(let message) {
+            precondition(message.contains("核对") && reads == [restID] && writes == 1)
+        }
+        print("MusicKit native playlist rename, sync delay and single-write error checks passed")
+    }
+
     static func main() async throws {
 #if USE_MUSICKIT_MOCK
         try await checkMock()
@@ -368,6 +833,9 @@ struct MusicKitChecks {
         checkQueueUpdates()
         try await checkPrepareError6Recovery()
         try await checkLyrics()
+        try await checkRecordingMatch()
+        try await checkNeteaseSong()
+        try await checkNeteaseLifecycle()
         try await checkNeteaseImport()
         let recommendations = try await Resources.recommendations { path in
             switch path {
@@ -405,6 +873,24 @@ struct MusicKitChecks {
             "relationships": ["catalog": ["data": [counterpart]]]])!
         // REST 暴露的是曲库 ID，原生歌单条目可以只返回资料库 ID。
         let native: [Set<String>] = [["i.keep"], ["i.linked"]]
+        let remoteOrder: [Object] = [
+            ["type": "library-songs", "id": "i.keep"],
+            ["type": "library-songs", "id": "i.linked", "relationships": ["catalog": ["data": [counterpart]]]],
+        ]
+        let originalOrder = ["library-i.keep", "456"]
+        func reorder(_ order: [String], _ rows: [Object], _ local: [Set<String>]) -> [Int]? {
+            try? Resources.reorderIndices(entries: local, serverTracks: rows, expected: originalOrder, ids: order)
+        }
+        let reversed = Array(originalOrder.reversed())
+        precondition(reorder(reversed, remoteOrder, native) == [1, 0])
+        precondition((try? Resources.reorderIndices(entries: native, serverTracks: remoteOrder,
+            expected: ["library-i.keep", "library-i.linked"], ids: ["library-i.linked", "library-i.keep"])) == [1, 0])
+        precondition(reorder(reversed, Array(remoteOrder.reversed()), native) == nil)
+        precondition(reorder(reversed, remoteOrder, Array(native.reversed())) == nil)
+        precondition(reorder(reversed, [remoteOrder[0]], native) == nil)
+        precondition(reorder(["456", "456"], remoteOrder, native) == nil)
+        precondition(reorder(["456", "789"], remoteOrder, native) == nil)
+        precondition(reorder(reversed, remoteOrder, [["i.keep", "456"], ["i.linked"]]) == nil)
         let removed = try? Resources.removalIndex(entries: native, song: linked.text("id"),
             libraryId: linked.text("libraryId"))
         precondition(removed == 1, "Catalog ID did not match the corresponding library entry")
@@ -469,11 +955,13 @@ struct MusicKitChecks {
         }
         Resources.recordCreation("library-" + nativeID)
 #endif
-        let created = Resources.item([
+        let createdRow: Object = [
             "type": "library-playlists", "id": restID,
-            "attributes": ["playParams": ["id": nativeID]] as Object,
-        ])!
+            "attributes": ["playParams": ["id": nativeID, "catalogId": "pl.123"]] as Object,
+        ]
+        let created = Resources.item(createdRow)!
         precondition(created["owned"] as? Bool == true && created.text("creatorID") == "apple")
+        try await checkPlaylistRename(createdRow, nativeID: nativeID, other: ordinary)
 #if !USE_MUSICKIT_MOCK
         let partial = Resources.item(["type": "library-playlists", "id": restID])!
         precondition(partial["owned"] as? Bool == true)
@@ -912,7 +1400,53 @@ struct MusicKitChecks {
         )
         let remasterScore = TrackMatcher.evaluate(source: remasterSource, candidate: remasterCand).score
         let plainScore = TrackMatcher.evaluate(source: remasterSource, candidate: plainCand).score
-        precondition(remasterScore >= TrackMatcher.autoAcceptThreshold && plainScore >= remasterScore)
+        precondition(remasterScore >= TrackMatcher.autoAcceptThreshold && plainScore > remasterScore)
+
+        // 导入和歌词查找使用相同的录音边界。检索词中包含歌手不能证明候选由其演唱。
+        func imported(_ title: String, _ artist: String = "Group", delta: Int = 0,
+                      album: String = "Archive", id: String = "candidate") -> CatalogCandidate {
+            CatalogCandidate(catalogId: id, title: title, artistName: artist, albumTitle: album,
+                             durationMs: 180000 + delta, fromArtistQuery: true)
+        }
+        func source(_ title: String, _ artists: [String] = ["Group"]) -> SourceTrack {
+            SourceTrack(title: title, artists: artists, album: "Archive", durationMs: 180000)
+        }
+        let wind = source("晚风")
+        for wrong in [imported("晚风 Live at Shanghai"), imported("晚风 (Piano Solo)"),
+                      imported("晚风 Another Remix by DJ"), imported("晚风", album: "Live at the Hall"),
+                      imported("晚风", "Unrelated"), imported("晚风", delta: 4001),
+                      imported("晚风 Evening Wind", delta: 101), imported("晚风 (其二)")] {
+            precondition(TrackMatcher.evaluate(source: wind, candidate: wrong).rejectReason != nil, wrong.title)
+        }
+        let guest = source("Rain (feat. Guest)", ["First", "Guest"])
+        precondition(TrackMatcher.evaluate(source: guest, candidate: imported("Rain", "Second & Guest")).rejectReason != nil)
+        precondition(TrackMatcher.evaluate(source: guest, candidate: imported("Rain", "First & Guest")).rejectReason == nil)
+        precondition(TrackMatcher.evaluate(source: source("City (Clean)"),
+                                           candidate: imported("City (Explicit)")).rejectReason == .versionMismatch)
+        precondition(TrackMatcher.evaluate(source: source("Flight, Pt. 2"),
+                                           candidate: imported("Flight Part.2")).rejectReason == nil)
+        precondition(TrackMatcher.evaluate(source: source("Song", ["小夏"]),
+                                           candidate: imported("Song", "角色（CV：小夏）")).rejectReason == nil)
+        precondition(TrackMatcher.evaluate(source: source("Song", ["ミツキヨ"]),
+                                           candidate: imported("Song", "Mitsukiyo")).rejectReason == nil)
+        let aliased = SourceTrack(title: "Night", aliases: ["夜曲"], artists: ["Group"], durationMs: 180000)
+        precondition(TrackMatcher.evaluate(source: aliased, candidate: imported("夜曲")).rejectReason == nil)
+        let artistAlias = try PlaylistOutParser.parseResponse(Data(#"""
+            {"name":"Aliases","tracks":[{"name":"Song","artists":[{"name":"小夏","alias":["Summer"]}]}]}
+            """#.utf8)).tracks[0]
+        precondition(artistAlias.artists == ["小夏"])
+        precondition(TrackMatcher.evaluate(source: artistAlias, candidate: imported("Song", "Summer")).rejectReason == nil)
+        let translations = [imported("晚风 Evening Wind", id: "a"), imported("晚风 Other Wind", id: "b")]
+        guard case .unmatched = TrackMatcher.bestMatch(for: wind, among: translations) else {
+            preconditionFailure("Ambiguous translations should not be written to a playlist")
+        }
+        let ranked = translations + [imported("晚风", delta: 3900, album: "Other", id: "far"),
+                                     imported("晚风", delta: 10, id: "exact")]
+        guard case .matched(let best, _, _) = TrackMatcher.bestMatch(for: wind, among: ranked),
+              best.catalogId == "exact" else { preconditionFailure("Prefer direct, close matches") }
+        let editions = ["City (Clean)", "City (Explicit)"]
+        precondition(PlaylistImporter.deduplicateSourceTracks(editions.map { source($0) }).unique.count == 2)
+        precondition(PlaylistImporter.deduplicateMatchedCandidates(editions.map { imported($0, id: $0) }).unique.count == 2)
 
         // 5. ISRC 快速通道、单次查询容错、三层去重与空目标不建歌单。
         struct FakeImportBackend: PlaylistImportBackend {
@@ -1026,6 +1560,27 @@ struct MusicKitChecks {
             var createCallCount = 0
         }
         let recorder = OrderRecorder()
+
+        let importBackend = FakeImportBackend(
+            isrcByCode: ["TEST": [CatalogCandidate(catalogId: "wrong-isrc-version", title: "City (Clean)",
+                                                   artistName: "Group", isrc: "TEST")]],
+            catalogByQuery: ["City Group": [imported("City (Explicit)", id: "explicit")],
+                             "晚风 Group": [imported("晚风", "Other", id: "unrelated")],
+                             "晚风": [imported("晚风", id: "wind")],
+                             "Rain First": [imported("Rain", "Second & Guest", id: "other-lead")]],
+            failQueries: [], existing: ExistingTrackIndex(),
+            recordFavorites: { _ in preconditionFailure() },
+            recordCreate: { _, ids in recorder.createdIDs = ids },
+            recordAppend: { _, _ in preconditionFailure() }
+        )
+        let city = SourceTrack(title: "City (Explicit)", artists: ["Group"], durationMs: 180000, isrc: "TEST")
+        let checked = try await PlaylistImporter.run(
+            playlist: ParsedPlaylist(playlistId: "versions", name: "录音", declaredTrackCount: 3,
+                                     tracks: [city, wind, guest], isTruncated: false),
+            target: .newPlaylist(name: "录音", description: ""), backend: importBackend)
+        precondition(recorder.createdIDs == ["explicit", "wind"] && checked.unmatched.map(\.track) == [guest])
+        recorder.createCallCount = 0
+        recorder.createdIDs = []
 
         let fakeBackend = FakeImportBackend(
             isrcByCode: ["TWK970300103": [candA]],

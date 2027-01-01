@@ -24,7 +24,7 @@ class RehearsalSource : public QObject {
     std::shared_ptr<std::atomic_bool> m_cancelled;
     Reply m_reply;
     void start(const QJsonObject &track, bool continuous, Reply callback);
-    void download(const QJsonObject &track, const QString &quality, bool alternative);
+    void download(const QJsonObject &track, const QString &quality);
     QString m_track;
     bool m_continuous = false;
     int m_epoch = 0;

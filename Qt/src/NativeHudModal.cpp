@@ -321,8 +321,12 @@ void NativeHud::paintModal(double width, bool glass) {
             fill(bounds.x(), bounds.y(), bounds.width(), bounds.height(),
                  dark ? QJsonArray{0.15, 0.15, 0.15, 1} : QJsonArray{0.929, 0.922, 0.894, 1});
         }
-        const auto &fields = MusicData::trackSortFields();
-        const QStringList labels{"默认排序", "按歌曲名排序", "按专辑名排序", "按歌手名排序"};
+        auto fields = MusicData::trackSortFields();
+        QStringList labels{"默认排序", "按歌曲名排序", "按专辑名排序", "按歌手名排序"};
+        if (music.directory && !music.directory->manualOrder.isEmpty()) {
+            fields.append("manual");
+            labels.append("本机顺序");
+        }
         for (int index = 0; index < fields.size(); ++index) {
             const auto label = (detailSort == fields[index] ? QString("✓ ") : QString()) + labels[index];
             button(label, bounds.x() + 8, bounds.y() + 8 + index * 42, bounds.width() - 16, 42,
@@ -342,39 +346,29 @@ void NativeHud::paintModal(double width, bool glass) {
         hits = {};
         m_modalControls = true;
         const bool isSirenTrack = music.player.current.value("provider") == "siren";
-        const QStringList sources = [&] {
-            if (isSirenTrack) {
-                return QStringList{"siren", "netease"};
-            }
-            QStringList values{"auto", "local"};
+        const bool isAppleTrack = music.player.current.value("provider") == "apple";
+        QList<QPair<QString, QString>> sources;
+        auto activeSource = music.player.lyrics.localSource;
+        if (isAppleTrack) {
+            sources = LyricsController::appleSources();
+            activeSource = music.player.lyrics.appleSource;
+        } else if (isSirenTrack) {
+            sources = {{"siren", "塞壬唱片"}, {"netease", "网易云音乐"}};
+            activeSource = music.player.lyrics.sirenSource;
+        } else {
+            sources = {{"auto", "自动（本地优先）"}, {"local", "本地歌词"}};
             const auto &registry = ProviderRegistry::instance();
             for (const auto &id : registry.ids()) {
                 if (id != "local" && registry.capability(id, "lyrics", false)) {
-                    values.append(id);
+                    sources.append({id, registry.name(id)});
                 }
             }
-            return values;
-        }();
-        const QStringList labels = [&] {
-            if (isSirenTrack) {
-                return QStringList{QStringLiteral("塞壬唱片"), QStringLiteral("网易云音乐")};
-            }
-            QStringList values{"自动（本地优先）", "本地歌词"};
-            const auto &registry = ProviderRegistry::instance();
-            for (const auto &id : registry.ids()) {
-                if (id != "local" && registry.capability(id, "lyrics", false)) {
-                    values.append(registry.name(id));
-                }
-            }
-            return values;
-        }();
-        const auto activeSource =
-            isSirenTrack ? music.player.lyrics.sirenSource : music.player.lyrics.localSource;
+        }
         for (int index = 0; index < sources.size(); ++index) {
-            const auto label =
-                (activeSource == sources[index] ? QStringLiteral("✓ ") : QString()) + labels[index];
+            const auto &[id, name] = sources.at(index);
+            const auto label = (activeSource == id ? QStringLiteral("✓ ") : QString()) + name;
             button(label, bounds.x() + 10, bounds.y() + 11 + index * 42, bounds.width() - 20, 42,
-                   "player:lyrics-source:" + sources[index], 15);
+                   "player:lyrics-source:" + id, 15);
         }
         if (PlatformFeatures::ExternalPlugins && isSirenTrack && !lyricsSourceNotice.isEmpty()) {
             limited(lyricsSourceNotice, bounds.x() + 14, bounds.y() + 110, 13, bounds.width() - 28);
@@ -510,9 +504,16 @@ void NativeHud::modalBody(double x, double y, double usable) {
                "confirm:yes", 16);
         button("取消", x + 270, y + 450, 150, 45, "close-modal", 16);
     } else if (modal == "playlist-picker") {
-        text("选择我的歌单", x + 53, y + 240, 18);
-        const auto canAdd = [&music](QJsonValue entry) {
+        const bool batch = m_collectionEdit.selecting && sameCollection();
+        const auto prefix = batch ? QStringLiteral("playlist:pick:") : QStringLiteral("music:playlist-pick:");
+        const auto title = batch ? QStringLiteral("将 %1 首收藏到歌单").arg(m_collectionEdit.checked.size())
+                                 : QStringLiteral("选择我的歌单");
+        text(title, x + 53, y + 240, 18);
+        const auto canAdd = [&music, batch](QJsonValue entry) {
             const auto value = entry.toObject();
+            if (batch && music.current["kind"] == "playlist" && value["id"] == music.current["id"]) {
+                return false;
+            }
             return music.isAppleMusic() ? value["canAddTracks"].toBool() : music.canEditPlaylist(value);
         };
         if (std::none_of(music.lists[2].begin(), music.lists[2].end(), canAdd)) {
@@ -524,7 +525,7 @@ void NativeHud::modalBody(double x, double y, double usable) {
                 if (canAdd(entry)) {
                     const auto value = entry.toObject();
                     m_contentSink->action(value["title"].toString(),
-                                          "music:playlist-pick:" + value["id"].toString());
+                                          prefix + value["id"].toString());
                 }
             }
             m_contentSink->text(music.status);
@@ -544,7 +545,7 @@ void NativeHud::modalBody(double x, double y, double usable) {
             }
             button(fit(value["title"].toString(), 18, usable - 106), x + 53,
                    y + 290 + index * 60 - pickerShift, usable - 106, 52,
-                   "music:playlist-pick:" + value["id"].toString(), 18);
+                   prefix + value["id"].toString(), 18);
         }
         restore();
         HudScroll::clipHits(hits, pickerFirstHit, pickerClip);
@@ -554,15 +555,8 @@ void NativeHud::modalBody(double x, double y, double usable) {
         button("下一页 ↓", x + usable - 190, y + 758, 120, 32, "music:picker-next", 12);
         limited(music.status, x + 53, y + 775, 12, usable - 420);
     } else if (modal == "playlist-form") {
-        if (m_contentSink) {
-            m_contentSink->field("account", formKind == "create" ? "歌单名称" : "新歌单名称");
-            m_contentSink->field("submit", "提交歌单");
-        }
         text(formKind == "create" ? "歌单名称" : "新歌单名称", x + 53, y + 240, 15);
-        const auto maximum = ProviderRegistry::instance()
-                                 .descriptor(music.provider)["library"]
-                                 .toObject()["playlistNameMaxLength"]
-                                 .toInt(100);
+        const auto maximum = music.playlistNameMaxLength();
         text(QStringLiteral("1–%1 字 / 按 ENTER 提交").arg(maximum), x + 53, y + 420, 12);
         limited(music.status, x + 53, y + 775, 12, usable - 106);
     } else if (modal == "local") {

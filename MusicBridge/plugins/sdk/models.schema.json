@@ -717,9 +717,6 @@
                 "officialPlayback": {
                     "type": "boolean"
                 },
-                "alternativeSource": {
-                    "type": "boolean"
-                },
                 "mutations": {
                     "type": "object",
                     "additionalProperties": {

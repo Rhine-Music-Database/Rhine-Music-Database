@@ -11,7 +11,7 @@ Host::JsonReply pendingReply;
 
 MusicReply responseFromHost(const QJsonObject &response, const QString &error = {}) {
     MusicApi api(reinterpret_cast<Host *>(quintptr(1)));
-    api.provider = QStringLiteral("issue266");
+    api.provider = QStringLiteral("playback-diagnostics");
     MusicReply result;
     bool received = false;
     api.call(QStringLiteral("playback"), {},
@@ -55,12 +55,12 @@ int main(int argc, char **argv) {
         {"retryAfterMs", 1200},
         {"upstreamHttpStatus", 429},
         {"code", 503},
-        {"message", "https://user:secret@private.invalid/?token=raw-secret-266"},
-        {"rawMessage", "raw-secret-266"},
-        {"headers", QJsonObject{{"Authorization", "Bearer raw-secret-266"}}},
+        {"message", "https://user:secret@private.invalid/?token=raw-secret-diagnostics"},
+        {"rawMessage", "raw-secret-diagnostics"},
+        {"headers", QJsonObject{{"Authorization", "Bearer raw-secret-diagnostics"}}},
         {"lastFailure", QJsonObject{{"failureReason", "network.timeout"},
                                     {"failureLayer", "host"},
-                                    {"message", "nested-secret-266"}}},
+                                    {"message", "nested-secret-diagnostics"}}},
     };
     const auto safe = MusicApi::safeFailure(workerBody);
     const auto encoded = QJsonDocument(safe).toJson(QJsonDocument::Compact);
@@ -141,13 +141,13 @@ int main(int argc, char **argv) {
                     knownReason.failure.value("failureReason").toString() == "network.timeout",
                 "Filling a missing boundary layer does not overwrite a known failure reason");
     const auto noReason = responseFromHost(
-        QJsonObject{{"body", QJsonObject{{"code", 503}, {"message", "raw-secret-266"}}}});
+        QJsonObject{{"body", QJsonObject{{"code", 503}, {"message", "raw-secret-diagnostics"}}}});
     ok &= check(!noReason.ok() && noReason.failure.value("failureLayer").toString() == "upstream" &&
                     noReason.failure.value("failureReason").toString() == "unknown" &&
                     !QJsonDocument(noReason.failure).toJson(QJsonDocument::Compact).contains("secret"),
                 "An upstream failure without a usable reason still reports explicit unknown and its layer");
     const auto malformedReason = responseFromHost(QJsonObject{
-        {"body", QJsonObject{{"code", 429}, {"message", "raw-secret-266"},
+        {"body", QJsonObject{{"code", 429}, {"message", "raw-secret-diagnostics"},
                              {"failureLayer", "upstream"}, {"failureReason", "invalid reason!"}}}});
     ok &= check(!malformedReason.ok() &&
                     malformedReason.failure.value("failureLayer").toString() == "upstream" &&

@@ -16,6 +16,11 @@ function readCatalog(directory = 'output/qt-build') {
         const field = (key) =>
             props.LABELS?.find((label) => label.startsWith(key + ':'))?.slice(key.length + 1);
         const id = field('id');
+        // 直接注册和自动发现的场景都在这里检查，编号只能作为追溯标签。
+        const issueName = /(?:^|[_.])issue_?\d+(?:[_.]|$)/i;
+        if (issueName.test(name) || issueName.test(id)) {
+            throw new Error('测试名称和 ID 应描述业务功能 ' + name + ' ' + id);
+        }
         if (
             !/^[a-zA-Z0-9_]+$/.test(name) ||
             !id ||

@@ -154,6 +154,32 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
                      snapshot["current"].toObject()["id"] == "0";
           }),
           "queue load command preserves the playback service queue");
+    const QJsonObject move{{"from", 2}, {"to", 1}, {"fromKey", "local:2"}, {"toKey", "local:1"}};
+    const auto moved = connection->call("player.moveUpcoming", move);
+    const auto reordered = connection->snapshot();
+    check(moved["moved"].toBool() && reordered["queueLoading"] == false &&
+              reordered["queue"].toArray().at(1).toObject()["id"] == "2" && reordered["index"] == 0 &&
+              reordered["current"].toObject()["id"] == "0",
+          "the service accepts an upcoming move without restarting the current track");
+    const auto stale = connection->call("player.moveUpcoming", move);
+    check(stale["moved"] == false && connection->snapshot()["queue"] == reordered["queue"],
+          "a stale IPC move cannot reorder replacement rows");
+    connection->call("player.moveUpcoming",
+                     {{"from", 1}, {"to", 2}, {"fromKey", "local:2"}, {"toKey", "local:1"}});
+    check(connection->snapshot()["queue"].toArray().at(1).toObject()["id"] == "1",
+          "the service can restore the original order");
+    const auto original = connection->snapshot()["queue"].toArray();
+    connection->call("player.enqueue", {{"track", queue[0]}, {"next", true}});
+    const auto repeated = connection->snapshot()["queue"].toArray();
+    check(repeated.size() == 4 && repeated[0].toObject()["id"] == "0" &&
+              repeated[1].toObject()["id"] == "0" && repeated[2].toObject()["id"] == "1",
+          "play next can repeat the current track without losing the following rows");
+    connection->call("player.remove", {{"index", 2}, {"trackKey", "local:2"}});
+    check(connection->snapshot()["queue"] == repeated, "reject a stale removal after a duplicate is queued");
+    connection->call("player.remove", {{"index", 1}, {"trackKey", "local:0"}});
+    check(connection->snapshot()["queue"] == original &&
+              connection->snapshot()["index"] == 0,
+          "remove the repeated upcoming song without changing the current one");
     connection->call("player.mode", {{"value", "off"}});
     // 应用包自检校验服务的播放意图和 IPC，设备实际消耗由音频回归覆盖。
     check(waitFor([&] {
@@ -478,14 +504,12 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     auto first = cached;
     first["id"] = "current";
     packageReceiver.call("host.setProvider", {{"provider", "siren"}});
-    packageReceiver.call("player.alternative", {{"enabled", false}});
     packageReceiver.call("player.mode", {{"value", "off"}});
     packageReceiver.call("player.continuousMix", {{"value", "vocals"}});
     packageReceiver.call("player.play", {{"track", first}, {"source", QJsonArray{first, cached}}});
     const auto acquire = QStringLiteral("audioCache.acquireRehearsal");
     const auto release = QStringLiteral("audioCache.releaseRehearsal");
-    QJsonObject query{{"provider", "siren"}, {"trackId", "cached"}, {"quality", "auto"},
-                      {"alternative", false}, {"epoch", -1}};
+    QJsonObject query{{"provider", "siren"}, {"trackId", "cached"}, {"quality", "auto"}, {"epoch", -1}};
     check(packageReceiver.call(acquire, query).isEmpty(), "the service rejects a stale account epoch");
     query["epoch"] = packageReceiver.snapshot()["accountEpoch"];
     const auto unauthorized = secondLaunch.call(acquire, query);

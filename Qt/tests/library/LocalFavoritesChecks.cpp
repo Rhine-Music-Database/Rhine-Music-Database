@@ -309,7 +309,7 @@ void checkLocalLikeCore(const QString &root, Glyphs *glyphs, const QJsonObject &
         bad["provider"] = "siren";
         music.like(bad);
         bad = rig.alpha;
-        bad["id"] = "missing-local-song-244";
+        bad["id"] = "missing-local-song";
         music.like(bad);
         expect(rig.likedOnDisk() == QStringList{b, a} && rig.likedOnDisk().size() == persistedBeforeInvalid.toInt(),
                ok, "An invalid local like request changed collections/local.json");
@@ -559,13 +559,13 @@ void checkLocalDetailAndSirenRegression(const QString &root, Glyphs *glyphs, con
     expect(music.status == "已从喜欢的歌曲移除" && rig.likedOnDisk().isEmpty(), ok,
            "Second SongDetail music:like action did not cancel the local favorite");
 
-    auto remote = MusicData::item("song", "remote-244", "Remote fixture", "Remote artist", "siren");
+    auto remote = MusicData::item("song", "remote-favorite", "Remote fixture", "Remote artist", "siren");
     remote["provider"] = "siren";
     music.provider = "siren";
     music.api.provider = "siren";
     music.uid = "fixture-account";
     music.likedIDs = QJsonArray{};
-    music.replaceLikedIDs(QJsonArray{"remote-244"});
+    music.replaceLikedIDs(QJsonArray{"remote-favorite"});
     expect(music.canMutate("/like") && music.songLiked(remote).has_value() && music.songLiked(remote).value(), ok,
            "Siren likedIDs/songLiked regression appeared after local favorites changes");
     music.provider = "local";

@@ -1,4 +1,4 @@
-# 保留原始 CTest 名供已有脚本调用。业务 ID、层级和描述与执行命令一同注册。
+# CTest 名称描述被测功能，业务 ID 标识具体行为，Issue 编号仅用于追溯。
 function(rhine_add_test name id layer title)
     cmake_parse_arguments(PARSE_ARGV 4 test "SERIAL;ISOLATED" "REQUIRES;ISSUE" "COMMAND")
     if(test_UNPARSED_ARGUMENTS OR test_KEYWORDS_MISSING_VALUES OR NOT test_COMMAND

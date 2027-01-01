@@ -46,7 +46,6 @@ enum class StorageType {
     Integer,
     Enum,
     PlayerQuality,
-    PlayerAlternative,
     ExternalBool,
     HudCachedInt,
     HudCachedBool,

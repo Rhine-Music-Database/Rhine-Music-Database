@@ -41,6 +41,15 @@ rhine_add_test(device_case demo.device.probes integration "设备探测" REQUIRE
     assert.match(log, /device_case[^\n]*Skipped/);
 });
 
+test('测试目录拒绝用问题编号命名的场景，允许独立的追溯标签', (t) => {
+    const register = (name, id) =>
+        configure(t, 'rhine_add_test(' + name + ' ' + id + ' unit "示例" ISSUE 42 COMMAND cmake -E true)');
+    const [entry] = readCatalog(register('qt_queue_order', 'playback.queue.keep_order'));
+    assert.equal(entry.issue, '42');
+    assert.throws(() => readCatalog(register('qt_issue_42_case', entry.id)), /业务功能/);
+    assert.throws(() => readCatalog(register(entry.name, 'playback.issue_42.keep_order')), /业务功能/);
+});
+
 test('空测试集不能通过发现阶段', (t) => {
     assert.throws(() => readCatalog(configure(t, '')), /未发现测试/);
 });

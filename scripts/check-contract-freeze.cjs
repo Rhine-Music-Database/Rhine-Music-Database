@@ -28,6 +28,7 @@ const CONTRACT_FILES = [
     'MusicBridge/plugins/sdk/registry.d.ts',
     'MusicBridge/plugins/sdk/manifest.schema.json',
     'MusicBridge/plugins/sdk/compatibility.cjs',
+    'MusicBridge/plugins/sdk/legacy-playback.json',
     'MusicBridge/plugins/sdk/manifest-validation.cjs',
     'MusicBridge/plugins/sdk/descriptor.schema.json',
     'MusicBridge/plugins/sdk/models.schema.json',

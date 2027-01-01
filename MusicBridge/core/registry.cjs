@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadPluginModule } = require('./plugin-loader.cjs');
 const { PluginError } = require('./errors.cjs');
+const { playbackManifest, withPlaybackPolicy } = require('./playback-policy.cjs');
 
 const { attachCompatibility } = require('./host.cjs');
 const { checkCompatibility, createHostContext } = require('../plugins/sdk/compatibility.cjs');
@@ -227,7 +228,7 @@ class PluginRegistry {
 
     can(id, operation) {
         const entry = this.entries.get(id);
-        if (!entry) {
+        if (!entry || operation === 'alternativeSource') {
             return false;
         }
         return (
@@ -270,11 +271,14 @@ class PluginRegistry {
     }
 
     list() {
-        return [...this.entries.values()].map(({ manifest }) => manifest);
+        return [...this.entries.values()].map(({ manifest }) => playbackManifest(manifest));
     }
 
     catalog() {
-        return [...this.entries.values()];
+        return [...this.entries.values()].map((entry) => ({
+            ...entry,
+            manifest: playbackManifest(entry.manifest),
+        }));
     }
 
     has(id) {
@@ -345,7 +349,7 @@ class PluginRegistry {
             module = await this.importModule(entryFile, directory);
             this.modules.set(id, module);
         }
-        attachCompatibility(host, structuredClone(manifest), this.context, compatibility);
+        attachCompatibility(host, playbackManifest(manifest), this.context, compatibility);
         let adapter;
         try {
             adapter = await module.create(host, options);
@@ -362,7 +366,7 @@ class PluginRegistry {
         ) {
             throw new PluginError(503, 'plugin.load-failed', '插件声明了路由但未提供 dispatchRoute 接口');
         }
-        return adapter;
+        return withPlaybackPolicy(adapter, manifest);
     }
 
     async importModule(entryFile, directory) {

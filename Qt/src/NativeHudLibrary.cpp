@@ -100,7 +100,7 @@ double NativeHud::libraryToolbarActionWidth() const {
         return 0;
     }
     double total = 0;
-    if (m_music->editable()) {
+    if (m_music->canCreatePlaylist()) {
         total += LibraryCreateWidth;
     }
 #if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
@@ -156,7 +156,7 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
 
     const double right = x + width - LibraryInset;
     double buttonRight = right;
-    if (m_music->editable()) {
+    if (m_music->canCreatePlaylist()) {
         const QRectF create(buttonRight - LibraryCreateWidth, y + LibraryBarTop, LibraryCreateWidth,
                             LibraryBarHeight);
         libraryOutlineButton(create, QStringLiteral("创建歌单"), "music:create-playlist", 15, true);
@@ -385,6 +385,66 @@ DiscoverArtwork &NativeHud::prepareLibraryArtwork(const QVector<Row> &rows, int 
                        ":" + QString::number(lane);
     artwork->show(scope, urls);
     return *artwork;
+}
+
+bool NativeHud::savedDetailActive() const {
+    return m_responsive.compact() && m_music->directoryInfo && m_music->directory &&
+           m_savedDetail.lock() == m_music->directory;
+}
+
+void NativeHud::prepareSavedIndex(QJsonObject &mobile) {
+    // 滚动和迷你播放器进度更新时只取可见行，资料库内容变化时才重建索引。
+    if (m_savedIndexRevision != m_music->archiveContentRevision()) {
+        m_savedIndexRevision = m_music->archiveContentRevision();
+        m_savedPlaylists.clear();
+        m_savedAlbumRows.clear();
+        for (const auto &column : m_music->archiveColumns(true)) {
+            auto &rows = column.kind == "album" ? m_savedAlbumRows : m_savedPlaylists;
+            rows.append(Row{column.position,
+                            {{"title", column.title},
+                             {"kind", column.kind},
+                             {"artist", column.subtitle},
+                             {"trackCount", column.total},
+                             {"liked", column.liked},
+                             {"hide", playlistVisibilityAction({column.position, column.sourceItem},
+                                                                column.sourceLane)},
+                             {"cover", column.cover},
+                             {"key", column.key}}});
+        }
+        for (const auto &record : m_music->hiddenPlaylists()) {
+            const auto object = record.toObject();
+            for (const auto &entry : object["entries"].toArray()) {
+                const auto item = entry.toObject()["item"].toObject();
+                if (item["kind"] == "playlist" && item["id"] == object["id"] &&
+                    !item["id"].toString().isEmpty()) {
+                    m_savedPlaylists.append(Row{-1, item});
+                    break;
+                }
+            }
+        }
+    }
+    const auto &items = m_savedAlbums ? m_savedAlbumRows : m_savedPlaylists;
+    mobile["savedAlbums"] = m_savedAlbums;
+    mobile["playlistCount"] = m_savedPlaylists.size();
+    mobile["albumCount"] = m_savedAlbumRows.size();
+    mobile["sourceLoading"] = m_music->sourceLoading();
+    mobile["resultTotalCount"] = items.size();
+    const auto [first, last] = m_responsive.resultWindow(int(items.size()), false, false, false);
+    auto &artwork = prepareLibraryArtwork(items, musicCollection, first, last);
+    QJsonArray entries;
+    for (int index = first; index < last; ++index) {
+        const auto &row = items[index];
+        auto item = row.value;
+        item["image"] = artwork.image(item["cover"].toString());
+        item["index"] = index;
+        if (row.index < 0) {
+            item["restore"] = playlistVisibilityAction(row, 2);
+        } else {
+            item["target"] = QString::fromLatin1(QUrl::toPercentEncoding(item["key"].toString()));
+        }
+        entries.append(item);
+    }
+    mobile["resultRows"] = entries;
 }
 
 void NativeHud::libraryFooter(double x, double y, double width) {

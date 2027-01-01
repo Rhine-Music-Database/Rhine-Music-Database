@@ -466,12 +466,14 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         const double stageScale = logical.height() / 1080.;
         outOpacity->setOpacity(qBound(0.0, m_engine->hudTransitionOutgoingOpacity(), 1.0));
         QMatrix4x4 outMatrix;
-        outMatrix.translate(0.f, float(m_engine->hudTransitionOutgoingOffsetY() * stageScale));
+        const auto outOffset = m_engine->hudTransitionOutgoingOffset() * stageScale;
+        outMatrix.translate(float(outOffset.x()), float(outOffset.y()));
         outTransform->setMatrix(outMatrix);
 
         inOpacity->setOpacity(qBound(0.0, m_engine->hudTransitionIncomingOpacity(), 1.0));
         QMatrix4x4 inMatrix;
-        inMatrix.translate(0.f, float(m_engine->hudTransitionIncomingOffsetY() * stageScale));
+        const auto inOffset = m_engine->hudTransitionIncomingOffset() * stageScale;
+        inMatrix.translate(float(inOffset.x()), float(inOffset.y()));
         inTransform->setMatrix(inMatrix);
 
         m_staticDirty = false;

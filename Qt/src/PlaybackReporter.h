@@ -32,7 +32,7 @@ class PlaybackReporter : public QObject {
     void setClock(Clock clock);
     void beginTrack(const QJsonObject &track, const QJsonObject &audio, const QString &collectionKey,
                     bool collectionTemporary, const QString &mode, bool trial, bool cached,
-                    bool alternative, bool reload = false);
+                    bool reload = false);
     void onTick(const QJsonObject &state, bool loading, bool failed, const QString &mode,
                 bool ending = false);
     void onSeek(double positionMs);

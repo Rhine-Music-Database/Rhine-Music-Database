@@ -135,6 +135,7 @@ class NativeHud : public QObject {
               double trailingInset = 0.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
+    bool setSongPress(const QString &action);
     void setRehearsalTransition(double sheet, double workspace);
     GlassBackend glassBackend = GlassBackend::None;
     std::optional<double> nativeBottomBarInset;
@@ -145,6 +146,9 @@ class NativeHud : public QObject {
     QJsonObject state() const;
     bool m_playlistImportVisible = false;
     bool m_qualityFromSettings = false;
+    bool m_commentsFromLyrics = false;
+    QString m_queueReturnPage;
+    QString m_songReturnPage;
     bool qualityFromSettings() const {
         return m_qualityFromSettings;
     }
@@ -295,6 +299,10 @@ class NativeHud : public QObject {
     QString query;
     QString formKind;
     QString formPID;
+    QString formOriginalName;
+    QString formError;
+    bool formFromSaved = false;
+    QVariantList playlistNameBar;
     QString confirmTitle;
     QString confirmMessage;
     QString confirmLabel;
@@ -442,6 +450,18 @@ class NativeHud : public QObject {
     UiMotion::SurfaceMotion motion;
     UiMotion::SurfaceMotion m_playerModeMotion;
     UiMotion::SurfaceMotion m_lyricsControlsMotion;
+    // 歌词、队列、评论共用展开动画，切换时只淡换中间区域。
+    enum class QueueOrigin { None, Song, Lyrics, MiniPlayer };
+    QueueOrigin m_queueOrigin = QueueOrigin::None;
+    bool inlineQueue() const {
+        return m_queueOrigin != QueueOrigin::None;
+    }
+    UiMotion::SurfaceMotion m_queueBlend;
+    UiMotion::SurfaceMotion m_commentsBlend;
+    bool m_commentsTarget = false;
+    QString m_queueModeCover;
+    QJsonObject m_queueModeColors;
+    bool m_queueTarget = false;
     bool m_playerModeTarget = false;
     std::optional<QRectF> playerBounds;
     std::optional<QRectF> playerOverflowBounds;
@@ -449,6 +469,7 @@ class NativeHud : public QObject {
     std::optional<QRectF> playerOverflowTrigger;
     std::optional<QPointF> playerOverflowPointer;
     std::optional<QRectF> playerSeekRect;
+    std::optional<double> seekPreview;
     std::optional<QRectF> playerVolumeRect;
 
   signals:
@@ -492,7 +513,14 @@ class NativeHud : public QObject {
         QString key;
         std::shared_ptr<MusicDirectory> directory;
         int progress = -1;
+        bool selectAll = false;
     };
+    struct TrackPaging {
+        int cursor;
+        bool more;
+        bool librarySource = false;
+    };
+    TrackPaging trackPaging(bool likedArchive = false) const;
     void beginSort();
     void continueSort();
     std::optional<SortRequest> m_sortRequest;
@@ -512,6 +540,8 @@ class NativeHud : public QObject {
     bool m_glassSeekExpanded = false;
     double m_rehearsalSheet = 0., m_rehearsalWorkspace = 0.;
     UiMotion::SurfaceMotion m_glassSeekMotion;
+    UiMotion::SurfaceMotion m_songPressMotion;
+    QString m_songPressAction;
     Glyphs *m_glyphs;
     MusicLibrary *m_music;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID) || defined(Q_OS_HARMONY)
@@ -596,9 +626,40 @@ class NativeHud : public QObject {
     QString m_trackFilter;
     int m_detailSearchCursor = -1;
     QVector<int> m_trackOrder;
+    int m_distinctTrackCount = 0;
+    struct CollectionEdit {
+        QString key;
+        quint64 account = 0;
+        std::weak_ptr<MusicDirectory> directory;
+        bool selecting = false;
+        CollectionDetailCard::Reorder drag;
+        QJsonArray orderPreview;
+        bool expanded = false;
+        QSet<QString> checked;
+        QString notice;
+        QJsonArray pending;
+        QString target;
+        int completed = 0;
+        bool removing = false;
+    };
+    CollectionEdit m_collectionEdit;
+    quint64 m_collectionRevision = 0;
+    quint64 m_batchToken = 0;
+    void drawPlaylistNameBar(double unit);
+    bool sameCollection() const;
+    void resetCollectionEdit();
+    void collectionAction(const QStringList &parts);
+    void changeCollectionSelection(const QStringList &parts, const QJsonArray &songs);
+    void prepareCollectionCard(CollectionDetailCard::Model &card);
+    void selectCollectionResults();
+    void previewCollectionMove(int from, int to, double centerY);
+    void moveCollectionTracks(int from, int to);
+    QJsonArray selectedCollectionTracks() const;
+    void startPlaylistBatch(QString target, bool remove, QJsonArray songs);
+    void writePlaylistTrack(quint64 token);
     struct PlaylistSearchScope {
         QString key;
-        QString id;
+        QString subject;
         QString title;
         std::shared_ptr<MusicDirectory> directory;
         int lane = -1;
@@ -645,6 +706,12 @@ class NativeHud : public QObject {
     QString m_archiveSwipeToken;
     double m_archiveSwipeDistance = 0.;
     ResponsiveHudLayout m_responsive;
+    bool m_savedAlbums = false;
+    std::optional<quint64> m_savedIndexRevision;
+    QVector<Row> m_savedPlaylists, m_savedAlbumRows;
+    std::weak_ptr<MusicDirectory> m_savedDetail;
+    bool savedDetailActive() const;
+    void prepareSavedIndex(QJsonObject &mobile);
     ResponsiveHudTransition m_mobileTransition;
     enum class LandscapePage { None, Archive, TrackList, Song, Comments, Lyrics, Collection, Viewer };
     struct LandscapePageFrame {
@@ -842,6 +909,27 @@ class NativeHud : public QObject {
     QRectF compactSearchInput() const;
     QRectF compactSearchViewport() const;
     void drawCompactSearch();
+    void drawSearchBrowse();
+    void searchBrowseAction(const QString &action);
+    bool searchBrowseKey(const QString &key);
+    struct BrowseEntry {
+        QRectF bounds;
+        QString label;
+        QString action;
+        int category = -1;
+        QJsonObject item;
+        bool heading = false;
+        int group = -1;
+    };
+    QVector<BrowseEntry> m_browseEntries;
+    double layoutSearchBrowse();
+    bool searchDetailOpen() const;
+    bool searchEditing = false;
+    double m_browseGridOffset = 0.;
+    bool m_restoreBrowseOffset = false;
+    double m_browseTransition = -1.;
+    int m_browseFocus = -1;
+    DiscoverArtwork *m_browseArtwork = nullptr;
     double searchResultRowHeight(bool playlistMatch) const;
     static constexpr double SpotlightPlaylistRowHeight = 44.;
     double spotlightContentHeight(const QVector<Row> &values) const;
@@ -868,6 +956,7 @@ class NativeHud : public QObject {
     double footerCaptionTop() const;
     void playerBar(double width);
     std::optional<double> m_desktopPlayerHeight;
+    int currentQueueIndex() const;
     void playerPanel(double x, double y, double width);
     QStringList providerPlaylistEditors() const;
     QRectF pluginMarketViewport(double width) const;
