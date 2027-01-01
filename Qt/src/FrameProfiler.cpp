@@ -1185,6 +1185,10 @@ bool FrameProfiler::startRecording() {
 #endif
     m_engine->host.playbackDiagnostics.start();
     m_audioReport = {};
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 录制期间可能切换音源，起止计数都取自同一个服务，不依赖当前播放快照。
+    m_audioReport = m_engine->host.webCacheCounters();
+#endif
     m_recording = true;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     RhineRender::hudPaintStats().measurePaintDuration.store(true, std::memory_order_relaxed);
@@ -1221,7 +1225,17 @@ bool FrameProfiler::saveRecording() {
         m_recordStoppedMs = clock.elapsed();
         m_engine->host.playbackDiagnostics.record("snapshot", m_engine->host.playbackSnapshot());
         m_engine->host.playbackDiagnostics.stop();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        const auto baseline = m_audioReport;
+        const auto counters = m_engine->host.webCacheCounters();
+#endif
         m_audioReport = m_engine->host.playbackDiagnostics.report();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (!counters.isEmpty() &&
+            (counters != baseline || (m_engine->app && m_engine->app->music.isAppleMusic()))) {
+            m_audioReport["appleResponseCache"] = WebMusicDiagnostics::cacheReport(counters, baseline);
+        }
+#endif
 #ifdef RHINE_MUSICKIT
         m_audioReport["appleResponseCache"] = m_engine->host.appleResponses.report();
 #endif

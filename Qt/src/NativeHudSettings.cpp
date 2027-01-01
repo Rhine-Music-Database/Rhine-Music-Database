@@ -2,6 +2,7 @@
 #include "NativeHud.h"
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
 #include "WebMusic.h"
+#include "WebMusicDiagnostics.h"
 #endif
 #include "AcousticTuning.h"
 #include "DspSettings.h"
@@ -195,6 +196,38 @@ QVector<int> numericValues(const SettingsSchema::SettingDescriptor &descriptor) 
     return values;
 }
 
+struct AppleAccountActions {
+    bool settings = false;
+    bool offer = false;
+    bool importPlaylist = false;
+    bool disconnect = false;
+
+    // 订阅和导入共用同一行，测量卡片和绘制下方内容必须使用相同的高度。
+    double height() const {
+        return settings || offer || importPlaylist || disconnect ? 58. : 0.;
+    }
+};
+
+AppleAccountActions appleAccountActions(const MusicLibrary &music) {
+    AppleAccountActions actions;
+    if (!music.isAppleMusic()) {
+        return actions;
+    }
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+    actions.settings = music.uid.isEmpty() && music.loginPhase == "failed";
+    actions.offer = music.canOfferAppleSubscription();
+#endif
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    actions.importPlaylist = !music.uid.isEmpty() && !music.accountExpired;
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // 已保存档案但个人接口尚未通过核验时，也允许显式解绑后换账号。
+    actions.disconnect = music.uid.isEmpty() && !music.accountLoading && !music.restoringAccount &&
+                         !music.host->preference("account-id-" + WebMusic::Id).isEmpty();
+#endif
+    return actions;
+}
+
 double providerCardExtraHeight(const QJsonArray &settings, int hiddenCount) {
     double height = 4.;
     if (!settings.isEmpty()) {
@@ -246,7 +279,8 @@ SettingsCard::Model buildSettingsModel(const SettingsSchema::SettingsContext &co
             }
             const int columns = providerColumns(count, (viewport.width() - 28.) / scale);
             const int rows = (count + columns - 1) / columns;
-            sectionModel.customHeight = rows * (ProviderCardHeight + ProviderCardGap) - ProviderCardGap + 154.;
+            sectionModel.customHeight = rows * (ProviderCardHeight + ProviderCardGap) - ProviderCardGap +
+                                        154. + appleAccountActions(*context.music).height();
         } else if (section.customRenderer.isEmpty()) {
             for (const auto &descriptor : SettingsSchema::descriptors()) {
                 if (descriptor.section != section.id || !SettingsSchema::visible(descriptor, context)) {
@@ -1621,33 +1655,46 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         } else {
             actionBlock(account, accountLabel, accountAction, accountLabel);
         }
-#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
-        if (m_music->isAppleMusic()) {
-            const bool settings = m_music->uid.isEmpty() && m_music->loginPhase == "failed";
-            const bool offer = m_music->canOfferAppleSubscription();
-            if (settings || offer) {
-                const auto label = settings ? QStringLiteral("打开系统设置") : QStringLiteral("查看订阅方案");
-                const auto route = settings ? QStringLiteral("music:apple-settings") : QStringLiteral("music:apple-offer");
-                if (m_contentSink) {
-                    m_contentSink->action(label, route);
-                } else {
-                    actionBlock({body.left(), cardsBottom + vertical(154.), account.width(), vertical(46.)},
-                                label, route, label);
-                }
+        const auto actions = appleAccountActions(*m_music);
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (actions.disconnect) {
+            const auto label = QStringLiteral("断开 Apple Music");
+            if (m_contentSink) {
+                m_contentSink->action(label, "music:logout");
+            } else {
+                actionBlock({body.left(), cardsBottom + vertical(154.), account.width(), vertical(46.)},
+                            label, "music:logout", label);
             }
-#if !defined(USE_MUSICKIT_LOCAL)
-            if (!m_music->uid.isEmpty()) {
-                const auto importLabel = QStringLiteral("导入外部歌单");
-                const auto importRoute = QStringLiteral("music:apple-import-netease");
-                if (m_contentSink) {
-                    m_contentSink->action(importLabel, importRoute);
-                } else {
-                    const double importX = (settings || offer) ? body.left() + account.width() + 16. : body.left();
-                    actionBlock({importX, cardsBottom + vertical(154.), account.width(), vertical(46.)},
-                                importLabel, importRoute, importLabel);
-                }
-            }
+        }
 #endif
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+        if (actions.settings || actions.offer) {
+            const auto label =
+                actions.settings ? QStringLiteral("打开系统设置") : QStringLiteral("查看订阅方案");
+            const auto route = actions.settings ? QStringLiteral("music:apple-settings")
+                                                : QStringLiteral("music:apple-offer");
+            if (m_contentSink) {
+                m_contentSink->action(label, route);
+            } else {
+                actionBlock({body.left(), cardsBottom + vertical(154.), account.width(), vertical(46.)},
+                            label, route, label);
+            }
+        }
+#endif
+#ifdef RHINE_APPLE_MUSIC_LIVE
+        if (actions.importPlaylist) {
+            const auto importLabel = QStringLiteral("导入外部歌单");
+            const auto importRoute = QStringLiteral("music:apple-import-netease");
+            if (m_contentSink) {
+                m_contentSink->action(importLabel, importRoute);
+            } else {
+                double importX = body.left();
+                if (actions.settings || actions.offer) {
+                    importX += account.width() + 16.;
+                }
+                actionBlock({importX, cardsBottom + vertical(154.), account.width(), vertical(46.)},
+                            importLabel, importRoute, importLabel);
+            }
         }
 #endif
         const auto &registry = ProviderRegistry::instance();
@@ -1725,16 +1772,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto provider = m_music->provider;
         const auto settings = registry.pluginSettings(provider);
         const auto hidden = m_music->hiddenPlaylists();
-        double settingsY = cardsBottom + vertical(154.);
-#ifdef RHINE_MUSICKIT
-        if (m_music->loginPhase == "failed" || m_music->canOfferAppleSubscription()
-#if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
-            || (m_music->isAppleMusic() && !m_music->uid.isEmpty())
-#endif
-        ) {
-            settingsY += vertical(58.);
-        }
-#endif
+        double settingsY = cardsBottom + vertical(154. + actions.height());
         if (!settings.isEmpty()) {
             text(QStringLiteral("插件设置"), body.left(), settingsY, 15, "demibold");
             settingsY += vertical(30.);
@@ -1940,6 +1978,16 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             m_contentSink->text(QStringLiteral("歌词、曲目信息与歌单详情会暂存在本机，方便再次打开。"));
         }
         text(m_host->appleResponses.summary(), body.left(), body.top() + vertical(276), 14, "regular", 0, muted);
+#endif
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        if (m_music->provider == WebMusic::Id) {
+            const auto counters = m_host->playbackSnapshot().value("appleResponseCache").toObject();
+            const auto summary = WebMusicDiagnostics::cacheSummary(counters);
+            if (m_contentSink) {
+                m_contentSink->text(summary);
+            }
+            text(summary, body.left(), body.top() + vertical(276), 14, "regular", 0, muted);
+        }
 #endif
         storageRow(212, {}, QStringLiteral("搜索与播放历史"), QStringLiteral("清除历史"), "history:clear",
                    QStringLiteral("清除历史"), {});

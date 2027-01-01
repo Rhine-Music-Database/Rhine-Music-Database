@@ -1099,6 +1099,11 @@ void NativeHud::detail(double width, double opacity) {
     const bool isCurrent = PlaybackQueue::identity(item) == PlaybackQueue::identity(player.current) &&
                            !player.loading && !player.failed;
     auto quality = isCurrent ? player.actualQuality : QString();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (music.provider == WebMusic::Id && !isCurrent) {
+        quality = "system";
+    }
+#endif
     if (music.isLocal()) {
         quality = MusicPlayer::localQuality(item);
     }
@@ -1122,6 +1127,14 @@ void NativeHud::detail(double width, double opacity) {
         if (isCurrent && music.isAppleMusic() && !player.state["audioVariant"].toString().isEmpty()) {
             title = player.state["audioVariant"].toString();
         }
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+        else if (music.provider == WebMusic::Id) {
+            const auto label = WebMusic::catalogQuality(item);
+            if (!label.isEmpty()) {
+                title = label;
+            }
+        }
+#endif
         card.quality = title;
         card.qualityTextWidth = m_glyphs->widthAtSize(title, 15 * textScale(), QStringLiteral("regular"));
     }

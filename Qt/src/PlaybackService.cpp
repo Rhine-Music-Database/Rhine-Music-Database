@@ -844,10 +844,18 @@ QJsonObject PlaybackService::hostCommand(const QString &method, const QJsonObjec
 #endif
         result["value"] = m_host.mediaLoad(arguments["url"].toString(), arguments["position"].toDouble(),
                                            arguments["paused"].toBool());
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    } else if (method == "invalidateAppleCatalog") {
+        m_host.invalidateAppleCatalog();
+#endif
     } else if (method == "invalidateMetadata") {
         m_host.invalidateMetadata();
     } else if (method == "clearCache") {
         m_host.clearCache();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    } else if (method == "webCacheCounters") {
+        result["value"] = m_host.webCacheCounters();
+#endif
     } else if (method == "diagnostics") {
         m_host.enablePlaybackDiagnostics(arguments["enabled"].toBool());
     } else {

@@ -67,8 +67,10 @@ final class MockMusicKitService: MusicServiceProtocol {
                 switch values.text("op") {
                 case "add": tracks.append(["type": "songs", "id": songID])
                 case "del":
-                    let position = try Resources.removalIndex(tracks.map { $0.text("id") }, song: songID)
-                    tracks.remove(at: position)
+                    let positions = tracks.indices.filter { tracks[$0].text("id") == songID }
+                    guard !positions.isEmpty else { throw MusicFailure.message("未在歌单中找到此曲，请刷新后重试") }
+                    guard positions.count == 1 else { throw MusicFailure.message("歌单有重复歌曲，无法单独移除") }
+                    tracks.remove(at: positions[0])
                 default: throw MusicFailure.invalid
                 }
                 attributes["trackCount"] = tracks.count
@@ -102,7 +104,6 @@ final class MockMusicKitService: MusicServiceProtocol {
         let ref = args.first as? Object ?? [:]
         func page(_ data: [Object]) throws -> Object { try Resources.page(["data": data]) }
         switch op {
-        case "resolveLink": return try Resources.resolveLink(first)
         case "mutate": return try mutate(first, args.dropFirst().first as? Object ?? [:])
         case "userPlaylists":
             let favorite: Object = ["type": "library-playlists", "id": "p.favorites",
@@ -138,12 +139,12 @@ final class MockMusicKitService: MusicServiceProtocol {
         case "detail":
             if ref.text("id") == "library-p.favorites" {
                 let songs = items("songs").compactMap(Resources.item).filter { favorites.contains("song:" + $0.text("id")) }
-                return [ref, songs, songs.map { $0.text("id") }] as [Any]
+                return [ref, songs] as [Any]
             }
             guard let row = rows.first(where: { Resources.item($0)?.text("id") == ref.text("id") }),
                 let item = Resources.item(row) else { throw MusicFailure.invalid }
             let tracks = row.object("relationships").object("tracks").rows.compactMap { song($0.text("id")) }
-            return [item, tracks, tracks.map { $0.text("id") }] as [Any]
+            return [item, tracks] as [Any]
         case "songs": return (args.first as? [String] ?? []).compactMap(song)
         case "categories":
             if scenario == .timeout { throw URLError(.timedOut) }
@@ -163,9 +164,11 @@ final class MockMusicKitService: MusicServiceProtocol {
             return favorites.contains(first + ":" + id) ? "subscribed" : "not-subscribed"
         case "lyrics":
             guard ref.text("id") == "101" else { return Object() }
-            var lyrics = LyricFormats.lrc("[00:00.00]离线试听\n[00:04.00]节拍继续\n[00:08.00]即将切歌", plain: "") ?? [:]
-            lyrics["source"] = "mock"
-            return lyrics
+            // 离线样本直接给出固定文档，真实解析由公共层的同一组输入验证。
+            return ["version": 1, "timing": "line", "source": "mock", "offsetMs": 0,
+                    "plainText": "离线试听\n节拍继续\n即将切歌",
+                    "lines": [["startMs": 0, "text": "离线试听"], ["startMs": 4000, "text": "节拍继续"],
+                              ["startMs": 8000, "text": "即将切歌"]]] as Object
         case "playback":
             guard scenario != .unsubscribed else { throw MusicFailure.message("完整播放需要有效的 Apple Music 订阅。") }
             guard scenario != .playbackError else { throw MusicFailure.message("模拟播放失败") }

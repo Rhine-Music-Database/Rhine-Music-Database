@@ -329,8 +329,13 @@ void MusicLibrary::resetSearchIndex() {
     m_searchIndexAccount.clear();
     m_searchIndexPlaylistsPending = m_searchIndexAlbumsPending = false;
     m_searchIndexAlbumOffset = 0;
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    m_indexAlbums = {};
+    m_indexPlaylists = {};
+#endif
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     m_webSearchPlaylistOffset = 0;
+    m_webImportPlaylists.clear();
 #endif
     m_searchPlaylistRetryAt = m_searchAlbumRetryAt = 0;
     m_searchCollections.clear();
@@ -477,6 +482,15 @@ void MusicLibrary::addSearchCollections(const QJsonArray &items) {
     }
 }
 
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+// 只记下同一账号已确认写入的歌单。分批写入在导入收尾时合并刷新。
+void MusicLibrary::queueWebImportPlaylist(const QString &id) {
+    if (provider == WebMusic::Id && !m_searchIndexAccount.isEmpty() && id.startsWith("library-")) {
+        m_webImportPlaylists.insert(id);
+    }
+}
+#endif
+
 void MusicLibrary::refreshSearchCollection(const QJsonObject &item, bool remove) {
     forgetSearchPlaylist(item);
     if (m_searchIndexAccount.isEmpty() || item["id"].toString().isEmpty()) {
@@ -582,7 +596,14 @@ void MusicLibrary::advanceSearchIndex() {
             m_searchIndexBusy = false;
             bool success = reply.ok();
             if (success && key.isEmpty()) {
-                const auto page = reply.value.toObject();
+                auto page = reply.value.toObject();
+#ifdef RHINE_APPLE_MUSIC_LIVE
+                if (isAppleMusic()) {
+                    const bool albums = operation == "likedAlbums";
+                    auto &pages = albums ? m_indexAlbums : m_indexPlaylists;
+                    page = pages.advance(std::move(page), args.at(albums ? 0 : 1).toInt());
+                }
+#endif
                 addSearchCollections(page["items"].toArray());
                 const int count = page["rawCount"].toInt();
                 const bool more = page["more"].toBool();

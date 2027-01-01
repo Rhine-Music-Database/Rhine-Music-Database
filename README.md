@@ -271,7 +271,7 @@ npm test
 
 [平台配置](cmake/platforms/) 和 [community 渠道](cmake/distributions/community.cmake) 共同决定可用功能。[公共开关](cmake/Features.cmake) 支持 `RHINE_ENABLE_UPDATER`、`RHINE_ENABLE_SENTRY`、`RHINE_ENABLE_DSP`、`RHINE_ENABLE_SQL_CACHE`、`RHINE_ENABLE_D3D12_BACKEND` 和 `RHINE_ENABLE_FIDELITYFX`。npm 每次重置未显式传入的选项。使用 `node --test scripts/test-distribution.cjs` 可快速验证配置规则。
 
-macOS 社区版默认内置 [Apple Music（MusicKit JS）](Qt/community/MusicKitJS/README.md)，用户选择该来源后才按需启动。要在构建时关闭，运行 `RHINE_ENABLE_MUSICKIT_JS=OFF npm run build`。
+Windows 和 macOS 社区版默认内置 [Apple Music（MusicKit JS）](Qt/community/MusicKitJS/README.md)，用户选择该来源后才按需启动。要在构建时关闭，运行 `RHINE_ENABLE_MUSICKIT_JS=OFF npm run build`。
 
 要并存两套桌面构建，先用默认构建准备资源，再在独立目录验证裁剪。以下以 macOS 为例。
 

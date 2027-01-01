@@ -2,21 +2,20 @@
 #if !defined(RHINE_COMMUNITY_MUSICKIT_JS) || defined(RHINE_MUSICKIT) || defined(RHINE_APP_STORE)
 #error "Community Apple Music only"
 #endif
-#include "storage/CacheManager.h"
-#include <QCache>
-#include <QSet>
-#include <QDeadlineTimer>
+#include "../../apple-music/ResponseStore.h"
 #include <QPointer>
-#include <QJsonArray>
 #include <memory>
 
-// 每个社区版播放服务独占。只缓存已规范化的响应，绝不保存 SDK 命令、凭据或网页。
-class WebResponseCache final : public QObject {
+// 播放服务按已验证账号隔离请求。同一请求合并等待者，所有回调均在服务事件循环上结算。
+class WebResponseCache final : public QObject, private AppleMusic::ResponseStore {
   public:
     using Reply = std::function<void(QJsonObject, QString)>;
     using Start = std::function<void(Reply)>;
+    using ResponseStore::counters;
     static inline const QString Lyrics = QStringLiteral("apple.web.lyrics");
     static inline const QString Metadata = QStringLiteral("apple.web.metadata");
+    WebResponseCache() : ResponseStore(Format::Web) {
+    }
     void request(CacheManager *manager, const QString &profile, const QString &operation,
                  const QJsonArray &arguments, bool bypass, Start start, Reply reply);
     bool pendingLyrics(const QString &profile, const QJsonArray &args) const;
@@ -24,27 +23,20 @@ class WebResponseCache final : public QObject {
     void clearLyrics();
     void clearCatalog();
     void invalidateCatalog(CacheManager *manager);
-    void trim();
+    void trim() {
+        trimMemory();
+    }
 
   private:
-    struct Entry {
-        QJsonObject body;
-        QDeadlineTimer expires;
-    };
     struct Flight {
+        Read read;
         QList<Reply> waiting;
-        CacheKey disk;
-        quint64 generation = 0;
-        int ttl = 0;
         bool cacheable = true;
     };
     using Pending = std::shared_ptr<Flight>;
-    QCache<QByteArray, Entry> m_lyrics{4 * 1024 * 1024}, m_catalog{12 * 1024 * 1024};
     QHash<QByteArray, Pending> m_pending;
     QByteArray m_currentLyrics;
     QString m_profile;
-    QSet<QString> m_playlists;
-    void finish(const Pending &flight, CacheManager *manager, QJsonObject response, QString error,
-                qint64 expires = 0);
+    void finish(const Pending &flight, QJsonObject response, QString error);
     void discard(const QByteArray &key);
 };

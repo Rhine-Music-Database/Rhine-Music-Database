@@ -1,0 +1,48 @@
+{
+    "lrc": "[offset:-150]\n[00:03.25]乙\n[00:01.1]甲",
+    "translation": "[00:01.10]译文",
+    "ttml": "<tt><body><p begin=\"00:01.000\" end=\"00:02.000\"><span begin=\"00:01.000\" end=\"00:01.750\">甲</span></p></body></tt>",
+    "recording": { "title": "晚风", "artist": "Group", "album": "Archive", "duration": 180000 },
+    "candidates": [
+        { "id": 1, "name": "晚风 Evening Wind", "duration": 180100, "artists": [{ "name": "Group" }], "album": { "name": "Archive" } },
+        { "id": 2, "name": "晚风 Evening Wind", "duration": 180101, "artists": [{ "name": "Group" }], "album": { "name": "Archive" } },
+        { "id": 3, "name": "晚风 (Live)", "duration": 180000, "artists": [{ "name": "Group" }] },
+        { "id": 4, "name": "晚风", "duration": 180000, "artists": [{ "name": "Else" }] }
+    ],
+    "data": [
+        {
+            "id": "9001",
+            "type": "songs",
+            "attributes": {
+                "name": "夜航",
+                "artistName": "North",
+                "albumName": "潮汐",
+                "durationInMillis": 180000,
+                "isrc": "XXABC2500001",
+                "audioVariants": ["lossless"]
+            },
+            "relationships": {
+                "albums": { "data": [{ "id": "9002", "type": "albums" }] },
+                "artists": { "data": [{ "id": "31", "type": "artists", "attributes": { "name": "North" } }] }
+            }
+        },
+        { "id": "9003", "type": "songs", "attributes": { "name": "回声", "durationInMillis": 12000 } },
+        {
+            "id": "9002",
+            "type": "albums",
+            "attributes": { "name": "潮汐", "editorialNotes": { "standard": "Album notes" }, "trackCount": 3 },
+            "relationships": { "tracks": { "data": [
+                { "type": "songs", "id": "9001" },
+                { "type": "songs", "id": "9003" },
+                { "type": "songs", "id": "9001" }
+            ] } }
+        },
+        { "id": "i.a", "type": "library-songs", "attributes": { "name": "夜航", "playParams": { "catalogId": "9001" } } },
+        { "id": "i.b", "type": "library-songs", "attributes": { "name": "离线", "durationInMillis": 9000 } },
+        { "id": "p.a", "type": "library-playlists", "attributes": {
+            "name": "喜爱的歌曲", "canEdit": false, "hasCatalog": true, "isPublic": false, "playParams": { "globalId": "pl.sample" }
+        } },
+        { "id": "i.c", "type": "library-songs", "attributes": { "name": "标题", "durationInMillis": 1500 } },
+        { "id": "i.d", "type": "library-songs", "attributes": { "name": "标题", "durationInMillis": 1501 } }
+    ]
+}

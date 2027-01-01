@@ -1,12 +1,14 @@
 import { catalogId } from './sdk.mjs';
 
-const provider = 'apple.web';
 const catalog = '/v1/catalog/{{storefrontId}}/';
 const library = '/v1/me/library/';
 const types = { song: 'songs', artist: 'artists', album: 'albums', playlist: 'playlists' };
+const kinds = new Map(Object.entries(types).map(([kind, type]) => [type, kind]));
 const personal = { likedSongs: 'songs', likedAlbums: 'albums', userPlaylists: 'playlists' };
 const integer = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
 const text = (value) => (typeof value === 'string' ? value.slice(0, 320) : '');
+// Apple 的编辑歌单用 l 指定封面语言。只允许单个语言标签，不能透传其他查询参数。
+const artworkLocale = /^\?l=[a-z]{2,3}(?:-[A-Za-z]{4})?(?:-[A-Za-z]{2}|-\d{3})?$/;
 
 function check(condition) {
     if (!condition) {
@@ -28,14 +30,14 @@ function artwork(template) {
         return '';
     }
     try {
-        const url = new URL(template.replace('{w}', '600').replace('{h}', '600').replace('{f}', 'jpg'));
+        const url = new URL(template.replace('{w}', '1024').replace('{h}', '1024').replace('{f}', 'jpg'));
         if (
             url.protocol === 'https:' &&
             url.hostname.endsWith('.mzstatic.com') &&
             !url.username &&
             !url.password &&
             !url.port &&
-            !url.search &&
+            (!url.search || artworkLocale.test(url.search)) &&
             !url.hash
         ) {
             return url.href;
@@ -46,19 +48,70 @@ function artwork(template) {
     return '';
 }
 
+function credits(resource) {
+    const rows = resource?.relationships?.artists?.data;
+    const result = [];
+    if (!Array.isArray(rows)) {
+        return result;
+    }
+    for (const artist of rows) {
+        if (!validId(artist?.id)) {
+            continue;
+        }
+        result.push(artist);
+        if (result.length === 10) {
+            break;
+        }
+    }
+    return result;
+}
+
+function applyArtists(fields, resource, related) {
+    const direct = credits(resource);
+    const mapped = related && credits(related);
+    // 资料库的私有艺人编号不能用于目录跳转，仍保留其署名用于显示和歌词匹配。
+    const artists = [];
+    for (const artist of mapped?.length ? mapped : direct) {
+        const id = artist.id;
+        if (artist.type !== 'library-artists' && /^\d{1,24}$/.test(id)) {
+            artists.push({ id, name: text(artist.attributes?.name) });
+        }
+    }
+    if (mapped?.length) {
+        // 目录和资料库使用不同的编号。多歌手时不按数组下标猜测两个关系的对应顺序。
+        for (const artist of artists) {
+            if (artist.name) {
+                continue;
+            }
+            const match = direct.find((entry) => entry.id === artist.id);
+            artist.name = text(match?.attributes?.name);
+            if (!artist.name && artists.length === 1 && direct.length <= 1) {
+                artist.name = text(direct[0]?.attributes?.name) || text(related?.attributes?.artistName);
+            }
+        }
+    }
+    fields.artists = artists;
+    if (!fields.artist && fields.kind === 'song') {
+        const names = direct.map((entry) => text(entry.attributes?.name)).filter(Boolean);
+        fields.artist = text(
+            (names.length ? names : fields.artists.map((entry) => entry.name).filter(Boolean)).join(', '),
+        );
+    }
+}
+
 // 只返回 Qt 列表所需的字段。绝不透传 Apple 的原始资源、播放参数、预览或媒体地址。
 export function normalize(resource) {
     const attributes = resource?.attributes;
     const type = resource?.type;
-    if (!attributes || typeof type !== 'string' || !validId(resource.id)) {
+    const raw = resource?.id;
+    if (!attributes || typeof type !== 'string' || !validId(raw)) {
         return null;
     }
     const isLibrary = type.startsWith('library-');
-    const kind = Object.keys(types).find((name) => types[name] === type.replace(/^library-/, ''));
+    const kind = kinds.get(isLibrary ? type.slice('library-'.length) : type);
     if (!kind) {
         return null;
     }
-    const raw = identifier(resource.id);
     const related = resource.relationships?.catalog?.data?.[0];
     const catalogID = kind === 'song' ? catalogId(resource) : isLibrary ? '' : raw;
     const id = catalogID || (isLibrary ? 'library-' + raw : raw);
@@ -66,15 +119,18 @@ export function normalize(resource) {
         kind,
         id,
         title: text(attributes.name),
-        artist: text(attributes.artistName || attributes.curatorName),
+        artist: text(attributes.artistName || attributes.curatorName || related?.attributes?.artistName),
         album: text(attributes.albumName),
         duration: integer(attributes.durationInMillis),
         cover: artwork(attributes.artwork?.url ?? related?.attributes?.artwork?.url),
         trackCount: integer(attributes.trackCount ?? resource.relationships?.tracks?.meta?.total),
         date: text(attributes.releaseDate),
-        description: text(attributes.description?.standard),
-        provider,
-        key: provider + ':' + kind + ':' + id,
+        description: text(
+            attributes.description?.standard ||
+                attributes.editorialNotes?.standard ||
+                related?.attributes?.editorialNotes?.standard,
+        ),
+        isrc: text(attributes.isrc || related?.attributes?.isrc),
     };
     if (isLibrary) {
         fields.libraryId = raw;
@@ -90,49 +146,53 @@ export function normalize(resource) {
     }
     if (kind === 'song') {
         fields.catalogId = catalogID;
-        if (!catalogID) {
-            fields.description = '仅限资料库，未找到可播放的目录版本';
+        if (isLibrary && !catalogID) {
+            fields.emptyImport =
+                !Object.keys(attributes.playParams ?? {}).length &&
+                !attributes.artistName &&
+                !attributes.albumName &&
+                !attributes.artwork?.url &&
+                Number.isSafeInteger(attributes.durationInMillis) &&
+                attributes.durationInMillis >= 0;
         }
     }
     if (type === 'library-playlists') {
-        const favoriteNames = [
-            '喜爱歌曲',
-            '喜爱的歌曲',
-            '喜愛歌曲',
-            '喜愛的歌曲',
-            '最愛歌曲',
-            '最愛的歌曲',
-            'Favorite Songs',
-            'Favourite Songs',
-        ];
-        fields.appleFavorites =
-            attributes.canEdit === false &&
-            attributes.isPublic === false &&
-            attributes.hasCatalog === true &&
-            Boolean(attributes.playParams?.globalId) &&
-            favoriteNames.includes(fields.title);
-        if (fields.appleFavorites) {
-            fields.title = '喜爱歌曲';
-        }
+        if (typeof attributes.canEdit === 'boolean') fields.canEdit = attributes.canEdit;
+        if (typeof attributes.isPublic === 'boolean') fields.isPublic = attributes.isPublic;
+        fields.hasCatalog = attributes.hasCatalog === true;
+        fields.hasGlobalId = Boolean(attributes.playParams?.globalId);
         fields.canAddTracks = attributes.canEdit === true;
-        fields.owned = fields.canAddTracks;
         fields.lastModifiedDate = text(attributes.lastModifiedDate);
     }
-    const artists = resource.relationships?.artists?.data;
-    fields.artists = (Array.isArray(artists) ? artists : [])
-        .filter((artist) => validId(artist?.id))
-        .slice(0, 10)
-        .map((artist) => ({
-            id: identifier(artist.id),
-            name: text(artist.attributes?.name),
-        }));
-    fields.albumID = text(resource.relationships?.albums?.data?.[0]?.id);
+    applyArtists(fields, resource, related);
+    const album = related?.relationships?.albums?.data?.[0] ?? resource.relationships?.albums?.data?.[0];
+    fields.albumID = validId(album?.id) ? (album.type === 'library-albums' ? 'library-' : '') + album.id : '';
+    if (!fields.album) fields.album = text(album?.attributes?.name || related?.attributes?.albumName);
+    if (kind === 'song') {
+        const variants =
+            Array.isArray(attributes.audioVariants) && attributes.audioVariants.length
+                ? attributes.audioVariants
+                : (related?.attributes?.audioVariants ?? attributes.audioVariants);
+        if (Array.isArray(variants))
+            fields.audioVariants = variants
+                .filter((v) => typeof v === 'string' && v.length <= 64)
+                .slice(0, 16);
+    }
     return fields;
 }
 
-function hasNext(response, offset) {
-    const count = response.data.length;
-    return count > 0 && Boolean(response.next || integer(response.meta?.total) > offset + count);
+function hasNext(response, offset, total = integer(response.meta?.total)) {
+    return response.data.length > 0 && Boolean(response.next || total > offset + response.data.length);
+}
+
+// 歌单、专辑和曲风要一次读完。只有首批带总数时仍按原始行数续读；
+// 中途空页不能作为成功结果落盘。逐页展示的列表则保留空页终止语义。
+function completeBatch(response, offset, previousTotal) {
+    check(Array.isArray(response?.data));
+    const total = integer(response.meta?.total ?? previousTotal);
+    const rawCount = response.data.length;
+    check(rawCount > 0 || (!response.next && offset >= total));
+    return { rawCount, total, more: hasNext(response, offset, total) };
 }
 
 function page(response, offset, kind) {
@@ -147,8 +207,10 @@ function page(response, offset, kind) {
 function source(item) {
     check(item && Object.hasOwn(types, item.kind));
     const id = identifier(item.id);
-    if (item.libraryId) {
-        const libraryId = identifier(item.libraryId);
+    // 同专辑入口只传 albumID。映射成功的歌曲沿用目录详情，保留本地资料库身份。
+    if (item.kind === 'song' && /^\d{1,24}$/.test(id)) return catalog + 'songs/' + id;
+    if (item.libraryId || id.startsWith('library-')) {
+        const libraryId = identifier(item.libraryId || id.slice(8));
         check(item.kind === 'song' || id === 'library-' + libraryId);
         return library + types[item.kind] + '/' + libraryId;
     }
@@ -171,45 +233,60 @@ async function songBatch(read, ids) {
     for (const [key, group] of Object.entries(grouped)) {
         for (let index = 0; index < group.length; index += 25) {
             const query = { ids: group.slice(index, index + 25).join(',') };
+            if (key === 'library') {
+                query.include = 'catalog';
+            } else {
+                query.extend = 'audioVariants';
+            }
             const data = await read((key === 'library' ? library : catalog) + 'songs', query);
             rows.push(...page(data, 0, 'song').items);
         }
     }
-    const songs = new Map(rows.map((song) => [song.id, song]));
+    const songs = new Map();
+    for (const song of rows) songs.set(song.libraryId ? 'library-' + song.libraryId : song.id, song);
     return ids.map((id) => songs.get(id)).filter(Boolean);
 }
 
 // 喜爱歌曲合并本地增删后会从完整曲目重建 ID，不能只传首屏元数据。
 async function detail(read, item) {
     const path = source(item);
-    const own = await read(
-        path,
-        item.libraryId && ['song', 'album', 'playlist'].includes(item.kind) ? { include: 'catalog' } : {},
-    );
+    const fromLibrary = path.startsWith(library);
+    const params = {};
+    if (item.kind === 'song') {
+        params.include = fromLibrary ? 'artists,albums,catalog' : 'artists,albums';
+        if (!fromLibrary) {
+            params.extend = 'audioVariants';
+        }
+    } else if (fromLibrary) {
+        params.include = 'catalog';
+    }
+    const own = await read(path, params);
     const info = normalize(own?.data?.[0]);
     check(info && info.kind === item.kind);
-    // 详情可能省略列表中的系统歌单属性。只沿用同一资料库歌单的标记。
-    if (item.appleFavorites === true && info.kind === 'playlist' && info.libraryId && info.id === item.id) {
-        info.appleFavorites = true;
-        info.title = '喜爱歌曲';
+    if (!fromLibrary && item.kind === 'song' && item.libraryId && info.id === item.id) {
+        info.libraryId = identifier(item.libraryId);
     }
     if (info.kind === 'song' || info.kind === 'artist') {
-        return [info, [], []];
+        return [info, []];
     }
     const tracks = path + '/tracks';
-    const ids = [];
     const songs = [];
     let offset = 0;
+    let total = 0;
     let more;
     do {
         const query = { limit: 100, offset };
-        if (item.libraryId) {
+        if (fromLibrary) {
             query.include = 'catalog';
+        } else {
+            query['extend[songs]'] = 'audioVariants';
         }
-        const result = page(await read(tracks, query), offset, 'song');
-        for (const song of result.items) {
-            ids.push(song.id);
-            songs.push(song);
+        const batch = await read(tracks, query);
+        const result = completeBatch(batch, offset, total);
+        total = result.total;
+        for (const row of batch.data) {
+            const song = normalize(row);
+            if (song?.kind === 'song') songs.push(song);
         }
         // 按原始记录数推进，绝不把服务返回的 next 当作可执行 URL。
         offset += result.rawCount;
@@ -218,21 +295,7 @@ async function detail(read, item) {
             throw new Error('SIZE');
         }
     } while (more);
-    info.trackCount = ids.length;
-    return [info, songs, ids];
-}
-
-function resolveLink(raw) {
-    check(typeof raw === 'string' && raw.length <= 2048 && URL.canParse(raw));
-    const link = new URL(raw);
-    check(link.origin === 'https://music.apple.com' && !link.username && !link.password);
-    const parts = link.pathname.split('/').filter(Boolean);
-    const kind = parts[1];
-    check(/^[a-z]{2}$/.test(parts[0]) && Object.hasOwn(types, kind));
-    const track = kind === 'album' && link.searchParams.get('i');
-    const id = identifier(track || parts.at(-1));
-    check(kind === 'playlist' ? id.startsWith('pl.') : /^\d{1,24}$/.test(id));
-    return { kind: track ? 'song' : kind, id };
+    return [info, songs];
 }
 
 async function discover(read, [tab, start, filter]) {
@@ -269,34 +332,52 @@ async function discover(read, [tab, start, filter]) {
         const result = page({ data: resources }, offset);
         result.rawCount = groups.data.length;
         result.more = hasNext(groups, offset);
+        // total、rawCount 和游标都按推荐组计。组内项目数只用于渲染。
+        result.total = Math.max(integer(groups.meta?.total), offset + result.rawCount + Number(result.more));
         return result;
     }
     const charts = { albums: 'albums', charts: 'songs', playlists: 'playlists' };
     check(Object.hasOwn(charts, tab));
     const type = charts[tab];
     const parameters = { types: type, offset, limit: 25 };
+    if (type === 'songs') {
+        parameters['extend[songs]'] = 'audioVariants';
+    }
     if (typeof filter === 'string' && /^genre:\d+$/.test(filter)) {
         parameters.genre = filter.slice(6);
     }
-    const data = await read(catalog + 'charts', parameters);
-    return page(data?.results?.[type]?.[0] ?? { data: [] }, offset);
+    try {
+        const data = await read(catalog + 'charts', parameters);
+        return page(data?.results?.[type]?.[0], offset);
+    } catch (error) {
+        const code = error?.response?.data?.errors?.[0]?.code ?? error?.code;
+        if (
+            parameters.genre &&
+            Number(error?.response?.status ?? error?.status) === 404 &&
+            String(code) === '40400'
+        )
+            return page({ data: [] }, offset);
+        throw error;
+    }
 }
 
 async function genres(read) {
     const rows = [];
     let offset = 0;
+    let total = 0;
     while (offset < 500) {
-        const result = await read(catalog + 'genres', { offset, limit: 25 });
-        check(Array.isArray(result?.data));
-        for (const row of result.data) {
+        const batch = await read(catalog + 'genres', { offset, limit: 25 });
+        const result = completeBatch(batch, offset, total);
+        total = result.total;
+        for (const row of batch.data) {
             if (/^\d+$/.test(row.id) && row.attributes?.name) {
                 rows.push({ id: row.id, name: text(row.attributes.name) });
             }
         }
-        if (!hasNext(result, offset)) {
+        if (!result.more) {
             break;
         }
-        offset += result.data.length;
+        offset += result.rawCount;
     }
     return rows;
 }
@@ -322,8 +403,8 @@ async function favorites(read, kind, ids) {
 }
 
 // 只从 Qt 已有的明确操作映射到 Apple 接口。不代理任意 method、路径或请求体。
-async function mutate(music, read, [route, values], signal) {
-    const write = async (path, query, body, method = 'POST') => {
+function writer(music, signal) {
+    return async (path, query, body, method = 'POST') => {
         signal.throwIfAborted();
         if (!music.isAuthorized) {
             throw new Error('AUTH');
@@ -336,82 +417,111 @@ async function mutate(music, read, [route, values], signal) {
         const result = await music.api.music(path, query, { fetchOptions });
         return result?.data;
     };
-    const addToLibrary = async (id) => {
-        if (values.addToLibrary === true && values.inLibrary !== true && /^\d+$/.test(id)) {
-            try {
-                await write('/v1/me/library', { 'ids[songs]': id });
-            } catch {
-                // 主操作已经受理。告知用户刷新核对，防止误以为整次失败而重复添加。
-                throw new Error('PARTIAL');
-            }
-        }
-    };
-    if (route === '/playlist/create') {
-        const name = text(values.name).trim();
-        check(name.length > 0 && name.length <= 100);
-        const result = await write(library + 'playlists', {}, { attributes: { name } });
-        const row = result?.data?.[0];
-        check(row?.type === 'library-playlists');
-        const item = normalize(row);
+}
+
+function importCandidate(row) {
+    if (row?.type !== 'songs' || typeof row.id !== 'string' || !/^\d{1,24}$/.test(row.id)) return [];
+    const item = normalize(row);
+    if (!item) return [];
+    const { title, artist, album, duration, isrc } = item;
+    const playable = Object.keys(row.attributes.playParams ?? {}).length > 0;
+    return [{ id: row.id, title, artist, album, duration, isrc, playable }];
+}
+
+async function createPlaylist(write, payload) {
+    const name = text(payload.name).trim();
+    check(name && [...name].length <= 100);
+    const attributes = { name };
+    if (payload.description) attributes.description = text(payload.description);
+    const result = await write(library + 'playlists', {}, { attributes });
+    const row = result?.data?.[0];
+    check(row?.type === 'library-playlists');
+    identifier(row.id);
+    return row;
+}
+
+async function appendTracks(write, read, pid, data, verify) {
+    check(typeof pid === 'string' && pid.startsWith('library-'));
+    const path = library + 'playlists/' + identifier(pid.slice(8));
+    if (verify) {
+        const playlist = normalize((await read(path, {}))?.data?.[0]);
+        check(playlist?.id === pid && playlist.canAddTracks);
+    }
+    await write(path + '/tracks', {}, { data });
+}
+
+async function importTracks(music, read, [action, payload], signal) {
+    signal.throwIfAborted();
+    if (!music.isAuthorized) throw new Error('AUTH');
+    check(payload && typeof payload === 'object' && !Array.isArray(payload));
+    if (action === 'cloud') return true;
+    if (action === 'isrc') {
+        const codes = payload.codes;
+        check(Array.isArray(codes) && codes.length > 0 && codes.length <= 25 && codes.every(validId));
+        const result = await read(catalog + 'songs', { 'filter[isrc]': codes.join(',') });
+        check(Array.isArray(result?.data));
+        return result.data.flatMap(importCandidate);
+    }
+    if (action === 'search') {
+        const term = text(payload.term).trim();
+        check(term);
+        const result = await read(catalog + 'search', { types: 'songs', term, limit: 15 });
+        const songs = result?.results?.songs?.data ?? [];
+        check(Array.isArray(songs));
+        return songs.slice(0, 15).flatMap(importCandidate);
+    }
+    const write = writer(music, signal);
+    if (action === 'create') {
+        const row = await createPlaylist(write, payload);
+        return 'library-' + row.id;
+    }
+    if (!['favorite', 'library', 'append'].includes(action)) throw new Error('UNSUPPORTED');
+    const ids = action === 'favorite' ? [payload.id] : payload.ids;
+    check(Array.isArray(ids) && ids.length > 0 && ids.length <= 15);
+    check(ids.every((id) => typeof id === 'string' && /^\d{1,24}$/.test(id)));
+    if (action === 'append') {
+        await appendTracks(
+            write,
+            read,
+            payload.playlistID,
+            ids.map((id) => ({ id, type: 'songs' })),
+            payload.manual,
+        );
+    } else {
+        const path = action === 'favorite' ? '/v1/me/favorites' : '/v1/me/library';
+        await write(path, { 'ids[songs]': ids.join(',') });
+    }
+    return true;
+}
+
+async function mutate(music, read, [action, values], signal) {
+    const write = writer(music, signal);
+    check(values && typeof values === 'object' && !Array.isArray(values));
+    if (action === 'create') {
+        const item = normalize(await createPlaylist(write, values));
         check(item);
         return { applied: true, item };
     }
-    if (route === '/playlist/tracks') {
-        if (values.op !== 'add' || !values.pid?.startsWith('library-')) {
-            throw new Error('UNSUPPORTED');
-        }
-        const path = library + 'playlists/' + identifier(values.pid.slice(8));
-        const playlist = normalize((await read(path, {}))?.data?.[0]);
-        check(playlist?.id === values.pid && playlist.canAddTracks);
-        const librarySong = values.tracks?.startsWith('library-');
-        const id = identifier(librarySong ? values.tracks.slice(8) : values.tracks);
-        check(librarySong || /^\d+$/.test(id));
-        await write(path + '/tracks', {}, { data: [{ id, type: librarySong ? 'library-songs' : 'songs' }] });
-        if (!librarySong) {
-            await addToLibrary(id);
-        }
-        return { applied: true };
+    if (action === 'append') {
+        const local = values.tracks?.startsWith('library-');
+        const id = identifier(local ? values.tracks.slice(8) : values.tracks);
+        check(local || /^\d{1,24}$/.test(id));
+        await appendTracks(write, read, values.pid, [{ id, type: local ? 'library-songs' : 'songs' }], true);
+        return true;
     }
-    const kinds = {
-        '/like': 'song',
-        '/playlist/subscribe': 'playlist',
-        '/artist/sub': 'artist',
-        '/album/sub': 'album',
-    };
-    if (!Object.hasOwn(kinds, route)) {
-        throw new Error('UNSUPPORTED');
-    }
-    const kind = kinds[route];
+    if (!['setFavorite', 'removeRating', 'addLibrary'].includes(action)) throw new Error('UNSUPPORTED');
     const id = identifier(values.id);
-    if (id.startsWith('library-')) {
-        throw new Error('NO_CATALOG');
-    }
-    check(kind === 'playlist' ? id.startsWith('pl.') : /^\d{1,24}$/.test(id));
-    const remove = route === '/like' && values.like === false;
-    if (remove) {
+    const kind = action === 'addLibrary' ? 'song' : values.kind;
+    check(Object.hasOwn(types, kind));
+    check(kind === 'playlist' ? id.startsWith('pl.') && id.length > 3 : /^\d{1,24}$/.test(id));
+    if (action === 'removeRating') {
+        check(kind === 'song');
         await write('/v1/me/ratings/songs/' + id, {}, undefined, 'DELETE');
     } else {
-        if (route === '/like' ? values.like !== true : values.t !== 1) {
-            throw new Error('UNSUPPORTED');
-        }
-        await write('/v1/me/favorites', { ['ids[' + types[kind] + ']']: id });
-        if (route === '/like') {
-            await addToLibrary(id);
-        }
+        const path = action === 'setFavorite' ? '/v1/me/favorites' : '/v1/me/library';
+        await write(path, { ['ids[' + types[kind] + ']']: id });
     }
-    // 202 仅表示受理。重试读取而不重放写操作，避免重复创建或重复追加。
-    const expected = remove ? 'not-subscribed' : 'subscribed';
-    for (const delay of [250, 750, 1500]) {
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        signal.throwIfAborted();
-        const states = await favorites(read, kind, [id]).catch(() => {
-            throw new Error('UNCONFIRMED');
-        });
-        if (states[id] === expected) {
-            return { state: expected };
-        }
-    }
-    throw new Error('UNCONFIRMED');
+    return true;
 }
 
 export async function query(music, operation, args, signal) {
@@ -424,8 +534,8 @@ export async function query(music, operation, args, signal) {
         signal.throwIfAborted();
         return response.data;
     };
-    if (operation === 'resolveLink') {
-        return resolveLink(args[0]);
+    if (operation === 'importTracks') {
+        return importTracks(music, read, args, signal);
     }
     if (operation === 'suggest') {
         const response = await read(catalog + 'search/hints', { term: text(args[0]), limit: 4 });
@@ -442,7 +552,11 @@ export async function query(music, operation, args, signal) {
         const id = identifier(songs ? args[0].id : args[0]);
         const offset = integer(args[1]);
         const path = catalog + 'artists/' + id + (songs ? '/view/top-songs' : '/albums');
-        return page(await read(path, { limit: 25, offset }), offset, songs ? 'song' : 'album');
+        const params = { limit: 25, offset };
+        if (songs) {
+            params['extend[songs]'] = 'audioVariants';
+        }
+        return page(await read(path, params), offset, songs ? 'song' : 'album');
     }
     if (operation === 'subscriptionStatus' || operation === 'likedState' || operation === 'mutate') {
         if (!music.isAuthorized) {
@@ -462,7 +576,11 @@ export async function query(music, operation, args, signal) {
         check(typeof term === 'string' && term.trim() && term.length <= 100 && integer(offset) === offset);
         check(Object.hasOwn(types, kind));
         const type = types[kind];
-        const response = await read(catalog + 'search', { types: type, term, offset, limit: 20 });
+        const params = { types: type, term, offset, limit: 20 };
+        if (kind === 'song') {
+            params['extend[songs]'] = 'audioVariants';
+        }
+        const response = await read(catalog + 'search', params);
         check(response?.results);
         return page(response.results[type] ?? { data: [] }, offset, kind);
     }

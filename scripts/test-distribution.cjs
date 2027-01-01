@@ -4,7 +4,8 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { distributionArgs, readDistribution } = require('./distribution.cjs');
+const { distributionArgs, readDistribution, deployWindowsMusic } = require('./distribution.cjs');
+const { stageApplication } = require('./installer-windows.cjs');
 const { unlinkArchiveProducts } = require('./xcode-products.cjs');
 
 for (const profile of ['appstore', 'community']) {
@@ -50,7 +51,7 @@ function check(system, expected, env = {}, error) {
 }
 
 test('community platform limits and npm overrides', () => {
-    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL');
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL;MUSICKIT_JS');
     check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Darwin', 'iOS']) {
         check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE' + (system === 'Darwin' ? ';REHEARSAL;MUSICKIT_JS' : ''), {
@@ -59,7 +60,7 @@ test('community platform limits and npm overrides', () => {
             RHINE_ENABLE_D3D12_BACKEND: 'ON',
         });
     }
-    check('Windows', 'UPDATER;SENTRY', {
+    check('Windows', 'UPDATER;SENTRY;MUSICKIT_JS', {
         RHINE_ENABLE_FIDELITYFX: 'OFF',
         RHINE_ENABLE_DSP: 'OFF',
         RHINE_ENABLE_SQL_CACHE: 'OFF',
@@ -70,19 +71,53 @@ test('community platform limits and npm overrides', () => {
     check('Linux', '', { RHINE_ENABLE_FIDELITYFX: 'OF' }, /RHINE_ENABLE_FIDELITYFX must be ON or OFF/);
 });
 
-test('MusicKit JS defaults to the macOS community build and honors explicit opt-out', () => {
+test('MusicKit JS defaults to Windows and macOS community builds and honors explicit opt-out', () => {
     const mac = 'DSP;UPDATER;SENTRY;SQL_CACHE;REHEARSAL';
     check('Darwin', mac + ';MUSICKIT_JS');
     check('Darwin', mac, { RHINE_ENABLE_MUSICKIT_JS: 'OFF' });
     check('Darwin', '', { RHINE_ENABLE_MUSICKIT_JS: 'OF' }, /RHINE_ENABLE_MUSICKIT_JS must be ON or OFF/);
     const enabled = { RHINE_ENABLE_MUSICKIT_JS: 'ON' };
-    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL', enabled);
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL;MUSICKIT_JS', enabled);
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL', {
+        RHINE_ENABLE_MUSICKIT_JS: 'OFF',
+    });
+    check('Windows', '', { RHINE_ENABLE_MUSICKIT_JS: 'OF' }, /RHINE_ENABLE_MUSICKIT_JS must be ON or OFF/);
     check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', enabled);
     check('iOS', 'DSP;UPDATER;SENTRY;SQL_CACHE', enabled);
     for (const system of ['Darwin', 'iOS']) {
         check(system, 'SQL_CACHE', { ...enabled, RHINE_DISTRIBUTION: 'appstore' });
     }
     assert(distributionArgs({}).includes('-URHINE_ENABLE_MUSICKIT_JS'));
+});
+
+test('Windows music payload follows the build flag and rejects partial packages', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-win-music-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const flag = path.join(root, 'rhine-musickit-js.txt');
+    const app = path.join(root, 'app');
+    fs.mkdirSync(app);
+    fs.mkdirSync(path.join(root, 'MusicKitJS'));
+    const files = [
+        'RhineMusicWebHost.exe',
+        'MusicKitJS/player.html',
+        'MusicKitJS/LICENSE.txt',
+        'MusicKitJS/NOTICE.txt',
+    ];
+    for (const file of files) {
+        fs.writeFileSync(path.join(root, file), file);
+    }
+    fs.writeFileSync(flag, 'OFF');
+    deployWindowsMusic(root, app);
+    assert.deepEqual(fs.readdirSync(app), []);
+    fs.writeFileSync(flag, 'ON');
+    deployWindowsMusic(root, app);
+    const staged = path.join(root, 'installer');
+    stageApplication(app, staged);
+    for (const file of files) {
+        assert.equal(fs.readFileSync(path.join(staged, file), 'utf8'), file);
+    }
+    fs.unlinkSync(path.join(root, 'MusicKitJS/player.html'));
+    assert.throws(() => deployWindowsMusic(root, app), /player.html/);
 });
 
 test('appstore ignores cached community overrides and rejects unsupported platforms', () => {

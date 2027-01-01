@@ -5,8 +5,8 @@
 #include <qt_windows.h>
 #endif
 #include "Engine.h"
-#ifdef RHINE_MUSICKIT
-#include "../appstore/MusicKit/AppleMusic.h"
+#ifdef RHINE_APPLE_MUSIC_LIVE
+#include "AppleImportSession.h"
 #endif
 #include "AppStorage.h"
 #include <QClipboard>
@@ -355,6 +355,9 @@ Engine::~Engine() {
     mediaTimer.stop();
     m_archiveSpineTimer.stop();
     m_gamepad.setEnabled(false);
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    m_appleImport.reset();
+#endif
     app.reset();
     host.shutdown();
 }
@@ -1438,8 +1441,25 @@ QVariantMap Engine::importSearchState() const {
     return m_importSearchState;
 }
 
+#ifdef RHINE_APPLE_MUSIC_LIVE
+AppleMusic::ImportSession &Engine::appleImport() {
+    if (!m_appleImport) {
+        m_appleImport = std::make_unique<AppleMusic::ImportSession>(app->music, [this] {
+            clearImportSearch();
+            m_playlistImportState.clear();
+            closePlaylistImport();
+        });
+    }
+    return *m_appleImport;
+}
+#endif
+
 void Engine::startPlaylistImport(QString shareText, QString target, QString customName) {
-#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    if (appleImport().running()) {
+        return;
+    }
+    clearImportSearch();
     const auto normalizedTarget = target == QLatin1String("favorites")
         ? QStringLiteral("favorites")
         : QStringLiteral("newPlaylist");
@@ -1459,26 +1479,11 @@ void Engine::startPlaylistImport(QString shareText, QString target, QString cust
         {QStringLiteral("shareText"), shareText},
         {QStringLiteral("target"), normalizedTarget},
         {QStringLiteral("playlistName"), customName},
-        {QStringLiteral("addFavoriteToLibrary"),
-         host.preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on")},
-        {QStringLiteral("addPlaylistToLibrary"),
-         host.preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on")},
     };
-    AppleMusic::startImport(options, [owner = QPointer<Engine>(this)](QJsonObject update) {
-        if (!owner) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            owner,
-            [owner, update] {
-                if (!owner) {
-                    return;
-                }
-                owner->m_playlistImportState = update.toVariantMap();
-                emit owner->playlistImportStateChanged();
-                owner->wake();
-            },
-            Qt::QueuedConnection);
+    appleImport().start(options, [this](QJsonObject update) {
+        m_playlistImportState = update.toVariantMap();
+        emit playlistImportStateChanged();
+        wake();
     });
 #else
     Q_UNUSED(shareText);
@@ -1486,15 +1491,17 @@ void Engine::startPlaylistImport(QString shareText, QString target, QString cust
     Q_UNUSED(customName);
     m_playlistImportState = {
         {QStringLiteral("phase"), QStringLiteral("failed")},
-        {QStringLiteral("message"), QStringLiteral("仅 App Store 版本支持导入外部歌单。")},
+        {QStringLiteral("message"), QStringLiteral("当前版本不支持导入外部歌单。")},
     };
     emit playlistImportStateChanged();
 #endif
 }
 
 void Engine::cancelPlaylistImport() {
-#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
-    AppleMusic::cancelImport();
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    if (m_appleImport) {
+        m_appleImport->cancel();
+    }
 #endif
 }
 
@@ -1527,7 +1534,7 @@ void Engine::searchImportTrack(QString keyword) {
         emit importSearchStateChanged();
         return;
     }
-#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+#ifdef RHINE_APPLE_MUSIC_LIVE
     m_importSearchState = {
         {QStringLiteral("loading"), true},
         {QStringLiteral("query"), trimmed},
@@ -1537,10 +1544,8 @@ void Engine::searchImportTrack(QString keyword) {
         {QStringLiteral("added"), false},
     };
     emit importSearchStateChanged();
-    AppleMusic::request(
-        QStringLiteral("search"),
-        QJsonArray{trimmed, QStringLiteral("song"), 0},
-        [owner = QPointer<Engine>(this), token, trimmed](QJsonObject reply) {
+    appleImport().search(
+        trimmed, [owner = QPointer<Engine>(this), token, trimmed](QJsonObject reply) {
             if (!owner || owner->m_importSearchGeneration != token) {
                 return;
             }
@@ -1571,15 +1576,16 @@ void Engine::searchImportTrack(QString keyword) {
         {QStringLiteral("loading"), false},
         {QStringLiteral("query"), trimmed},
         {QStringLiteral("items"), QVariantList()},
-        {QStringLiteral("error"), QStringLiteral("仅 App Store 版本支持搜索并添加。")},
+        {QStringLiteral("error"), QStringLiteral("当前版本不支持搜索并添加。")},
     };
     emit importSearchStateChanged();
 #endif
 }
 
 void Engine::addImportSearchTrack(QString catalogId, int sourceIndex, bool fromFailed) {
-#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
-    if (catalogId.isEmpty() || !m_importSearchState.value(QStringLiteral("addingId")).toString().isEmpty()) {
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    if (catalogId.isEmpty() || appleImport().running() ||
+        !m_importSearchState.value(QStringLiteral("addingId")).toString().isEmpty()) {
         return;
     }
     const auto token = m_importSearchGeneration;
@@ -1588,25 +1594,14 @@ void Engine::addImportSearchTrack(QString catalogId, int sourceIndex, bool fromF
     emit importSearchStateChanged();
 
     const auto owner = QPointer<Engine>(this);
-    const auto finishSuccess = [owner, token, sourceIndex, fromFailed]() {
+    const auto finishSuccess = [owner, token, sourceIndex, fromFailed](const QString &libraryWarning) {
         if (!owner) {
             return;
         }
-        const QString listKey = fromFailed ? QStringLiteral("failedWrites") : QStringLiteral("unmatched");
-        auto list = owner->m_playlistImportState.value(listKey).toList();
-        if (sourceIndex >= 0 && sourceIndex < list.size()) {
-            list.removeAt(sourceIndex);
-            owner->m_playlistImportState.insert(listKey, list);
-        }
-        const int written = owner->m_playlistImportState.value(QStringLiteral("writtenCount")).toInt();
-        owner->m_playlistImportState.insert(QStringLiteral("writtenCount"), written + 1);
+        AppleMusic::PlaylistImport::recordManualWrite(owner->m_playlistImportState, sourceIndex, fromFailed,
+                                                      libraryWarning);
         emit owner->playlistImportStateChanged();
 
-        owner->host.appleResponses.clear();
-        if (owner->app) {
-            owner->app->music.refreshPersonal(1);
-            owner->app->music.refreshApplePlaylists();
-        }
         if (owner->m_importSearchGeneration == token) {
             owner->m_importSearchState.insert(QStringLiteral("addingId"), QString());
             owner->m_importSearchState.insert(QStringLiteral("added"), true);
@@ -1638,38 +1633,28 @@ void Engine::addImportSearchTrack(QString catalogId, int sourceIndex, bool fromF
         playlistName = QStringLiteral("导入歌单");
     }
 
-    // 统一复用批量导入后端的写入通道（importAddTrack），避免走易出错的旧 mutate 路径。
     const QJsonObject payload{
         {QStringLiteral("catalogId"), catalogId},
         {QStringLiteral("target"), normalizedTarget},
         {QStringLiteral("playlistID"), existingPid},
         {QStringLiteral("playlistName"), playlistName},
-        {QStringLiteral("addFavoriteToLibrary"),
-         host.preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on")},
-        {QStringLiteral("addPlaylistToLibrary"),
-         host.preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on")},
     };
-    AppleMusic::request(
-        QStringLiteral("importAddTrack"),
-        QJsonArray{payload},
-        [owner, finishSuccess, finishFailure](QJsonObject reply) {
-            if (!owner) {
-                return;
-            }
-            if (reply.value(QStringLiteral("code")).toInt() != 200) {
-                finishFailure(reply.value(QStringLiteral("message")).toString());
-                return;
-            }
-            const auto newId = reply.value(QStringLiteral("value"))
-                                   .toObject()
-                                   .value(QStringLiteral("createdPlaylistID"))
-                                   .toString();
-            if (!newId.isEmpty()) {
-                owner->m_playlistImportState.insert(QStringLiteral("createdPlaylistID"), newId);
-                emit owner->playlistImportStateChanged();
-            }
-            finishSuccess();
-        });
+    appleImport().start(payload, [owner, finishSuccess, finishFailure](QJsonObject event) {
+        if (!owner || event["phase"] == "running") {
+            return;
+        }
+        // 新建已成功但首曲写入失败时，也保留歌单编号，避免下次补录重复创建。
+        const auto newId = event["createdPlaylistID"].toString();
+        if (!newId.isEmpty()) {
+            owner->m_playlistImportState.insert(QStringLiteral("createdPlaylistID"), newId);
+            emit owner->playlistImportStateChanged();
+        }
+        if (event["writtenCount"] == 1) {
+            finishSuccess(event["libraryWarning"].toString());
+        } else {
+            finishFailure(event["message"].toString());
+        }
+    });
 #else
     Q_UNUSED(catalogId);
     Q_UNUSED(sourceIndex);
