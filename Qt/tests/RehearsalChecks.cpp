@@ -691,9 +691,27 @@ int main(int argc, char **argv) {
         if (!check(room.property("lines").toList().isEmpty(), "ignore placeholder lyric")) {
             return 1;
         }
+        emit host.preferenceChanged("lyrics-script", "traditional");
+        if (!check(room.property("lines").toList().isEmpty(), "ignore placeholder after script switch")) {
+            return 1;
+        }
+        second["text"] = QStringLiteral("头发");
+        player.lyrics.applyPlaybackSnapshot({{"document", QJsonObject{{"lines", QJsonArray{first, second}}}}});
+        emit player.lyrics.changed();
+        const auto lyrics = room.property("lines").toList();
+        if (!check(lyrics.size() == 1 && lyrics.first().toMap()["text"] == QStringLiteral("頭髮"),
+                   "filter raw placeholder and display converted lyrics")) {
+            return 1;
+        }
         room.analyze({{"mode", "mix"}});
         room.close();
         const auto local = request("analysis.start");
+        const auto submitted = local["lyrics"].toObject()["document"].toObject();
+        if (!check(submitted["lines"].toArray() == QJsonArray{first, second},
+                   "analysis receives original lyrics regardless of display script")) {
+            return 1;
+        }
+        emit host.preferenceChanged("lyrics-script", "original");
         if (!check(player.mode == "one", "closing the panel keeps a pending manual job in repeat-one")) {
             return 1;
         }

@@ -200,6 +200,8 @@ set(RHINE_PLAYBACK_SOURCES
     Qt/src/PluginControl.h
     Qt/src/LyricsController.cpp
     Qt/src/LyricsController.h
+    Qt/src/LyricsScript.cpp
+    Qt/src/LyricsScript.h
     Qt/src/MusicPlayer.cpp
     Qt/src/MusicPlayer.h
     Qt/src/PlaybackQueue.cpp
@@ -484,6 +486,15 @@ else()
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
+# 词典与 LyricsScript 一起链接，覆盖独立播放服务和 Apple 商店版的进程内播放。
+function(rhine_lyrics_script_resources target name)
+    qt_add_resources(
+        ${target} "${name}"
+        PREFIX "/lyrics-script" BASE "Qt/resources/lyrics-script"
+        FILES Qt/resources/lyrics-script/st-characters.tsv Qt/resources/lyrics-script/st-phrases.tsv
+              Qt/resources/lyrics-script/ts-characters.tsv Qt/resources/lyrics-script/ts-phrases.tsv)
+endfunction()
+rhine_lyrics_script_resources(${RHINE_SYSTEM_CORE} rhine_lyrics_script)
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     target_compile_definitions(RhineCore PUBLIC RHINE_APP_STORE=1)
     if(RHINE_ECHO_SIREN_TEST)
@@ -1896,6 +1907,39 @@ if(MSVC)
     target_compile_options(RhineLyricsControllerRegression PRIVATE /utf-8)
 endif()
 rhine_discover_qt_tests(RhineLyricsControllerRegression qt_lyrics_controller_regression lyrics controller unit)
+
+qt_add_executable(RhineLyricsScriptRegression Qt/tests/lyrics/LyricsScriptChecks.cpp)
+target_include_directories(RhineLyricsScriptRegression PRIVATE Qt/src)
+target_link_libraries(RhineLyricsScriptRegression PRIVATE RhineCore)
+if(WIN32)
+    target_link_libraries(RhineLyricsScriptRegression PRIVATE Psapi)
+endif()
+if(MSVC)
+    target_compile_options(RhineLyricsScriptRegression PRIVATE /utf-8)
+endif()
+rhine_discover_qt_tests(RhineLyricsScriptRegression qt_lyrics_script_regression lyrics script component ISSUE 278)
+rhine_add_test(qt_lyrics_script_benchmark lyrics.script.convert_large_document benchmark
+               "千行逐字歌词转繁体的耗时中位数" ISSUE 278
+               COMMAND RhineLyricsScriptRegression --benchmark)
+set_tests_properties(qt_lyrics_script_benchmark PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+foreach(mode IN ITEMS simplified traditional)
+    rhine_add_test(qt_lyrics_script_load_${mode} lyrics.script.load_${mode} benchmark
+                   "测量歌词字典首次加载与转换耗时（${mode}）" ISSUE 278
+                   COMMAND RhineLyricsScriptRegression --first-load ${mode})
+endforeach()
+
+# 单独链接测试资源，可卸载并恢复词典，不影响产品资源与其他测试进程。
+qt_add_executable(RhineLyricsScriptFaultRegression Qt/tests/lyrics/LyricsScriptFaultChecks.cpp Qt/src/LyricsScript.cpp)
+rhine_lyrics_script_resources(RhineLyricsScriptFaultRegression lyrics_script_test)
+target_link_libraries(RhineLyricsScriptFaultRegression PRIVATE Qt6::Core)
+target_include_directories(RhineLyricsScriptFaultRegression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineLyricsScriptFaultRegression PRIVATE /utf-8)
+endif()
+rhine_add_test(qt_lyrics_script_fault_regression lyrics.script.recover_missing_dictionary component
+               "词典缺失时原文回退、按方向告警一次并在恢复后重试" ISSUE 278 ISOLATED
+               COMMAND RhineLyricsScriptFaultRegression)
 
 qt_add_executable(RhineCommentsControllerRegression Qt/tests/comments/CommentsControllerChecks.cpp)
 target_include_directories(RhineCommentsControllerRegression PRIVATE Qt/src)

@@ -2542,6 +2542,7 @@ const QStringList &preferenceKeys() {
         "apple-add-favorite-songs",
         "provider",
         "lyrics-cache",
+        "lyrics-script",
         "lyrics-blur",
         "lyrics-font-scale",
         "lyrics-global-offset-ms",

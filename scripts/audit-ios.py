@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 
+from audit_licenses import audit_opencc
 from audit_render import audit_render
 
 if not __debug__:
@@ -179,6 +180,7 @@ assert not any(child.name.lower() == "resources" for child in app.iterdir()), (
     "Legacy bundle layout"
 )
 resources = app / "RhineAssets"
+audit_opencc(resources)
 bridge_files = [
     "MusicBridge/worker.cjs",
     "MusicBridge/ios-runtime.cjs",
