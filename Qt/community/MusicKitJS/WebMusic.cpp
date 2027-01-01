@@ -30,7 +30,11 @@ QString messageFor(const QString &code) {
         {"TIMEOUT", "Apple Music 请求超时，请重试"},
         {"RATE", "请求过于频繁，请稍后重试"},
         {"SIZE", "Apple Music 返回的数据过大"},
+#ifdef Q_OS_WIN
+        {"HOST", "Apple Music 播放组件不可用，请检查 Microsoft Edge WebView2 运行时后重试"},
+#else
         {"HOST", "Apple Music 播放组件不可用，请重新连接"},
+#endif
         {"UNSUPPORTED", "Apple Music 暂不支持此操作"},
         {"PLAYBACK", "Apple Music 播放失败，请检查授权和输出设备"},
     };
@@ -58,9 +62,13 @@ QByteArray encode(const QJsonObject &command) {
 }
 
 QString WebMusic::executable() {
-    // 服务与 WebKit 宿主是同一个已签名应用中的相邻 helper，禁止从 PATH 或插件目录装载。
+    // 只装载同一发行包中的宿主，禁止从 PATH 或插件目录装载。
+#ifdef Q_OS_WIN
+    return QCoreApplication::applicationDirPath() + "/RhineMusicWebHost.exe";
+#else
     return QDir::cleanPath(QCoreApplication::applicationDirPath() +
                            "/../../../RhineMusicWebHost.app/Contents/MacOS/RhineMusicWebHost");
+#endif
 }
 
 WebMusic::WebMusic(QString program, QString savedProfile, std::function<void()> changed)

@@ -1,11 +1,11 @@
-// 使用临时应用副本。页面无网络、无账号，不打开窗口，使用独立的 WebKit 存储。
+// 使用临时应用副本。页面无网络、无账号，不打开窗口，使用独立的浏览器存储。
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 // 使用应用打包的页面，模拟签发与 SDK。第二次启动只允许恢复，不能再次授权或签发。
@@ -74,15 +74,26 @@ function mockApple() {
     };
 }
 
-const original = process.argv[2];
+const windows = process.platform === 'win32';
+const original = windows ? dirname(process.argv[2]) : process.argv[2];
+const packaged = windows && process.argv[3] === '--package';
 const root = mkdtempSync(join(tmpdir(), 'rhine-profile-'));
-const app = join(root, 'RhineMusicWebHost.app');
-const binary = 'Contents/MacOS/RhineMusicWebHost';
+const app = join(root, windows ? 'host' : 'RhineMusicWebHost.app');
+const binary = windows ? 'RhineMusicWebHost.exe' : 'Contents/MacOS/RhineMusicWebHost';
+const resources = windows ? 'MusicKitJS' : 'Contents/Resources';
 const info = 'Contents/Info.plist';
 
 async function request(profile, op, delayExit = false) {
-    const child = spawn(join(app, binary), [], {
-        env: { HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root },
+    const child = spawn(join(packaged ? original : app, binary), [], {
+        env: windows
+            ? {
+                  ...process.env,
+                  QT_QPA_PLATFORM: 'windows',
+                  TEMP: root,
+                  TMP: root,
+                  WEBVIEW2_USER_DATA_FOLDER: join(root, profile),
+              }
+            : { HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root },
         stdio: ['pipe', 'pipe', 'ignore'],
     });
     const closed = once(child, 'close');
@@ -112,7 +123,7 @@ async function request(profile, op, delayExit = false) {
             }
             return;
         }
-        if (op === 'logout') {
+        if (op === 'logout' && !packaged) {
             child.stdin.write(JSON.stringify({ v: 1, id: 2, op: 'account', args: [], generation: 0 }) + '\n');
             assert.equal(JSON.parse((await lines.next()).value).value?.authorized, true);
             logoutTimer = setTimeout(() => child.kill('SIGKILL'), 5000);
@@ -121,7 +132,9 @@ async function request(profile, op, delayExit = false) {
         const frame = await lines.next();
         clearTimeout(logoutTimer);
         // 收到授权结果立即模拟换源或退出，不能用等待掩盖未完成的存储写入。
-        if (delayExit) {
+        if (delayExit && windows) {
+            assert.ok(child.kill('SIGKILL'));
+        } else if (delayExit) {
             // 仅挂起本次启动的隔离宿主，模拟 WebKit 退出超过父进程等待时间。兜底恢复以免残留。
             assert.ok(child.kill('SIGSTOP'));
             setTimeout(() => child.kill('SIGCONT'), 900).unref();
@@ -149,32 +162,42 @@ async function request(profile, op, delayExit = false) {
     }
 }
 
-try {
-    mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
-    mkdirSync(join(app, 'Contents/Resources'));
+async function verify() {
+    if (packaged) {
+        // 直接运行待发布的宿主与原始页面。空档案退出无需配置 SDK，也不会发起授权或网络请求。
+        assert.deepEqual(await request('', 'logout'), { v: 1, id: 1, value: true });
+        return;
+    }
+    mkdirSync(dirname(join(app, binary)), { recursive: true });
+    mkdirSync(join(app, resources));
     copyFileSync(join(original, binary), join(app, binary));
-    copyFileSync(join(original, info), join(app, info));
-    const identifier = 'rhine.test.webmusic.' + randomUUID().toLowerCase();
-    execFileSync('/usr/bin/plutil', [
-        '-replace',
-        'CFBundleIdentifier',
-        '-string',
-        identifier,
-        join(app, info),
-    ]);
-    const page = readFileSync(join(original, 'Contents/Resources/player.html'), 'utf8');
+    if (!windows) {
+        copyFileSync(join(original, info), join(app, info));
+        const identifier = 'rhine.test.webmusic.' + randomUUID().toLowerCase();
+        execFileSync('/usr/bin/plutil', [
+            '-replace',
+            'CFBundleIdentifier',
+            '-string',
+            identifier,
+            join(app, info),
+        ]);
+    }
+    const page = readFileSync(join(original, resources, 'player.html'), 'utf8');
     const production = page.match(/<script>([\s\S]+)<\/script>/)[1];
     const script = '(' + mockApple.toString() + ')();\n' + production;
     const hash = createHash('sha256').update(script).digest('base64');
     writeFileSync(
-        join(app, 'Contents/Resources/player.html'),
+        join(app, resources, 'player.html'),
         page
             .replace(/connect-src [^;]+;/, "connect-src 'none';")
             .replace(/script-src [^;]+;/, "script-src 'sha256-" + hash + "';")
             .replace(production, () => script),
     );
-    execFileSync('/usr/bin/codesign', ['-f', '-s', '-', app], { stdio: 'pipe' });
-    for (let round = 1; round <= 10; ++round) {
+    if (!windows) {
+        execFileSync('/usr/bin/codesign', ['-f', '-s', '-', app], { stdio: 'pipe' });
+    }
+    const rounds = windows ? 2 : 10;
+    for (let round = 1; round <= rounds; ++round) {
         const profile = randomUUID();
         assert.equal((await request(profile, 'loginBegin', round === 1)).value?.authorized, true);
         assert.equal(
@@ -196,7 +219,15 @@ try {
             assert.equal((await request(profile, 'account')).error, 'SESSION');
         }
     }
-    console.log('WebKit 档案连续 10 轮即时重启、强制退出、暂停换签、账号隔离和主动断开通过');
+    console.log(
+        windows ? 'WebView2' : 'WebKit',
+        rounds,
+        '轮即时重启、强制退出、暂停换签、账号隔离和主动断开通过',
+    );
+}
+
+try {
+    await verify();
 } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
 }

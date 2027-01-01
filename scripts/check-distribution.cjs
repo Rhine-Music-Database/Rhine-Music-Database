@@ -24,6 +24,38 @@ if (mac) {
         assert(!fs.existsSync(host), 'Unexpected community helper: RhineMusicWebHost.app');
     }
 }
+if (win) {
+    const flag = fs.readFileSync(path.join(build, 'rhine-musickit-js.txt'), 'utf8').trim();
+    assert(['ON', 'OFF'].includes(flag), 'Invalid MusicKit JS build setting');
+    if (values.expect === 'default') {
+        assert.equal(flag, 'ON', 'Missing built-in Windows Apple Music');
+    }
+    if (flag === 'ON') {
+        for (const name of [layout.executable, 'RhinePlaybackService.exe']) {
+            const binary = fs.readFileSync(path.join(app, name));
+            assert(binary.includes('apple.web', 0, 'utf16le'), name + ' missing Apple Music provider');
+        }
+    }
+    for (const file of [
+        'RhineMusicWebHost.exe',
+        'MusicKitJS/player.html',
+        'MusicKitJS/LICENSE.txt',
+        'MusicKitJS/NOTICE.txt',
+    ]) {
+        const target = path.join(app, file);
+        assert.equal(fs.existsSync(target), flag === 'ON', 'Unexpected Windows Apple Music payload: ' + file);
+        if (flag === 'ON') {
+            assert(fs.readFileSync(target).equals(fs.readFileSync(path.join(build, file))), file);
+        }
+    }
+    if (values.expect === 'default') {
+        execFileSync(process.execPath, [
+            path.join(__dirname, '../Qt/community/MusicKitJS/tests/session.mjs'),
+            path.resolve(app, 'RhineMusicWebHost.exe'),
+            '--package',
+        ]);
+    }
+}
 // CI 的预期独立于生成清单，防止配置和产物一起回退到默认值。
 if (values.expect !== undefined) {
     assert(['default', 'trimmed'].includes(values.expect), 'Expected default or trimmed');

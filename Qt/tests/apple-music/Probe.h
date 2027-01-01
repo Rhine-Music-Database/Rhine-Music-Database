@@ -4,7 +4,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#ifdef Q_OS_DARWIN
 #include <sys/resource.h>
+#endif
 
 namespace AppleProbe {
 // 两个 macOS 测试进程分别记录峰值 RSS 和 CPU 时间。Darwin 的 ru_maxrss 单位为字节。
@@ -13,6 +15,7 @@ inline bool processUsage(const QString &edition) {
     if (root.isEmpty()) {
         return true;
     }
+#ifdef Q_OS_DARWIN
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage) != 0) {
         return false;
@@ -24,6 +27,10 @@ inline bool processUsage(const QString &edition) {
                           .toJson();
     QFile report(root + "/" + edition + ".usage.json");
     return report.open(QIODevice::WriteOnly) && report.write(data) == data.size() && report.flush();
+#else
+    Q_UNUSED(edition)
+    return false; // P0 的进程资源采样仅在 Darwin 上运行。
+#endif
 }
 
 // 端到端为单次观测，包含 Qt 等待事件的开销，不能据此推断真实出声延迟。

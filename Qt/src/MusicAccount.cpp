@@ -787,7 +787,9 @@ void MusicLibrary::startLogin() {
         loginStatus = status = QStringLiteral("请在 Apple Music 窗口中继续登录");
         changed();
         const auto token = ++m_loginGeneration;
+#ifdef Q_OS_MACOS
         WebMusic::prepareLoginWindow();
+#endif
         api.call("loginBegin", {}, [this, token](MusicReply reply) {
             if (!reply.ok()) {
                 status = reply.error;

@@ -1,10 +1,11 @@
 # Apple Music 开发与回归
 
-界面和资料库通过 `MusicApi` 调用 `Host`。同一个业务操作在原生版使用 `/native/apple/{operation}`，在 macOS 社区版使用 `/native/apple.web/{operation}`。新增业务先看 [公共 C++ 层](../Qt/apple-music/CMakeLists.txt) 和 [来源能力表](../Qt/apple-music/AppleSource.cpp)。登录、播放器和平台权限由对应适配器负责。
+界面和资料库通过 `MusicApi` 调用 `Host`。同一个业务操作在原生版使用 `/native/apple/{operation}`，在 Windows 和 macOS 社区版使用 `/native/apple.web/{operation}`。新增业务先看 [公共 C++ 层](../Qt/apple-music/CMakeLists.txt) 和 [来源能力表](../Qt/apple-music/AppleSource.cpp)。登录、播放器和平台权限由对应适配器负责。
 
 | 发行方式 | 调用路径 | 保留的平台职责 |
 | --- | --- | --- |
 | iOS、iPadOS 和 macOS App Store | [AppleMusic.cpp](../Qt/appstore/MusicKit/AppleMusic.cpp) → [Bridge.swift](../Qt/appstore/MusicKit/Bridge.swift) → 原生 MusicKit | 系统授权、订阅、MusicKit 对象、系统队列与中断、系统翻译 |
+| Windows 社区版 | 后台播放服务 → [WebMusic](../Qt/community/MusicKitJS/WebMusic.cpp) → [WebView2 宿主](../Qt/community/MusicKitJS/WindowsHost.cpp) → [MusicKit JS](../Qt/community/MusicKitJS/web/bridge.mjs) | 官方登录窗口、独立用户数据目录、令牌更新和 WebView2 播放 |
 | macOS 社区版 | 后台播放服务 → [WebMusic](../Qt/community/MusicKitJS/WebMusic.cpp) → WebKit 宿主 → [MusicKit JS](../Qt/community/MusicKitJS/web/bridge.mjs) | 官方登录窗口、站点数据、令牌更新、WebKit 播放。译文取自歌词源 |
 
 两版分别持有会话和缓存。社区版不编译 Swift，商店版不打包网页、WebKit 辅助进程或社区版文案。关闭 `RHINE_ENABLE_MUSICKIT_JS` 的社区版、未启用 Apple Music 的平台和独立的 Siren 测试渠道不会装配该来源。社区版的连接、断开和音频诊断见 [MusicKit JS](../Qt/community/MusicKitJS/README.md)。

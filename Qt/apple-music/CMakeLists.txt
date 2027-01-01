@@ -1,3 +1,6 @@
+if(MSVC)
+    add_compile_options(/utf-8 /bigobj)
+endif()
 add_library(
     RhineAppleMusicCore STATIC
     AppleSource.cpp
@@ -20,6 +23,8 @@ target_include_directories(RhineAppleMusicCore PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(RhineAppleMusicCore PUBLIC Qt6::Core Qt6::Network)
 if(APPLE)
     target_link_libraries(RhineAppleMusicCore PRIVATE "-framework CoreFoundation")
+elseif(WIN32)
+    target_link_libraries(RhineAppleMusicCore PRIVATE icu)
 endif()
 target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineAppleMusicCore)
 

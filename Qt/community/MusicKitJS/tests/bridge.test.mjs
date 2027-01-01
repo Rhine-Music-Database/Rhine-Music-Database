@@ -26,7 +26,10 @@ const script = page.match(/<script>([\s\S]+)<\/script>/)[1];
 const origin = 'http://127.0.0.1:18769';
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
-function fixture(authorized = false, { store, ttl = 3600, offset = 0, configureFailure, configuring } = {}) {
+function fixture(
+    authorized = false,
+    { store, ttl = 3600, offset = 0, configureFailure, configuring, webview2 } = {},
+) {
     const now = 1800000000 + offset;
     let elapsed = 0;
     const timers = new Set();
@@ -85,6 +88,7 @@ function fixture(authorized = false, { store, ttl = 3600, offset = 0, configureF
         'unsigned',
     ].join('.');
     const window = {
+        chrome: { webview: webview2 },
         localStorage: store,
         MusicKit: {
             PlaybackStates: { ended: 4 },
@@ -159,6 +163,43 @@ function fixture(authorized = false, { store, ttl = 3600, offset = 0, configureF
         },
     };
 }
+
+test('Windows 宿主走 WebView2 消息通道，复用授权、播放与撤销逻辑', async () => {
+    const frames = [];
+    let receive;
+    const webview2 = {
+        addEventListener(event, listener) {
+            assert.equal(event, 'message');
+            receive = listener;
+        },
+        postMessage(message) {
+            frames.push(JSON.parse(JSON.stringify(message)));
+        },
+    };
+    const service = fixture(false, { webview2 });
+    assert.deepEqual(frames.shift(), { v: 1, event: 'ready' });
+    const command = (id, op, args = []) => receive({ data: { v: 1, id, op, args, generation: 3 } });
+    await receive({ data: { id: 9, op: 'loginBegin', args: [] } });
+    assert.equal(frames.length, 0);
+    await command(1, 'loginBegin');
+    await command(2, 'account');
+    for (const id of [1, 2]) {
+        assert.deepEqual(frames.shift(), {
+            v: 1,
+            event: 'reply',
+            id,
+            result: { value: { authorized: true } },
+        });
+    }
+    await command(3, 'playback', ['123', 0, false, 0.5]);
+    assert.ok(frames.some((frame) => frame.event === 'state' && frame.generation === 3));
+    assert.equal(frames.at(-1).result.value, true);
+    await command(4, 'logout');
+    assert.equal(frames.at(-1).result.value, true);
+    assert.ok(service.calls.includes('unauthorize'));
+    assert.equal(service.messages.length, 0);
+    assert.doesNotMatch(JSON.stringify(frames), /private-user-token|unsigned/);
+});
 
 function profileStore() {
     const data = new Map();

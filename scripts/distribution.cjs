@@ -24,4 +24,21 @@ function readDistribution(build) {
     return config;
 }
 
-module.exports = { distributionArgs, readDistribution };
+// 只按当前配置复制，避免同一构建目录中上次留下的宿主进入关闭功能的包。
+function deployWindowsMusic(build, app) {
+    const flag = fs.readFileSync(path.join(build, 'rhine-musickit-js.txt'), 'utf8').trim();
+    if (flag === 'OFF') {
+        return;
+    }
+    if (flag !== 'ON') {
+        throw new Error('Invalid Windows MusicKit JS build setting');
+    }
+    const host = 'RhineMusicWebHost.exe';
+    fs.copyFileSync(path.join(build, host), path.join(app, host));
+    fs.mkdirSync(path.join(app, 'MusicKitJS'), { recursive: true });
+    for (const file of ['player.html', 'LICENSE.txt', 'NOTICE.txt']) {
+        fs.copyFileSync(path.join(build, 'MusicKitJS', file), path.join(app, 'MusicKitJS', file));
+    }
+}
+
+module.exports = { distributionArgs, readDistribution, deployWindowsMusic };

@@ -17,7 +17,9 @@ class WebMusic final : public QObject {
   public:
     static inline const QString Id = QStringLiteral("apple.web");
     static QJsonObject descriptor();
+#ifdef Q_OS_MACOS
     static void prepareLoginWindow();
+#endif
     static QString catalogQuality(const QJsonObject &song);
     // 资料库详情使用原标识，收藏只接受目录标识。
     static QJsonValue favoriteId(const QJsonObject &item) {

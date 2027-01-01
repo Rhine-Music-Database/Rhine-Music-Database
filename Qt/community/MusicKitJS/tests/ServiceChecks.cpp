@@ -284,7 +284,11 @@ int checkRemote(const QString &directory) {
     CHECK(service.snapshot()["state"].toObject()["audioVariant"] == "最高支持高解析度无损");
     const auto details = WebMusicDiagnostics::details(diagnostics.toVariantMap());
     CHECK(details.contains("音频输出链路 · 播放中"));
+#ifdef Q_OS_WIN
+    CHECK(details.contains("\nMusicKit JS → WebView2 → Windows 系统输出\n"));
+#else
     CHECK(details.contains("\nMusicKit JS → WKWebView → macOS 系统输出\n"));
+#endif
     CHECK(details.contains("SDK 未提供"));
     CHECK(!details.contains("QAudio") && !details.contains("AVPlayer"));
     PlaybackDiagnostics recorder;
@@ -394,17 +398,10 @@ int checkPendingProfile(const QString &directory) {
     Host host(directory, true, nullptr, false, nullptr, {}, Host::CredentialStorage::MemoryOnly);
     WebMusicTestAccess::install(host);
     host.offline = false;
-    host.setPreference("provider", WebMusic::Id);
+    host.setPreference("provider", "local");
     const auto key = "account-id-" + WebMusic::Id;
     host.setPreference(key, "");
     MusicLibrary music(&host, {});
-    qputenv("RHINE_TEST_WEB_DENIED", "1");
-    music.startLogin();
-    const bool rejected = until([&] { return !music.accountLoading && music.loginPhase == "failed"; });
-    qunsetenv("RHINE_TEST_WEB_DENIED");
-    CHECK(rejected && music.uid.isEmpty() && !host.authenticated());
-    const auto pending = host.preference(key);
-    CHECK(!QUuid(pending).isNull());
     Glyphs glyphs(qEnvironmentVariable("RHINE_RESOURCES"));
     NativeHud hud(&host, &glyphs, &music, {});
     hud.reduced = true;
@@ -412,6 +409,20 @@ int checkPendingProfile(const QString &directory) {
     hud.draw({{"mode", "archive"}}, 1920., 1.);
     hud.action("settings:category:sources");
     hud.draw({{"mode", "archive"}}, 1920., 2.);
+    // 从其他音源进入设置，确保无需预选 Apple Music 或安装插件就能连接。
+    const auto action = "provider:" + WebMusic::Id;
+    CHECK(music.isLocal() && hasLabel(hud, "Apple Music") && !settingsButton(hud, action).isEmpty());
+    hud.action(action);
+    hud.draw({{"mode", "archive"}}, 1920., 3.);
+    CHECK(music.provider == WebMusic::Id && !settingsButton(hud, "music:login").isEmpty());
+    qputenv("RHINE_TEST_WEB_DENIED", "1");
+    music.startLogin();
+    const bool rejected = until([&] { return !music.accountLoading && music.loginPhase == "failed"; });
+    qunsetenv("RHINE_TEST_WEB_DENIED");
+    CHECK(rejected && music.uid.isEmpty() && !host.authenticated());
+    const auto pending = host.preference(key);
+    CHECK(!QUuid(pending).isNull());
+    hud.draw({{"mode", "archive"}}, 1920., 4.);
     const auto connect = settingsButton(hud, "music:login");
     const auto disconnect = settingsButton(hud, "music:logout");
     CHECK(!connect.isEmpty() && !disconnect.isEmpty() && hasLabel(hud, "断开 Apple Music"));
@@ -420,7 +431,7 @@ int checkPendingProfile(const QString &directory) {
     CHECK(captureSettings(hud, glyphs, host, "web.pending.png"));
     hud.action("music:logout");
     CHECK(host.preference(key).isEmpty() && music.uid.isEmpty());
-    hud.draw({{"mode", "archive"}}, 1920., 3.);
+    hud.draw({{"mode", "archive"}}, 1920., 5.);
     CHECK(settingsButton(hud, "music:logout").isEmpty());
     music.startLogin();
     CHECK(until([&] { return !music.accountLoading && !music.uid.isEmpty(); }));
@@ -806,7 +817,8 @@ int checkLateCatalogQuality(Host &host, MusicPlayer &player, const QJsonObject &
             return;
         }
         const QJsonArray ids{track["id"]};
-        host.requestJson("/native/apple.web/songs", {{"args", QJsonArray{ids}}, {"_bypassCache", true}},
+        const QJsonArray args{QJsonValue(ids)};
+        host.requestJson("/native/apple.web/songs", {{"args", args}, {"_bypassCache", true}},
                          [owner = QPointer(&player)](QJsonObject reply, QString) {
                              if (owner && reply["body"].toObject()["code"] == 200) {
                                  owner->state["audioVariant"] = "立体声";

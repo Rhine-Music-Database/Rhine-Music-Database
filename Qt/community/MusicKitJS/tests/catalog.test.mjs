@@ -221,6 +221,9 @@ test('曲目详情、批量、榜单和歌单随原请求读取支持的音质�
         { data: [row] },
     ]);
     const [detail] = await api.run('detail', { kind: 'song', id: '42' });
+    // 单曲补查也必须保留 ID 数组，扁平参数应在访问 Apple 前被拒绝。
+    await assert.rejects(api.run('songs', '42'), /INVALID_RESPONSE/);
+    assert.equal(api.calls.length, 1);
     const [batch] = await api.run('songs', ['42']);
     const chart = await api.run('discover', 'charts', 0, '');
     const [, tracks] = await api.run('detail', { kind: 'playlist', id: 'pl.1' });

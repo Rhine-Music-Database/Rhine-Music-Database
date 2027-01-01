@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const { app: defaultAppPath, resourceDirectory } = require('./app-layout.cjs');
 const { buildVersion, packageIdentity, sentryEnvironment } = require('./release-version.cjs');
 const { spawnSync } = require('node:child_process');
-const { distributionArgs, readDistribution } = require('./distribution.cjs');
+const { distributionArgs, readDistribution, deployWindowsMusic } = require('./distribution.cjs');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
 const win = process.platform === 'win32';
@@ -1202,6 +1202,7 @@ function deployApp(qt, config, buildDirectory, existingBundle = '') {
             'output/qt-build/RhinePlaybackService.exe',
             path.join(app, 'RhinePlaybackService.exe'),
         );
+        deployWindowsMusic(buildDirectory, app);
         for (const name of ['crashpad_handler.exe', 'RhineCrashReporter.exe', 'crashpad_wer.dll']) {
             fs.copyFileSync(path.join('output/qt-build', name), path.join(app, name));
         }

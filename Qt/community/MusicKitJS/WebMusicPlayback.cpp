@@ -71,8 +71,9 @@ void MusicPlayer::prepareWebMusic(const QJsonObject &track, quint64 generation, 
             if (generation != m_generation || failed || !state["audioVariant"].toString().isEmpty()) {
                 return;
             }
+            // songs 的首个参数是 ID 数组。显式包装，避免旧版 Clang 选择 QJsonArray 拷贝构造。
             m_api->call(
-                "songs", {QJsonArray{id}},
+                "songs", {QJsonValue(QJsonArray{id})},
                 [this, id](MusicReply result) {
                     if (!result.ok() || failed || !state["audioVariant"].toString().isEmpty()) {
                         return;

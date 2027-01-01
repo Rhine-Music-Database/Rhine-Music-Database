@@ -1,8 +1,11 @@
 import { developerCredentials, fetchDeveloperToken, loadSdk } from './sdk.mjs';
 import { query } from './catalog.mjs';
 import { requestFailure, WebPlayer } from './player.mjs';
+import { connectWebView2 } from './webview2.mjs';
 
-const send = (message) => window.webkit.messageHandlers.rhineMusic.postMessage({ v: 1, ...message });
+const send = window.chrome?.webview
+    ? connectWebView2(window.chrome.webview)
+    : (message) => window.webkit.messageHandlers.rhineMusic.postMessage({ v: 1, ...message });
 const button = document.querySelector('#confirm');
 let sdk;
 let session;

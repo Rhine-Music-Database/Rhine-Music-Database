@@ -8,6 +8,9 @@
 #include <tuple>
 #ifdef Q_OS_DARWIN
 #include <CoreFoundation/CoreFoundation.h>
+#elif defined(Q_OS_WIN)
+#include <icu.h>
+#include <memory>
 #endif
 
 namespace AppleMusic::Song {
@@ -40,6 +43,28 @@ QString transform(const QString &text, bool latin) {
     const auto result = QString::fromCFString(copy);
     CFRelease(copy);
     return result;
+#elif defined(Q_OS_WIN)
+    // 复用 Windows 系统 ICU。每个线程只创建一次转换器，避免逐条候选重复加载词典。
+    const auto open = [](const char16_t *id) {
+        UErrorCode status = U_ZERO_ERROR;
+        auto *handle = utrans_openU(id, -1, UTRANS_FORWARD, nullptr, 0, nullptr, &status);
+        return std::unique_ptr<UTransliterator, decltype(&utrans_close)>(handle, utrans_close);
+    };
+    static thread_local const auto hans = open(u"Hant-Hans");
+    static thread_local const auto roman = open(u"Any-Latin");
+    const auto &converter = latin ? roman : hans;
+    if (converter && text.size() < std::numeric_limits<int32_t>::max() / 8) {
+        auto output = text.toStdU16String();
+        int32_t length = int32_t(output.size());
+        int32_t limit = length;
+        output.resize(8 * output.size() + 1);
+        UErrorCode status = U_ZERO_ERROR;
+        utrans_transUChars(converter.get(), output.data(), &length, int32_t(output.size()), 0, &limit, &status);
+        if (U_SUCCESS(status)) {
+            return QString::fromUtf16(output.data(), length);
+        }
+    }
+    return latin ? QString() : text;
 #else
     return latin ? QString() : text;
 #endif
