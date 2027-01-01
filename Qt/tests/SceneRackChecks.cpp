@@ -11,15 +11,19 @@ void resizeWindow(NativeScene &scene, int width, int height) {
     scene.resize(width / (height / 1080.), 1080.);
 }
 
-void openSong(NativeScene &scene, bool glass = true) {
+void prepareArchive(NativeScene &scene, bool glass) {
     scene.theme(glass);
     scene.setGlassCase(glass);
     scene.setMode("archive");
     const QJsonObject song{{"key", "fixture-song"}, {"kind", "song"}};
     scene.setArchiveColumns(
         QJsonArray{QJsonObject{{"key", "fixture"}, {"position", 0}, {"songs", QJsonArray{song}}}}, 0, 0);
-    scene.setMode("detail");
     scene.musicIdentity(song["key"].toString());
+}
+
+void openSong(NativeScene &scene, bool glass = true) {
+    prepareArchive(scene, glass);
+    scene.setMode("detail");
 }
 
 struct Parts {
@@ -116,6 +120,35 @@ class SceneRackTests : public QObject {
             const auto drawn = parts(frame);
             QVERIFY(drawn.racks > 0);
             QCOMPARE(drawn.spines > 1, glass);
+        }
+    }
+
+    Q_SLOT void boot_to_archive_data() {
+        keep_boot_racks_data();
+    }
+
+    RHINE_TEST(boot_to_archive, "极窄竖屏启动结束直接进入资料库时持续显示架体") {
+        QFETCH(bool, glass);
+        NativeScene scene(root);
+        QVERIFY2(scene.ready(), qPrintable(scene.failure));
+        resizeWindow(scene, 345, 1339);
+        prepareArchive(scene, glass);
+        scene.setMode("boot");
+        scene.freeze(35. - 1. / 60.);
+        const auto before = scene.sample(0., true, false);
+        QCOMPARE(before["mode"].toString(), QStringLiteral("boot"));
+        QVERIFY(parts(before).racks > 0);
+        scene.freeze(35.);
+        QVERIFY(scene.bootFinishedAt(1. / 60.));
+        scene.setMode("archive");
+        scene.freeze(std::nullopt);
+        for (int i = 1; i <= 120; ++i) {
+            const auto frame = scene.sample(i / 60., true, false);
+            QCOMPARE(frame["mode"].toString(), QStringLiteral("archive"));
+            const auto drawn = parts(frame);
+            QVERIFY(drawn.racks > 0);
+            QCOMPARE(drawn.spines > 1, glass);
+            QVERIFY(!frame["rackHidden"].toBool());
         }
     }
 

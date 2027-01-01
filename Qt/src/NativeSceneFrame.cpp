@@ -198,9 +198,11 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                               ? std::min(m_detail, SceneMotion::smooth((m_actor.lift.value - 0.8) / 2.4))
                               : m_detail;
     const double aspect = m_height > 0. ? m_width / m_height : 1.;
-    // 启动动画也会用 m_detail 推进镜头，但这时架体是开场画面的一部分。
-    m_rackHidden = m_mode != "boot" && songPageRackHidden(m_width < m_height, m_viewer->isOpen(), aspect,
-                                                          detail, cameraSettled(), m_rackHidden);
+    // 启动镜头的缩放会延续到资料库。只有详情页能开始隐藏架体，回位时只延续已有的隐藏状态。
+    const bool returning = m_mode == "archive" && m_rackHidden;
+    m_rackHidden = (m_mode == "detail" || returning) &&
+                   songPageRackHidden(m_width < m_height, m_viewer->isOpen(), aspect, detail,
+                                      cameraSettled(), m_rackHidden);
     // 总览只降低盒脊文字细节，架上的唱片始终使用主题自身的实例网格和材质。
     if (!m_rackHidden) {
         for (const auto &entry : m_appearance.instances) {
