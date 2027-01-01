@@ -3,7 +3,27 @@
 #include "ProviderRegistry.h"
 #include <QFileInfo>
 #include <QHash>
-#include <algorithm>
+#include <utility>
+
+namespace {
+void refreshDirectory(MusicDirectory &folder, const QJsonArray &songs) {
+    folder.updateSongs(songs, folder.sortField);
+    folder.ids = {};
+    for (const auto &song : songs) {
+        folder.ids.append(song.toObject()["id"]);
+    }
+    folder.cursor = folder.ids.size();
+    if (folder.item["kind"] == "album") {
+        // 重扫后旧的聚合值不能作为新标签的回退值，尤其是被删除的封面。
+        folder.item.remove("cover");
+        folder.item.remove("artist");
+        folder.item.remove("date");
+        folder.item = LocalMusicLibrary::enrichAlbum(std::move(folder.item), songs);
+    } else {
+        folder.item["trackCount"] = songs.size();
+    }
+}
+}
 
 QString MusicLibrary::localLikedPlaylistId() {
     return QStringLiteral("local-liked");
@@ -78,10 +98,36 @@ void MusicLibrary::refreshLocal() {
     }
     if (!local->busy) {
         details.clear();
+        // 已打开过的专辑即使曲数不变也可能换过标签。只为加载过的目录收集曲目，
+        // 复用下方的索引遍历，避免为每张缓存专辑重新扫描整个曲库。
+        const auto loadedLocalAlbum = [](const ArchiveEntry &entry) {
+            return entry.loaded && entry.folder && entry.item["provider"] == "local" && entry.item["kind"] == "album";
+        };
+        QHash<QString, QJsonArray> cachedAlbums;
+        for (const auto &entry : std::as_const(m_archiveEntries)) {
+            if (loadedLocalAlbum(entry)) {
+                cachedAlbums.insert(entry.item["id"].toString(), {});
+            }
+        }
         QHash<QString, QJsonObject> indexed;
         for (const auto &entry : lists[1]) {
             const auto song = entry.toObject();
             indexed.insert(song["path"].toString(), song);
+            if (auto album = cachedAlbums.find(song["albumID"].toString()); album != cachedAlbums.end()) {
+                album->append(song);
+            }
+        }
+        bool currentAlbumCached = false;
+        for (auto &entry : m_archiveEntries) {
+            if (!loadedLocalAlbum(entry)) {
+                continue;
+            }
+            currentAlbumCached |= entry.folder == directory;
+            const auto songs = cachedAlbums.value(entry.item.value("id").toString());
+            if (entry.folder->songs != songs) {
+                refreshDirectory(*entry.folder, songs);
+                entry.item = entry.folder->item;
+            }
         }
         if (current.value("kind") == "song" && indexed.contains(current.value("path").toString())) {
             const auto replacement = indexed.value(current.value("path").toString());
@@ -116,16 +162,24 @@ void MusicLibrary::refreshLocal() {
         }
         if (directory && directory->item["key"] != "playback:queue" &&
             !(archiveViewing() && directory->item["virtual"].toBool())) {
-            const bool liked = isLocalLikedItem(directory->item);
-            directory->updateSongs(liked ? localLikedSongs() : local->tracks(directory->item),
-                                   directory->sortField);
-            directory->ids = {};
-            for (const auto &entry : directory->songs) {
-                directory->ids.append(entry.toObject()["id"]);
+            if (!currentAlbumCached) {
+                const bool liked = isLocalLikedItem(directory->item);
+                refreshDirectory(*directory, liked ? localLikedSongs() : local->tracks(directory->item));
             }
-            directory->cursor = directory->ids.size();
-            directory->index = std::min(directory->index, std::max(0, int(directory->songs.size()) - 1));
-            directory->item["trackCount"] = directory->songs.size();
+            if (directoryInfo) {
+                const bool coverChanged = current.value("cover") != directory->item.value("cover");
+                current = directory->item;
+                if (current["kind"] == "album") {
+                    tracks = directory->orderedSongs();
+                    trackIDs = directory->ids;
+                }
+                if (coverChanged) {
+                    ++m_selectionGeneration;
+                    coverImage.clear();
+                    coverKey.clear();
+                    loadCover(current);
+                }
+            }
         }
         if (!current.isEmpty() && current.value("kind") == "song" &&
             !local->contains(current.value("path").toString())) {

@@ -453,14 +453,45 @@ class Painter {
                     y += 44;
                 }
             }
-        } else if (!model.quote.isEmpty() && model.quote != "暂无简介") {
-            const auto lines = canvas.wrap(model.quote, sideWidth, 14, "regular");
-            for (const auto &line : lines) {
-                if (y + 28 > model.bounds.bottom()) {
+        } else {
+            const auto quote = model.quote.isEmpty() || model.quote == "暂无简介"
+                                   ? QStringList{}
+                                   : canvas.wrap(model.quote, sideWidth, 14, "regular");
+            // 备注来源单独占一行，至少保留下一行正文。空间不足时先截短较长的字段。
+            const double quoteHeight = quote.isEmpty() ? 0 : 12 + 28 + (quote.size() > 1 ? 23 : 0);
+            const double factsBottom = model.bounds.bottom() - quoteHeight;
+            for (const auto &fact : model.facts) {
+                constexpr double oneLineHeight = 22 + 19 + 8;
+                if (y + oneLineHeight > factsBottom) {
                     break;
                 }
-                label(line, sx, y + 6, 14, muted);
-                y += 23;
+                const auto lines = canvas.wrap(fact.value, sideWidth, 13, "regular");
+                const int available = y + oneLineHeight + 19 <= factsBottom ? 2 : 1;
+                const int maxLines = std::min(available, int(lines.size()));
+                label(fact.label, sx, y + 4, 11, muted, "regular", 0.5);
+                y += 22;
+                for (int index = 0; index < maxLines; ++index) {
+                    const auto lineText =
+                        index == maxLines - 1 && lines.size() > maxLines
+                            ? canvas.fit(lines.at(index) + QStringLiteral("…"), 13, sideWidth, "regular")
+                            : lines.at(index);
+                    label(lineText, sx, y, 13, ink);
+                    y += 19;
+                }
+                y += 8;
+            }
+            if (!quote.isEmpty()) {
+                if (!model.facts.isEmpty()) {
+                    rule(sx, y + 2, sideWidth, 0.35);
+                    y += 12;
+                }
+                for (const auto &line : quote) {
+                    if (y + 28 > model.bounds.bottom()) {
+                        break;
+                    }
+                    label(line, sx, y + 6, 14, muted);
+                    y += 23;
+                }
             }
         }
     }

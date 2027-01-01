@@ -1153,6 +1153,9 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
         if (liked) {
             item["trackCount"] = int(songs.size());
             entry->item = item;
+        } else if (item["kind"] == "album") {
+            item = LocalMusicLibrary::enrichAlbum(std::move(item), songs);
+            entry->item = item;
         }
         finishArchiveLoad(key, request, MusicReply{QJsonArray{item, songs, songIds(songs)}, {}});
         return;

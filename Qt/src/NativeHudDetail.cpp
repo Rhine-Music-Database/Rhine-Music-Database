@@ -1602,14 +1602,34 @@ void NativeHud::container(double width, double opacity) {
     const auto count = music.directory ? music.directory->item["trackCount"] : item["trackCount"];
     card.totalCount = std::max({count.toInt(), int(ids), int(songs.size())});
     card.loadedCount = resultCount;
-    const auto date = item["date"].toString();
+    const auto date = item["date"].toString().trimmed();
     if (!trackCollection) {
         card.facts = {{"RELEASE / 发行日期", date.isEmpty() ? QString("暂无") : date},
                       {"FORMAT / 收录", QString::number(card.totalCount) + " TRACKS / 曲目"}};
-    } else if (!date.isEmpty()) {
-        card.artist = card.artist.isEmpty() ? date : card.artist + " · " + date;
+    } else {
+        if (!date.isEmpty()) {
+            card.artist = card.artist.isEmpty() ? date : card.artist + " · " + date;
+        }
+        if (card.kind == "album") {
+            const auto totalDuration = item["duration"].toVariant().toLongLong();
+            if (totalDuration > 0) {
+                card.facts.append({QStringLiteral("DURATION / 总时长"), localTotalDuration(totalDuration)});
+            }
+            const auto publisher = item["publisher"].toString().trimmed();
+            if (!publisher.isEmpty()) {
+                card.facts.append({QStringLiteral("PUBLISHER / 发行方"), publisher});
+            }
+            const auto copyright = item["copyright"].toString().trimmed();
+            if (!copyright.isEmpty()) {
+                card.facts.append({QStringLiteral("COPYRIGHT / 版权"), copyright});
+            }
+        }
     }
-    const auto description = item["description"].toString();
+    auto description = item["description"].toString().trimmed();
+    if (music.isLocal() && card.kind == "album" &&
+        item["descriptionSource"].toString() == QStringLiteral("comment") && !description.isEmpty()) {
+        description.prepend(QStringLiteral("（摘自歌曲备注）\n"));
+    }
     card.quote = description.isEmpty() ? "暂无简介" : description;
     if (!albums) {
         const bool playingCollection = music.directoryIsPlaybackSource();

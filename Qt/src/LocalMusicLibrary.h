@@ -20,6 +20,7 @@ class LocalMusicLibrary : public QObject {
     QJsonArray songs() const;
     QJsonArray collections(QString kind) const;
     QJsonArray tracks(const QJsonObject &collection) const;
+    static QJsonObject enrichAlbum(QJsonObject album, const QJsonArray &tracks);
     QJsonArray search(QString query, QString kind) const;
     bool contains(const QString &path) const;
     bool busy = false;

@@ -279,7 +279,11 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
             ensureLocalCollections();
         }
         next->songs = liked ? localLikedSongs() : local->tracks(value);
-        next->item["trackCount"] = next->songs.size();
+        if (next->item["kind"] == "album") {
+            next->item = LocalMusicLibrary::enrichAlbum(std::move(next->item), next->songs);
+        } else {
+            next->item["trackCount"] = next->songs.size();
+        }
         for (const auto &song : next->songs) {
             next->ids.append(song.toObject()["id"]);
         }
