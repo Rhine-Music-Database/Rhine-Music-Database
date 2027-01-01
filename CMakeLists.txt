@@ -1892,6 +1892,13 @@ if(APPLE OR WIN32)
     rhine_discover_qt_tests(RhineDesktopLyricsSettingsRegression qt_desktop_lyrics_settings_regression lyrics desktop unit)
 endif()
 
+qt_add_executable(RhinePlaybackPreviewRegression Qt/tests/playback/PlaybackPreviewChecks.cpp)
+target_link_libraries(RhinePlaybackPreviewRegression PRIVATE RhineCore)
+if(MSVC)
+    target_compile_options(RhinePlaybackPreviewRegression PRIVATE /utf-8)
+endif()
+rhine_discover_qt_tests(RhinePlaybackPreviewRegression qt_playback_preview_regression playback preview component ISSUE 83)
+
 qt_add_executable(RhinePlaybackQueueBoundaryRegression Qt/tests/playback/PlaybackQueueBoundaryChecks.cpp)
 target_include_directories(RhinePlaybackQueueBoundaryRegression PRIVATE Qt/src)
 target_link_libraries(RhinePlaybackQueueBoundaryRegression PRIVATE RhineCore)
