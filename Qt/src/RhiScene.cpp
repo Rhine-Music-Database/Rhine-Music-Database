@@ -4366,8 +4366,7 @@ class Renderer {
         // 两个档位共用场景纹理。低档由最终合成放大有效区域，整纹理时域消费者在恢复后重建历史。
         const bool lowResolution = frame.value("motionRenderLow").toBool();
         const bool capResolution = frame.value("motionRenderCap").toBool() && !lowResolution;
-        const QSize extent = RhineRender::motionRenderExtent(size, viewSize, lowResolution, capResolution);
-        sceneViewport = RhineRender::motionRenderViewport(extent, viewSize, lowResolution,
+        sceneViewport = RhineRender::motionRenderViewport(size, viewSize, lowResolution, capResolution,
                                                          rhi->isYUpInFramebuffer());
         const bool wasCropped = croppedViewport;
         croppedViewport = sceneViewport.size() != size;
