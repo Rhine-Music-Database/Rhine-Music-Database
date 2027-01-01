@@ -453,14 +453,43 @@ class Painter {
                     y += 44;
                 }
             }
-        } else if (!model.quote.isEmpty() && model.quote != "暂无简介") {
-            const auto lines = canvas.wrap(model.quote, sideWidth, 14, "regular");
-            for (const auto &line : lines) {
-                if (y + 28 > model.bounds.bottom()) {
-                    break;
+        } else {
+            if (!model.facts.isEmpty()) {
+                for (const auto &fact : model.facts) {
+                    if (y + 34 > model.bounds.bottom()) {
+                        break;
+                    }
+                    label(fact.label, sx, y + 4, 11, muted, "regular", 0.5);
+                    y += 22;
+                    const auto lines = canvas.wrap(fact.value, sideWidth, 13, "regular");
+                    const int maxLines = std::min(2, int(lines.size()));
+                    for (int index = 0; index < maxLines; ++index) {
+                        if (y + 20 > model.bounds.bottom()) {
+                            break;
+                        }
+                        const auto lineText =
+                            index == maxLines - 1 && lines.size() > maxLines
+                                ? canvas.fit(lines.at(index) + QStringLiteral("…"), 13, sideWidth, "regular")
+                                : lines.at(index);
+                        label(lineText, sx, y, 13, ink);
+                        y += 19;
+                    }
+                    y += 8;
                 }
-                label(line, sx, y + 6, 14, muted);
-                y += 23;
+            }
+            if (!model.quote.isEmpty() && model.quote != "暂无简介") {
+                if (!model.facts.isEmpty() && y + 36 <= model.bounds.bottom()) {
+                    rule(sx, y + 2, sideWidth, 0.35);
+                    y += 12;
+                }
+                const auto lines = canvas.wrap(model.quote, sideWidth, 14, "regular");
+                for (const auto &line : lines) {
+                    if (y + 28 > model.bounds.bottom()) {
+                        break;
+                    }
+                    label(line, sx, y + 6, 14, muted);
+                    y += 23;
+                }
             }
         }
     }

@@ -125,7 +125,14 @@ void MusicLibrary::refreshLocal() {
             }
             directory->cursor = directory->ids.size();
             directory->index = std::min(directory->index, std::max(0, int(directory->songs.size()) - 1));
-            directory->item["trackCount"] = directory->songs.size();
+            if (directory->item["kind"] == "album") {
+                directory->item = LocalMusicLibrary::enrichAlbum(directory->item, directory->songs);
+            } else {
+                directory->item["trackCount"] = directory->songs.size();
+            }
+            if (directoryInfo) {
+                current = directory->item;
+            }
         }
         if (!current.isEmpty() && current.value("kind") == "song" &&
             !local->contains(current.value("path").toString())) {

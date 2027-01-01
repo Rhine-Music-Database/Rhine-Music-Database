@@ -1,4 +1,5 @@
 #include "LocalMusicLibrary.h"
+#include "Glyphs.h"
 #include "MusicLibrary.h"
 #include "ProviderRegistry.h"
 #include "NativeHud.h"
@@ -79,8 +80,36 @@ QByteArray id3Frame(const char *id, const QByteArray &text) {
     stream.writeRawData(payload.constData(), payload.size());
     return frame;
 }
+QByteArray id3CommentFrame(const QByteArray &text) {
+    QByteArray payload;
+    payload += char(0); // ISO-8859-1 (ID3v2.3)
+    payload += "eng";
+    payload += char(0); // empty description
+    payload += text;
+    QByteArray frame;
+    QDataStream stream(&frame, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::BigEndian);
+    stream.writeRawData("COMM", 4);
+    stream << quint32(payload.size()) << quint16(0);
+    stream.writeRawData(payload.constData(), payload.size());
+    return frame;
+}
+QByteArray id3UserTextFrame(const QByteArray &name, const QByteArray &value) {
+    QByteArray payload(1, char(0));
+    payload += name;
+    payload += char(0);
+    payload += value;
+    QByteArray frame;
+    QDataStream stream(&frame, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::BigEndian);
+    stream.writeRawData("TXXX", 4);
+    stream << quint32(payload.size()) << quint16(0);
+    stream.writeRawData(payload.constData(), payload.size());
+    return frame;
+}
 QByteArray waveWithId3(QString title, const QByteArray &genre, const QByteArray &track,
-                       const QByteArray &disc, const QByteArray &year) {
+                       const QByteArray &disc, const QByteArray &year,
+                       const QByteArray &extraFrames = {}, const QByteArray &album = "Fixture Album") {
     QByteArray format;
     QDataStream stream(&format, QIODevice::WriteOnly);
     stream.setByteOrder(QDataStream::LittleEndian);
@@ -93,8 +122,8 @@ QByteArray waveWithId3(QString title, const QByteArray &genre, const QByteArray 
     }
     const QByteArray frames =
         id3Frame("TIT2", title.toLatin1()) + id3Frame("TPE1", "Fixture Artist") +
-        id3Frame("TALB", "Fixture Album") + id3Frame("TCON", genre) +
-        id3Frame("TRCK", track) + id3Frame("TPOS", disc) + id3Frame("TYER", year);
+        id3Frame("TALB", album) + id3Frame("TCON", genre) +
+        id3Frame("TRCK", track) + id3Frame("TPOS", disc) + id3Frame("TYER", year) + extraFrames;
     const int size = frames.size();
     QByteArray header("ID3", 3);
     header += char(3);
@@ -107,6 +136,150 @@ QByteArray waveWithId3(QString title, const QByteArray &genre, const QByteArray 
     const auto body = QByteArray("WAVE") + chunk("fmt ", format) +
                       chunk("ID3 ", header + frames) + chunk("data", samples);
     return chunk("RIFF", body);
+}
+bool hudCommandsContain(const QJsonArray &commands, const QString &needle) {
+    QString joined;
+    for (const auto &entry : commands) {
+        const auto command = entry.toArray();
+        if (command.size() >= 2 && command.at(0) == "text") {
+            const auto text = command.at(1).toString();
+            if (text.contains(needle)) {
+                return true;
+            }
+            joined += text + QLatin1Char('\n');
+        }
+    }
+    return joined.contains(needle);
+}
+void checkLocalAlbumArchiveSidebar(const QString &resourceRoot, const QJsonObject &sceneContent,
+                                   const std::function<void(bool, const char *)> &check) {
+    QTemporaryDir temp;
+    check(temp.isValid(), "create temp dir for album sidebar check");
+    const auto musicDir = temp.filePath("music");
+    const auto richDir = musicDir + "/rich";
+    const auto commentDir = musicDir + "/comment-only";
+    const auto bareDir = musicDir + "/bare";
+
+    // 专辑 1：首曲缺部分标签、次曲补齐版权/发行方/简介，验证聚合逻辑与左侧栏展示。
+    check(write(richDir + "/01.wav",
+                waveWithId3("Rich One", "Pop", "1/2", "1/1", "2020", {}, "Rich Album")),
+          "create rich album track 1");
+    const QByteArray richExtra =
+        id3Frame("TPUB", "Fixture Publisher") +
+        id3Frame("TCOP", "2020 Fixture Copyright") +
+        id3UserTextFrame("DESCRIPTION", "Live acoustic studio album notes");
+    check(write(richDir + "/02.wav",
+                waveWithId3("Rich Two", "Pop", "2/2", "1/1", "2020", richExtra, "Rich Album")),
+          "create rich album track 2");
+
+    // 专辑 2：无 DESCRIPTION，仅带 COMMENT，验证回退歌曲备注并标注来源。
+    check(write(commentDir + "/01.wav",
+                waveWithId3("Comment Song", "Folk", "1/1", "1/1", "2019",
+                            id3CommentFrame("Track remark fallback"), "Comment Album")),
+          "create comment-only album track");
+
+    // 专辑 3：仅有曲目时长，无日期/版权/发行方/简介。
+    check(write(bareDir + "/01.wav", wave("Bare Song")), "create bare album track");
+
+    Host host(resourceRoot, true);
+    Glyphs glyphs(resourceRoot);
+    MusicLibrary music(&host, sceneContent);
+    music.switchProvider("local");
+    QCoreApplication::processEvents();
+    music.importLocal({musicDir});
+    check(waitFor([&] { return !music.local->busy; }), "album sidebar fixtures indexed");
+
+    // 1. LocalMusicLibrary::collections("album") 完整聚合元数据
+    QJsonObject richAlbum;
+    QJsonObject commentAlbum;
+    for (const auto &entry : music.local->collections("album")) {
+        const auto album = entry.toObject();
+        if (album["title"] == "Rich Album") {
+            richAlbum = album;
+        } else if (album["title"] == "Comment Album") {
+            commentAlbum = album;
+        }
+    }
+    check(!richAlbum.isEmpty() && richAlbum["date"] == "2020" &&
+              richAlbum["publisher"] == "Fixture Publisher" &&
+              richAlbum["copyright"] == "2020 Fixture Copyright" &&
+              richAlbum["description"] == "Live acoustic studio album notes" &&
+              richAlbum["descriptionSource"] == "description" &&
+              richAlbum["duration"].toInt() == 8000 && richAlbum["trackCount"].toInt() == 2,
+          "local collections(album) aggregates date, publisher, copyright, description and duration");
+    check(!commentAlbum.isEmpty() && commentAlbum["date"] == "2019" &&
+              commentAlbum["description"] == "Track remark fallback" &&
+              commentAlbum["descriptionSource"] == "comment",
+          "local collections(album) falls back to comment when description is absent");
+
+    // 2. 从歌曲详情“在资料库打开”进入本地专辑（仅传最小 album item），仍应聚合出完整左侧信息
+    QJsonObject richSong;
+    for (const auto &entry : music.local->songs()) {
+        if (entry.toObject()["title"] == "Rich One") {
+            richSong = entry.toObject();
+            break;
+        }
+    }
+    check(!richSong.isEmpty(), "locate song in rich local album");
+    music.choose(richSong);
+    music.openSongAlbum();
+    check(music.directory && music.directory->item["kind"] == "album" &&
+              music.directory->item["date"] == "2020" &&
+              music.directory->item["copyright"] == "2020 Fixture Copyright" &&
+              music.directory->item["publisher"] == "Fixture Publisher" &&
+              music.directory->item["description"] == "Live acoustic studio album notes",
+          "openSongAlbum enriches local album archive metadata");
+
+    music.showDirectoryInfo(true);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1.0}, {"dark", false}, {"glassCase", false}};
+    hud.draw(frame, 1440, 1.0);
+    check(hudCommandsContain(hud.commands, QStringLiteral("Fixture Artist · 2020")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("DURATION / 总时长")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("00:08")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("PUBLISHER / 发行方")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("Fixture Publisher")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("COPYRIGHT / 版权")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("2020 Fixture Copyright")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("Live acoustic studio")) &&
+              !hudCommandsContain(hud.commands, QStringLiteral("暂无简介")),
+          "desktop album archive sidebar renders release date, duration, publisher, copyright and description");
+
+    // 3. 紧凑/移动端专辑详情同样显示发行日期与简介
+    hud.draw(frame, 500, 1.2);
+    check(hudCommandsContain(hud.commands, QStringLiteral("Fixture Artist · 2020")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("Live acoustic studio")),
+          "compact album archive summary renders release date and description");
+
+    // 4. 仅含备注的本地专辑在左侧栏标注“（摘自歌曲备注）”
+    music.enterDirectory(commentAlbum);
+    music.showDirectoryInfo(true);
+    hud.draw(frame, 1440, 1.4);
+    check(hudCommandsContain(hud.commands, QStringLiteral("Fixture Artist · 2019")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("（摘自歌曲备注）")) &&
+              hudCommandsContain(hud.commands, QStringLiteral("Track remark fallback")),
+          "album archive sidebar renders comment fallback notice for local album");
+
+    // 5. 缺少版权/发行方/简介的本地专辑不输出空项占位
+    QJsonObject bareAlbum;
+    for (const auto &entry : music.local->collections("album")) {
+        if (entry.toObject()["title"] == "Fixture Album") {
+            bareAlbum = entry.toObject();
+            break;
+        }
+    }
+    check(!bareAlbum.isEmpty(), "locate bare local album");
+    music.enterDirectory(bareAlbum);
+    music.showDirectoryInfo(true);
+    hud.draw(frame, 1440, 1.6);
+    check(hudCommandsContain(hud.commands, QStringLiteral("DURATION / 总时长")) &&
+              !hudCommandsContain(hud.commands, QStringLiteral("COPYRIGHT / 版权")) &&
+              !hudCommandsContain(hud.commands, QStringLiteral("PUBLISHER / 发行方")) &&
+              !hudCommandsContain(hud.commands, QStringLiteral("暂无简介")),
+          "bare local album omits absent metadata fields cleanly");
+
+    host.shutdown();
 }
 void checkTaggedTracks(const QString &root, const QString &storage, const std::function<void(bool, const char *)> &check) {
     const auto first = root + "/tagged.wav";
@@ -378,6 +551,9 @@ int main(int argc, char **argv) {
               "switch restores online columns and retains independent local index");
     }
     host.shutdown();
+    sceneContent.seek(0);
+    checkLocalAlbumArchiveSidebar(app.arguments().at(1),
+                                  QJsonDocument::fromJson(sceneContent.readAll()).object(), check);
     qInfo() << "Local library, provider isolation and metadata priority:" << ok;
     return ok ? 0 : 1;
 }
