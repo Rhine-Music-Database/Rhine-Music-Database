@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlatformSurfaceEvent>
+#include <QTextBoundaryFinder>
 #include <QWindow>
 #include <QTimer>
 #include <algorithm>
@@ -34,6 +35,20 @@ QString windowCaption(HWND window) {
 QString elapsedTime(qint64 milliseconds) {
     const auto seconds = qMax<qint64>(0, milliseconds) / 1000;
     return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+}
+
+constexpr int TitleScrollIntervalMs = 500;
+constexpr int TitleScrollHoldSteps = 3;
+
+int captionVisualUnits(const QString &text) {
+    int units = 0;
+    for (const QChar ch : text) {
+        if (ch.isLowSurrogate()) {
+            continue;
+        }
+        units += ch.unicode() >= 0x1100 ? 2 : 1;
+    }
+    return units;
 }
 
 void updateWindowCaption(HWND window, const QString &trackTitle, std::optional<QString> &originalCaption) {
@@ -143,6 +158,8 @@ WindowsTaskbar::WindowsTaskbar(Engine *engine, QWindow *window) : m_engine(engin
         }
     });
     connect(&engine->app->music.player, &MusicPlayer::changed, this, &WindowsTaskbar::updateTitle);
+    m_titleScrollTimer.setInterval(TitleScrollIntervalMs);
+    connect(&m_titleScrollTimer, &QTimer::timeout, this, &WindowsTaskbar::advanceTitleScroll);
     const auto initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     m_comInitialized = SUCCEEDED(initialized);
     if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) {
@@ -172,6 +189,9 @@ void WindowsTaskbar::bindWindow(QWindow *window) {
     if (m_window) {
         m_window->removeEventFilter(this);
     }
+    m_titleScrollTimer.stop();
+    m_titleBase.clear();
+    m_titleScrollStep = 0;
     updateWindowCaption(m_handle, {}, m_windowCaption);
     resetToolbar();
     m_window = window;
@@ -403,11 +423,35 @@ void WindowsTaskbar::resetPreview() {
     m_lastThumbnailHr = E_NOTIMPL;
 }
 
+bool WindowsTaskbar::shouldScrollCaption(const QString &base, int maxUnits) {
+    return !base.isEmpty() && maxUnits > 0 && captionVisualUnits(base) > maxUnits;
+}
+
+QString WindowsTaskbar::scrolledCaption(const QString &base, int step, int maxUnits) {
+    if (!shouldScrollCaption(base, maxUnits) || step <= TitleScrollHoldSteps) {
+        return base;
+    }
+    const QString loop = base + QStringLiteral("   ");
+    QVector<int> boundaries;
+    boundaries.append(0);
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, loop);
+    for (int pos = finder.toNextBoundary(); pos > 0 && pos < loop.size(); pos = finder.toNextBoundary()) {
+        boundaries.append(pos);
+    }
+    if (boundaries.size() <= 1) {
+        return base;
+    }
+    const int index = (step - TitleScrollHoldSteps) % boundaries.size();
+    const int split = boundaries.at(index);
+    return loop.mid(split) + loop.left(split);
+}
+
 void WindowsTaskbar::updateTitle() {
     if (!m_handle) {
         return;
     }
-    const auto &track = m_engine->app->music.player.current;
+    const auto &player = m_engine->app->music.player;
+    const auto &track = player.current;
     QString title;
     if (m_showTrackTitle && track["kind"] == "song") {
         title = track["title"].toString().simplified();
@@ -419,9 +463,33 @@ void WindowsTaskbar::updateTitle() {
             title += QStringLiteral(" - ") + QString::fromLatin1(AppIdentity::DisplayName);
         }
     }
+    if (title != m_titleBase) {
+        m_titleBase = title;
+        m_titleScrollStep = 0;
+    }
+    const bool playing = player.state.value("playing").toBool() || player.state.value("requested").toBool();
+    const bool shouldScroll = !m_titleBase.isEmpty() && playing && shouldScrollCaption(m_titleBase);
+    if (shouldScroll) {
+        if (!m_titleScrollTimer.isActive()) {
+            m_titleScrollTimer.start();
+        }
+    } else {
+        m_titleScrollTimer.stop();
+        m_titleScrollStep = 0;
+    }
     // Explorer 读取原生窗口标题，直接设置 caption 以统一分隔符和软件名称。
-    updateWindowCaption(m_handle, title, m_windowCaption);
+    updateWindowCaption(m_handle, scrolledCaption(m_titleBase, m_titleScrollStep), m_windowCaption);
     updateTaskbarTooltip();
+}
+
+void WindowsTaskbar::advanceTitleScroll() {
+    if (!m_handle || m_titleBase.isEmpty() || !shouldScrollCaption(m_titleBase)) {
+        m_titleScrollTimer.stop();
+        m_titleScrollStep = 0;
+        return;
+    }
+    ++m_titleScrollStep;
+    updateWindowCaption(m_handle, scrolledCaption(m_titleBase, m_titleScrollStep), m_windowCaption);
 }
 
 QString WindowsTaskbar::playbackStatusLabel() const {
