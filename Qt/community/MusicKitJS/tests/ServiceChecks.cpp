@@ -19,6 +19,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
@@ -214,7 +215,14 @@ int checkRemote(const QString &directory) {
     child.start(QCoreApplication::applicationFilePath(), {"--fixture-service"});
     CHECK(child.waitForStarted() && child.waitForReadyRead(10000));
     const auto endpoint = QString::fromUtf8(child.readLine()).trimmed();
-    CHECK(endpoint.startsWith("/tmp/rhine-playback-") && endpoint != PlaybackConnection::endpoint());
+    // Windows 的 QLocalServer 使用命名管道，macOS 使用绝对套接字路径。
+#ifdef Q_OS_WIN
+    const QRegularExpression pattern(QStringLiteral("^rhine-playback-[0-9a-f]{24}$"));
+#else
+    const QRegularExpression pattern(QStringLiteral("^/tmp/rhine-playback-[0-9a-f]{24}$"));
+#endif
+    CHECK(pattern.match(endpoint).hasMatch());
+    CHECK(endpoint != PlaybackConnection::endpoint());
     PlaybackConnection service;
     CHECK(service.connectToService(endpoint));
     CHECK(service.call("hello")["protocol"] == PlaybackConnection::ProtocolVersion);
@@ -1276,6 +1284,10 @@ int checkLibrary(const QString &directory) {
 bool checkWebMusicFrames();
 
 int main(int argc, char **argv) {
+#ifdef Q_OS_WIN
+    // 让 CTest 捕获断言行号和子进程错误，stdout 仅用于传递服务地址。
+    qputenv("QT_FORCE_STDERR_LOGGING", "1");
+#endif
     qputenv("RHINE_DISABLE_PLATFORM_CREDENTIALS", "1");
     QGuiApplication app(argc, argv);
     QTemporaryDir root;
