@@ -1,6 +1,6 @@
-import { fetchDeveloperToken, loadSdk } from './sdk.mjs';
+import { developerCredentials, fetchDeveloperToken, loadSdk } from './sdk.mjs';
 import { query } from './catalog.mjs';
-import { problem, WebPlayer } from './player.mjs';
+import { requestFailure, WebPlayer } from './player.mjs';
 
 const send = (message) => window.webkit.messageHandlers.rhineMusic.postMessage({ v: 1, ...message });
 const button = document.querySelector('#confirm');
@@ -12,7 +12,43 @@ let pending = 0;
 let refreshAt = 0;
 let renewal;
 let connected = false;
+let loggingOut = false;
 let cancelAuthorization;
+let revokeTimer;
+const developerKey = 'rhine.musickit.developer.v1';
+
+function forgetDeveloperToken() {
+    try {
+        window.localStorage.removeItem(developerKey);
+    } catch {
+        // 网站存储不可用时，仍可从签发服务建立内存会话。
+    }
+}
+
+function rejectDeveloperToken() {
+    forgetDeveloperToken();
+    refreshAt = Date.now();
+}
+
+// 仅在当前 WebKit 档案中复用签发结果。用户令牌由 MusicKit 自己保存与恢复。
+async function credentials(signal) {
+    try {
+        const cached = window.localStorage.getItem(developerKey);
+        if (cached) {
+            return developerCredentials(cached, location.origin);
+        }
+    } catch {
+        forgetDeveloperToken();
+    }
+    const fresh = await fetchDeveloperToken(location.origin, signal);
+    if (loggingOut) return fresh;
+    try {
+        window.localStorage.setItem(developerKey, fresh.token);
+    } catch {
+        // 不要求网站存储可写。
+    }
+    return fresh;
+}
 
 // 连接按钮已由莱茵处理。保留 Apple 官方窗口与原始 opener，关闭窗口也能结束未决的 SDK 调用。
 async function authorize(music) {
@@ -84,18 +120,26 @@ const interact = {
     },
 };
 
+function canRenew() {
+    return !loggingOut && !pending && !prompt && (!player?.active || player.paused);
+}
+
 function planRenewal() {
     clearTimeout(renewal);
-    if (!refreshAt || pending || prompt || player?.active) {
+    if (!refreshAt || !canRenew()) {
         return;
     }
     renewal = setTimeout(
         async () => {
-            if (pending || player?.active || prompt) {
+            if (!canRenew()) {
                 return;
             }
-            // 宿主重新装入同一份包内 HTML，不向回环端口发送导航或播放请求。
-            if (!(await send({ event: 'renew' }))) {
+            // 暂停项由 Qt 按原进度重新装载。只传播放代次，切歌后旧通知自动失效。
+            const event = { event: 'renew' };
+            if (player?.paused) {
+                event.generation = player.generation;
+            }
+            if (!(await send(event))) {
                 planRenewal();
             }
         },
@@ -104,6 +148,9 @@ function planRenewal() {
 }
 
 function publish(event) {
+    if (event.state?.error === 'DEVELOPER') {
+        rejectDeveloperToken();
+    }
     // 连续播放时下一首可能早于空闲定时器到达，在曲目结束这一帧通知宿主先排队。
     if (event.state?.ended && !pending && !prompt && refreshAt && Date.now() >= refreshAt) {
         event.renew = true;
@@ -112,25 +159,41 @@ function publish(event) {
     planRenewal();
 }
 
-async function connect() {
+async function connect(restore) {
     const signal = AbortSignal.timeout(18000);
-    const [kit, credentials] = await Promise.all([loadSdk(), fetchDeveloperToken(location.origin, signal)]);
+    const [kit, issued] = await Promise.all([loadSdk(), credentials(signal)]);
     const configured = await kit.configure({
-        developerToken: credentials.token,
+        developerToken: issued.token,
         app: { name: 'Rhine Community', build: '1' },
     });
     const music = configured ?? kit.getInstance();
     if (!music) {
         throw new Error('CONFIGURATION_ERROR');
     }
-    refreshAt = credentials.expiresAt * 1000 - 300000;
+    refreshAt = issued.expiresAt * 1000 - 300000;
+    // 只等待已保存的档案初始化。恢复过程不能主动打开登录窗口。
+    if (restore && !music.isAuthorized) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
     connected = Boolean(music.isAuthorized);
     player = new WebPlayer(music, kit.PlaybackStates, publish, interact);
     music.addEventListener('authorizationStatusDidChange', () => {
+        clearTimeout(revokeTimer);
         if (connected && !music.isAuthorized) {
-            connected = false;
-            player.fail('AUTH');
-            publish({ event: 'revoked' });
+            // 状态切换和开发者令牌换新可能同时到达，稳定失去用户授权后才通知 Qt。
+            revokeTimer = setTimeout(() => {
+                if (!connected || music.isAuthorized || loggingOut) {
+                    return;
+                }
+                connected = false;
+                if (Date.now() >= refreshAt) {
+                    // 唤醒时旧定时器可能还没触发。先在原档案换签，禁止误删用户授权。
+                    planRenewal();
+                } else {
+                    player.fail('AUTH');
+                    publish({ event: 'revoked' });
+                }
+            }, 1200);
         }
     });
     return music;
@@ -142,19 +205,56 @@ async function account(music, signal) {
     }
     const response = await music.api.music('/v1/me/storefront', {}, { fetchOptions: { signal } });
     const region = response?.data?.data?.[0];
-    if (!music.isAuthorized || region?.type !== 'storefronts' || !region.id) {
+    if (!music.isAuthorized) {
         throw new Error('AUTH');
+    }
+    if (region?.type !== 'storefronts' || typeof region.id !== 'string' || !region.id.trim()) {
+        throw new Error('INVALID_RESPONSE');
     }
     connected = true;
     return { authorized: true };
 }
 
 async function dispatch(command) {
-    session ??= connect().catch((error) => {
+    if (command.op === 'logout') {
+        loggingOut = true;
+        connected = false;
+        forgetDeveloperToken();
+        clearTimeout(revokeTimer);
+        clearTimeout(renewal);
+        interact.cancel();
+        cancelAuthorization?.();
+        // stop 可能刚启动配置。只等同一次初始化，在宿主的五秒限时内留出清理网站数据的时间。
+        let deadline;
+        const disconnect = async () => {
+            const music = sdk ?? (await session);
+            if (music?.isAuthorized) await music.unauthorize();
+        };
+        try {
+            await Promise.race([
+                disconnect(),
+                new Promise((resolve) => {
+                    deadline = setTimeout(resolve, 3000);
+                }),
+            ]);
+        } finally {
+            clearTimeout(deadline);
+            connected = false;
+        }
+        return true;
+    }
+    if (loggingOut) {
+        throw new Error('CANCELLED');
+    }
+    session ??= connect(command.restore).catch((error) => {
+        // 网络或脚本加载失败时允许重试，只有开发者令牌被拒绝才提前淘汰它。
         session = undefined;
         throw error;
     });
     sdk = await session;
+    if (loggingOut && !(command.op === 'control' && command.args[0] === 'stop')) {
+        throw new Error('CANCELLED');
+    }
     switch (command.op) {
         case 'loginBegin':
             if (!sdk.isAuthorized) {
@@ -164,11 +264,6 @@ async function dispatch(command) {
             return { authorized: true };
         case 'account':
             return account(sdk, AbortSignal.timeout(25000));
-        case 'logout':
-            connected = false;
-            interact.cancel();
-            await sdk.unauthorize();
-            return true;
         case 'playback':
         case 'control':
             return player.run(command);
@@ -183,17 +278,29 @@ window.rhineMusic = Object.freeze({
         try {
             return { value: await dispatch(command) };
         } catch (error) {
-            const code = problem(error);
+            const failure = requestFailure(command.op, error);
+            const code = failure.error;
             if (code === 'DEVELOPER') {
                 // 不重发当前请求，特别是写操作。空闲后重新配置，再接受下次请求。
-                refreshAt = Date.now();
+                rejectDeveloperToken();
+            }
+            if (code === 'AUTH' && command.op === 'loginBegin') {
+                return { error: 'CANCELLED' };
+            }
+            if (command.restore && error?.message === 'AUTH' && !sdk?.isAuthorized) {
+                // 本地权限尚未恢复，不能当作 Apple 已明确拒绝用户令牌。
+                if (!connected && command.op === 'account') {
+                    // 某些初始化失败需要重新配置 SDK。仅在空闲时重载同一档案，保留有效签发结果。
+                    refreshAt = Date.now();
+                }
+                return { error: 'SESSION' };
             }
             if (code === 'AUTH' && connected) {
                 connected = false;
                 player?.fail('AUTH');
                 publish({ event: 'revoked' });
             }
-            return { error: code };
+            return failure;
         } finally {
             pending--;
             planRenewal();

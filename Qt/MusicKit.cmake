@@ -24,12 +24,11 @@ if(NOT RHINE_ECHO_SIREN_TEST)
     endif()
     set(mk "${CMAKE_SOURCE_DIR}/Qt/appstore/MusicKit")
     add_library(RhineMusicKit STATIC
-        "${mk}/Resources.swift" "${mk}/MusicService.swift" "${mk}/Bridge.swift"
-        "${mk}/PlaylistOutParser.swift" "${mk}/TrackMatcher.swift" "${mk}/PlaylistImporter.swift")
+        "${mk}/Resources.swift" "${mk}/MusicService.swift" "${mk}/Bridge.swift")
     set_target_properties(RhineMusicKit PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0 AUTOMOC OFF AUTORCC OFF AUTOUIC OFF XCODE_ATTRIBUTE_SKIP_INSTALL YES)
     target_link_libraries(RhineCore PRIVATE RhineMusicKit "-framework AVFAudio")
     if(USE_MUSICKIT_MOCK)
-        target_sources(RhineMusicKit PRIVATE "${mk}/MockMusicKitService.swift" "${mk}/LyricFormats.swift")
+        target_sources(RhineMusicKit PRIVATE "${mk}/MockMusicKitService.swift")
         set(tone "${CMAKE_CURRENT_BINARY_DIR}/EchoTone.wav")
         execute_process(COMMAND python3 "${CMAKE_SOURCE_DIR}/scripts/echo-tone.py" "${tone}" COMMAND_ERROR_IS_FATAL ANY)
         set_source_files_properties("${mk}/MockLibrary.json" "${tone}" TARGET_DIRECTORY RhineMusicDatabase PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -44,7 +43,17 @@ if(NOT RHINE_ECHO_SIREN_TEST)
             target_compile_definitions(RhineCore PUBLIC USE_MUSICKIT_LOCAL=1)
             target_compile_options(RhineMusicKit PRIVATE -DUSE_MUSICKIT_LOCAL)
         else()
-            target_sources(RhineMusicKit PRIVATE "${mk}/LyricFormats.swift" "${mk}/LyricSources.swift" "${mk}/NeteaseSong.swift"
+            target_sources(RhineCore PRIVATE "${mk}/NativeSongRequests.cpp")
+            if(IOS)
+                target_compile_options(RhineMusicKit PRIVATE -DRHINE_PLAYLIST_EDIT)
+            endif()
+            if(CMAKE_GENERATOR STREQUAL "Xcode")
+                set_target_properties(RhineMusicKit PROPERTIES
+                    XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${mk}/MusicKitRules.h")
+            else()
+                target_compile_options(RhineMusicKit PRIVATE -import-objc-header "${mk}/MusicKitRules.h")
+            endif()
+            target_sources(RhineMusicKit PRIVATE
                 "${mk}/LyricTranslation.swift" "${mk}/Catalog.swift" "${mk}/LibraryWrites.swift"
                 "${mk}/AppleMusicImportBackend.swift")
             target_link_libraries(RhineCore PRIVATE "-weak_framework Translation" "-framework NaturalLanguage")

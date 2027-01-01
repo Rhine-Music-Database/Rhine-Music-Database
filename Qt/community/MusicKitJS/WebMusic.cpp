@@ -1,4 +1,6 @@
 #include "WebMusic.h"
+#include "Catalog.h"
+#include "Mutation.h"
 #include "WebSongInfo.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -15,9 +17,9 @@ constexpr int MaxRequests = 32;
 QString messageFor(const QString &code) {
     static const QHash<QString, QString> messages{
         {"AUTH", "请先登录 Apple Music"},
+        {"SESSION", "Apple Music 暂未恢复授权，请稍后重试"},
         {"DEVELOPER", "Apple Music 连接凭证需要更新，请稍后重试"},
         {"INVALID_RESPONSE", "Apple Music 数据无效，请刷新后重试"},
-        {"PARTIAL", "已提交操作，未能确认同步到资料库，请刷新核对"},
         {"CANCELLED", "已取消 Apple Music 操作"},
         {"DENIED", "Apple 拒绝访问，请检查订阅和资料库权限"},
         {"SUBSCRIPTION", "需要有效的 Apple Music 订阅"},
@@ -30,8 +32,8 @@ QString messageFor(const QString &code) {
         {"SIZE", "Apple Music 返回的数据过大"},
         {"HOST", "Apple Music 播放组件不可用，请重新连接"},
         {"UNSUPPORTED", "Apple Music 暂不支持此操作"},
-        {"UNCONFIRMED", "Apple Music 已受理，尚未确认同步，请稍后刷新"},
-        {"PLAYBACK", "Apple Music 播放失败，请检查授权和输出设备"}};
+        {"PLAYBACK", "Apple Music 播放失败，请检查授权和输出设备"},
+    };
     return messages.value(code, QStringLiteral("Apple Music 请求未完成，请重试"));
 }
 
@@ -40,10 +42,12 @@ QJsonObject failure(const QString &code) {
                       {"authExpired", code == "AUTH"},
                       {"message", messageFor(code)},
                       {"failureLayer", "upstream"}};
-    if (code == "PARTIAL" || code == "UNCONFIRMED") {
-        value["writeAttempted"] = true;
-        value["verification"] = "unconfirmed";
-        value["retryable"] = false;
+    if (code == "DEVELOPER") {
+        // 开发者凭证失效只中止本次操作。用户授权与登录状态仍有效。
+        value["status"] = 401;
+    } else if (code == "DENIED") {
+        // 可能只拒绝一个资源，不能当作撤销了账号授权。
+        value["status"] = 403;
     }
     return value;
 }
@@ -103,17 +107,43 @@ void WebMusic::request(const QString &operation, const QJsonArray &arguments, Re
         // 若用户已发起新请求，不再等待旧宿主的清理回调。
         terminate(QStringLiteral("CANCELLED"));
     }
+    if (operation == "resolveLink") {
+        const auto link = AppleMusic::Catalog(Id).resolveLink(arguments.at(0).toString());
+        reply({{"body",
+                link.isEmpty() ? failure("INVALID_RESPONSE") : QJsonObject{{"code", 200}, {"value", link}}}},
+              {});
+        return;
+    }
     QJsonArray args = arguments;
-    if (operation == "loginBegin" && m_profile.isEmpty()) {
-        // 匿名目录查询使用临时存储。只有用户明确登录时才建立独立的持久 WebKit 空间。
+    if (operation == "loginBegin" && (m_profile.isEmpty() || m_missingSession)) {
+        // 仅在明确连接时创建档案。旧授权不可用时，新账号不能继承旧档案的私人缓存。
+        m_missingSession = false;
         terminate(QStringLiteral("CANCELLED"));
         m_profile = QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
     if ((operation == "account" && m_profile.isEmpty()) ||
         (!m_authorized &&
-         (operation == "mutate" || operation == "likedState" || operation == "subscriptionStatus" ||
-          operation == "userPlaylists" || operation == "likedSongs" || operation == "likedAlbums"))) {
-        reply({{"body", failure("AUTH")}}, {});
+         (operation == "mutate" || operation == "importTracks" || operation == "likedState" ||
+          operation == "subscriptionStatus" || operation == "userPlaylists" || operation == "likedSongs" ||
+          operation == "likedAlbums"))) {
+        // 持久档案尚未核验时拒绝个人操作，但不能据此让界面注销该档案。
+        reply({{"body", failure(m_profile.isEmpty() ? "AUTH" : "SESSION")}}, {});
+        return;
+    }
+    if (operation == "mutate") {
+        AppleMusic::Mutation::run(
+            this, AppleMusic::SourceMode::Web, args,
+            [this, profile = m_profile](QString op, QJsonArray payload, AppleMusic::Mutation::Reply done) {
+                if (!m_authorized || profile != m_profile || m_loggingOut || m_closing) {
+                    done(failure("CANCELLED"));
+                    return;
+                }
+                send(op, payload, [done = std::move(done)](QJsonObject result, QString error) {
+                    const auto body = result.value("body").toObject();
+                    done(error.isEmpty() && !body.isEmpty() ? body : failure("HOST"));
+                });
+            },
+            [reply = std::move(reply)](QJsonObject body) { reply({{"body", body}}, {}); });
         return;
     }
     if (operation == "playback") {
@@ -137,6 +167,7 @@ void WebMusic::request(const QString &operation, const QJsonArray &arguments, Re
                  });
             return;
         }
+        m_songId = args.at(0).toString();
         m_state = {{"requested", !args.at(2).toBool()}, {"buffering", true}, {"ended", m_ended}};
     } else if (operation == "trackPage") {
         args = {QJsonObject{{"id", args.at(0).toObject()["id"]}}, args.at(1)};
@@ -171,7 +202,7 @@ void WebMusic::send(const QString &operation, const QJsonArray &args, Reply repl
     }
     auto *timeout = new QTimer(this);
     timeout->setSingleShot(true);
-    m_pending.insert(id, {operation, m_generation, std::move(reply), timeout, {}});
+    m_pending.insert(id, {operation, m_generation, std::move(reply), timeout, {}, args});
     connect(timeout, &QTimer::timeout, this, [this, id, operation] {
         if (!m_pending.contains(id)) {
             return;
@@ -224,6 +255,34 @@ void WebMusic::receive(const QJsonObject &frame) {
     }
     if (frame["event"] == "state") {
         updateState(frame);
+        return;
+    }
+    if (frame["event"] == "renewPaused") {
+        // 页面换签会清空 SDK 的队列。只恢复当前暂停项，不重放旧代或启动播放。
+        if (frame["generation"].toInteger(-1) == m_generation && !m_songId.isEmpty() &&
+            !m_profile.isEmpty() && !m_state.value("requested").toBool() &&
+            !m_state.value("playing").toBool() && !m_state.value("finished").toBool()) {
+            QJsonArray args{m_songId, m_state.value("position").toDouble(), true,
+                            m_state.value("volume", 1.).toDouble()};
+            // 页面可能已重载，但换签通知尚在管道中。按用户操作顺序合并这段时间的控制指令。
+            auto ids = m_pending.keys();
+            std::sort(ids.begin(), ids.end());
+            for (const auto id : ids) {
+                const auto pending = m_pending.constFind(id);
+                if (pending->generation != m_generation || pending->operation != "control") {
+                    continue;
+                }
+                const auto action = pending->arguments.at(0).toString();
+                if (action == "seek") {
+                    args[1] = pending->arguments.at(1);
+                } else if (action == "volume") {
+                    args[3] = pending->arguments.at(1);
+                } else if (action == "pause" || action == "resume") {
+                    args[2] = action == "pause";
+                }
+            }
+            request("playback", args, [](QJsonObject, QString) {});
+        }
         return;
     }
     if (frame["event"] == "revoked") {
@@ -324,28 +383,29 @@ void WebMusic::finish(qint64 id, const QJsonObject &result, const QString &error
         }
     }
     if (request.operation == "account" || request.operation == "loginBegin") {
-        if (problem.isEmpty() && (!value.toObject()["authorized"].toBool() || m_profile.isEmpty())) {
+        if (problem.isEmpty() && !value.toObject()["authorized"].toBool()) {
+            problem = "INVALID_RESPONSE";
+        }
+        if (problem.isEmpty() && m_profile.isEmpty()) {
             problem = "AUTH";
         }
         // 只以个人 storefront 接口为准。临时断网和签发错误不代表用户撤销授权。
         if (problem.isEmpty() && request.operation == "account") {
+            m_missingSession = false;
             m_authorized = true;
         }
         value = QJsonObject{{"uid", m_profile}, {"nickname", "Apple Music"}};
-    } else if (request.operation == "userPlaylists" && problem.isEmpty()) {
-        auto page = value.toObject();
-        auto items = page["items"].toArray();
-        for (auto it = items.begin(); it != items.end(); ++it) {
-            auto item = (*it).toObject();
-            if (item.take("owned").toBool()) {
-                item["creatorID"] = m_profile;
-            }
-            *it = item;
+    } else if (problem.isEmpty() && !playback) {
+        value = AppleMusic::Catalog(Id).present(request.operation, request.arguments, value, m_profile);
+        if (value.isUndefined()) {
+            problem = "INVALID_RESPONSE";
         }
-        page["items"] = items;
-        value = page;
     }
-    if (problem == "AUTH") {
+    if (problem == "SESSION") {
+        // SDK 尚无可用用户授权。保留档案以供静默复查，未核验前禁止个人请求。
+        m_missingSession = true;
+        m_authorized = false;
+    } else if (problem == "AUTH" && !m_profile.isEmpty()) {
         m_profile.clear();
         m_authorized = false;
         if (m_revoked) {
@@ -356,13 +416,32 @@ void WebMusic::finish(qint64 id, const QJsonObject &result, const QString &error
         m_changed();
     }
     if (request.reply) {
-        const auto body = problem.isEmpty() ? QJsonObject{{"code", 200}, {"value", value}} : failure(problem);
+        auto body = problem.isEmpty() ? QJsonObject{{"code", 200}, {"value", value}} : failure(problem);
+        if (request.operation == "account" && !problem.isEmpty()) {
+            // 仅对可恢复的只读核验开放自动重试。拒绝访问、限流、取消均等待用户下一步操作。
+            body["retryable"] = problem == "NETWORK" || problem == "TIMEOUT" || problem == "HOST" ||
+                                problem == "SESSION" || problem == "DEVELOPER" ||
+                                problem == "INVALID_RESPONSE";
+        }
+        if (!problem.isEmpty() && result.contains("status")) {
+            const auto status = result["status"].toInt();
+            if (request.operation == "importTracks") {
+                body["status"] = status;
+                body["rejected"] = status == 400 || status == 404 || status == 422;
+            } else if (status == 401 || status == 403 ||
+                       (request.operation == "likedState" &&
+                        (status == 429 || status == 500 || status == 502 || status == 503))) {
+                // 去重读取遇到权限错误也要停写，但不能据此拆分或重放写入。
+                body["status"] = status;
+            }
+        }
         request.reply({{"body", body}}, {});
     }
 }
 
 void WebMusic::invalidatePlayback() {
     ++m_generation;
+    m_songId.clear();
     m_sequence = 0;
     // 切歌时立即撤销旧计时器。迟到的交互超时不能把正在播放的新宿主结束掉。
     const auto requests = m_pending.keys();
@@ -429,6 +508,10 @@ void WebMusic::logout() {
     stopPlayback();
     if (m_process.state() != QProcess::NotRunning) {
         m_loggingOut = true;
+        // 登出期间只接收自己的回包，不能让旧的 stop 超时提前截断 SDK 清理。
+        for (const auto &pending : std::as_const(m_pending)) {
+            pending.timeout->stop();
+        }
         send("logout", {});
     }
 }
@@ -442,6 +525,7 @@ void WebMusic::terminate(const QString &error) {
     m_loggingOut = false;
     m_authorized = false;
     ++m_generation;
+    m_songId.clear();
     m_buffer.clear();
     const auto outstanding = m_pending.keys();
     if (m_process.state() != QProcess::NotRunning) {

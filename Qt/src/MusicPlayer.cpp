@@ -69,6 +69,12 @@ QString MusicPlayer::localQuality(const QJsonObject &track) {
 
 /** 只识别本次可播放地址及其响应元数据；不读取偏好或歌曲可用音质列表。 */
 QString MusicPlayer::sourceQuality(const QString &provider, const QJsonObject &audio, bool trial) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    // WebKit 管理实际媒体地址。只接受成功播放回调给出的系统档位。
+    if (provider == WebMusic::Id) {
+        return !trial && audio["qualityId"] == "system" ? QStringLiteral("system") : QString();
+    }
+#endif
 #ifdef RHINE_MUSICKIT
     if (provider == "apple") {
         return audio["qualityId"].toString();
@@ -1590,6 +1596,11 @@ void MusicPlayer::stop() {
     status.clear();
     analysisBlocked = false;
     actualQuality.clear();
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+    if (current.value("provider") == WebMusic::Id) {
+        state.remove("audioVariant");
+    }
+#endif
     coverImage.clear();
     current = {};
     queue.clear();

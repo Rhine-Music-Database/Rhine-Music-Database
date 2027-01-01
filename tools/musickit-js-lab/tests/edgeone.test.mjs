@@ -29,16 +29,31 @@ test('desktop signer client makes one credential-free POST and accepts the EdgeO
         assert.deepEqual(options, {
             method: 'POST',
             mode: 'cors',
+            headers: { Accept: 'application/vnd.rhine.musickit.v6+json, application/json' },
             credentials: 'omit',
             referrerPolicy: 'no-referrer',
             redirect: 'error',
             cache: 'no-store',
             signal,
         });
-        return handle({ request: new Request(url, { ...options, headers: { Origin: origin } }), env });
+        return handle({
+            request: new Request(url, { ...options, headers: { ...options.headers, Origin: origin } }),
+            env,
+        });
     });
     assert.equal(calls, 1);
-    assert.equal(checkToken(signed.token, origin).exp, signed.expiresAt);
+    const claims = checkToken(signed.token, origin);
+    assert.equal(claims.exp, signed.expiresAt);
+    assert.equal(claims.exp - claims.iat, 3 * 24 * 3600);
+});
+
+test('同一路径为新版签发三天，保留旧客户端的一小时限制', async () => {
+    const v6 = await handle({
+        request: request({ Accept: 'application/vnd.rhine.musickit.v6+json, application/json' }),
+        env,
+    });
+    await validate(v6, origin, 3 * 24 * 3600);
+    await validate(await handle({ request: request(), env }), origin, 3600);
 });
 
 test('no blind retries, raw server error, cookies or fallback to HTTP on signer failure', async () => {
@@ -94,7 +109,7 @@ test('web adapter rejects mismatched expiry, missing or foreign Origin, stale an
         json({ ...ok, expiresAt: ok.expiresAt + 1 }),
         json({}),
         change({ exp: now + 100 }),
-        change({ exp: now + 7200 }),
+        change({ exp: now + 3 * 24 * 3600 + 1 }),
         () => new Response('{', { headers: { 'Content-Type': 'application/json' } }),
     ]) {
         await assert.rejects(fetchDeveloperToken(origin, signal, send), /EDGE_RESPONSE/);
@@ -111,12 +126,12 @@ test('late signer result is discarded after cancellation', async () => {
     await assert.rejects(fetchDeveloperToken(origin, controller.signal, send), /EDGE_TIMEOUT/);
 });
 
-async function validate(response, expectedOrigin = origin) {
+async function validate(response, expectedOrigin = origin, lifetime = 3600) {
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get('X-Rhine-Signer'), 'node-v5');
+    assert.equal(response.headers.get('X-Rhine-Signer'), 'node-v6');
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), expectedOrigin);
     assert.equal(response.headers.get('Access-Control-Allow-Credentials'), null);
-    assert.equal(response.headers.get('Vary'), 'Origin');
+    assert.equal(response.headers.get('Vary'), 'Origin, Accept');
     assert.match(response.headers.get('Cache-Control'), /no-store/);
     const payload = await response.json();
     assert.deepEqual(Object.keys(payload).sort(), ['developerToken', 'expiresAt']);
@@ -127,7 +142,7 @@ async function validate(response, expectedOrigin = origin) {
     const body = decode(claims);
     assert.deepEqual(body, {
         iss: env.MUSICKIT_TEAM_ID,
-        iat: payload.expiresAt - 3600,
+        iat: payload.expiresAt - lifetime,
         exp: payload.expiresAt,
         origin: [expectedOrigin],
     });
@@ -279,7 +294,7 @@ test('Node.js signer and client report only fixed failure categories', async () 
     ]) {
         const response = await handle({ request: request(), env: { ...env, ...override } });
         assert.equal(response.status, 503);
-        assert.equal(response.headers.get('X-Rhine-Signer'), 'node-v5');
+        assert.equal(response.headers.get('X-Rhine-Signer'), 'node-v6');
         assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
         assert.match(response.headers.get('Cache-Control'), /no-store/);
         assert.deepEqual(await response.clone().json(), { error: reason });
@@ -319,7 +334,7 @@ test('invalid route, method, origin, user headers and payloads do not return tok
     ]) {
         const result = await handle({ request: req, env });
         assert.equal(result.status, status);
-        assert.equal(result.headers.get('X-Rhine-Signer'), 'node-v5');
+        assert.equal(result.headers.get('X-Rhine-Signer'), 'node-v6');
         if (status === 403) {
             assert.equal(result.headers.has('Access-Control-Allow-Origin'), false);
         }
@@ -335,7 +350,7 @@ test('preflight checks the allowed origin and method without signing', async () 
         });
     const response = await preflight('POST');
     assert.equal(response.status, 204);
-    assert.equal(response.headers.get('X-Rhine-Signer'), 'node-v5');
+    assert.equal(response.headers.get('X-Rhine-Signer'), 'node-v6');
     assert.equal(response.headers.get('Access-Control-Allow-Methods'), 'POST');
     assert.equal(await response.text(), '');
     assert.equal((await preflight('GET')).status, 403);

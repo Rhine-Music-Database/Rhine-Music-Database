@@ -1,6 +1,8 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import "WebMusicFrame.h"
 #include <signal.h>
+#include <unistd.h>
 
 // 页面由应用包提供，无监听端口。来源与签发服务的允许列表严格一致。
 static NSString *const PageURL = @"http://127.0.0.1:18769/";
@@ -23,17 +25,19 @@ static BOOL authorizationURL(NSURL *url) {
 static NSString *safeError(id value) {
     static NSArray<NSString *> *codes = @[
         @"AUTH", @"CANCELLED", @"DENIED", @"SUBSCRIPTION", @"DRM", @"NO_CATALOG", @"UNAVAILABLE", @"NETWORK",
-        @"TIMEOUT", @"RATE", @"SIZE", @"HOST", @"UNSUPPORTED", @"UNCONFIRMED", @"PLAYBACK", @"DEVELOPER",
-        @"INVALID_RESPONSE", @"PARTIAL"
+        @"TIMEOUT", @"RATE", @"SIZE", @"HOST", @"UNSUPPORTED", @"PLAYBACK", @"DEVELOPER", @"INVALID_RESPONSE",
+        @"SESSION"
     ];
     return [value isKindOfClass:NSString.class] && [codes containsObject:value] ? value : @"HOST";
 }
 
+static void stopHost();
+
 static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
-    if (![NSJSONSerialization isValidJSONObject:frame]) {
+    NSData *bytes = encodeWebMusicFrame(frame);
+    if (!bytes) {
         exit(2);
     }
-    NSData *bytes = [NSJSONSerialization dataWithJSONObject:frame options:0 error:nil];
     // 大歌单按原始 JSON 字节拆分，允许跨 UTF-8 字符边界。每个分片仍遵循 1 MiB 限制。
     if (allowParts && bytes.length > FrameLimit && bytes.length <= 32 * FrameLimit) {
         for (NSUInteger offset = 0; offset < bytes.length; offset += FrameLimit / 2) {
@@ -51,7 +55,7 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
         }
         return;
     }
-    if (!bytes || bytes.length > FrameLimit) {
+    if (bytes.length > FrameLimit) {
         if (!frame[@"id"]) {
             exit(2);
         }
@@ -60,7 +64,7 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
     }
     if (fwrite(bytes.bytes, 1, bytes.length, stdout) != bytes.length || fputc('\n', stdout) == EOF ||
         fflush(stdout) != 0) {
-        exit(0);
+        stopHost();
     }
 }
 
@@ -78,6 +82,36 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
 @property(nonatomic) BOOL popupOpened;
 @property(nonatomic) NSInteger running;
 @end
+
+// 管道断开时直接 exit 会丢失刚完成的授权。先释放网页，再等同一网站存储完成查询。
+// 只请求存储类型的记录，不读取、复制或导出 SDK 保存的内容。
+static void stopHost() {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      dispatch_async(dispatch_get_main_queue(), ^{
+        WebMusicHost *host = (WebMusicHost *)NSApp.delegate;
+        WKWebsiteDataStore *store = host.web.configuration.websiteDataStore;
+        host.popup.contentView = nil;
+        host.window.contentView = nil;
+        host.web = nil;
+        if (!store.isPersistent) {
+            [NSApp terminate:nil];
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [store fetchDataRecordsOfTypes:[NSSet setWithObject:WKWebsiteDataTypeLocalStorage]
+                       completionHandler:^(NSArray<WKWebsiteDataRecord *> *) {
+                         [NSApp terminate:nil];
+                       }];
+        });
+      });
+      // 父进程异常退出且 WebKit 无响应时，保证不会遗留可继续播放的进程。
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+                     dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                       _exit(0);
+                     });
+    });
+}
 
 @implementation WebMusicHost
 
@@ -105,7 +139,9 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
     NSFileHandle.fileHandleWithStandardInput.readabilityHandler = ^(NSFileHandle *handle) {
       NSData *bytes = handle.availableData;
       if (!bytes.length) {
-          exit(0);
+          handle.readabilityHandler = nil;
+          stopHost();
+          return;
       }
       dispatch_async(dispatch_get_main_queue(), ^{
         [self read:bytes];
@@ -198,10 +234,14 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
         self.login = YES;
         self.popupOpened = NO;
     }
+    // 只传是否持久化，不暴露档案标识。首次登录不等待旧授权。
+    NSMutableDictionary *request = [command mutableCopy];
+    request[@"restore"] =
+        @(self.web.configuration.websiteDataStore.isPersistent && ![command[@"op"] isEqual:@"loginBegin"]);
     // 不拼接 JS。只向受控主文档传结构化命令，登录弹窗不接收业务消息。
     [self.web
         callAsyncJavaScript:@"return await window.rhineMusic.execute(request)"
-                  arguments:@{@"request" : command}
+                  arguments:@{@"request" : request}
                     inFrame:nil
              inContentWorld:WKContentWorld.pageWorld
           completionHandler:^(id value, NSError *error) {
@@ -215,6 +255,9 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
                 reply[@"error"] = @"HOST";
             } else if ([value[@"error"] isKindOfClass:NSString.class]) {
                 reply[@"error"] = safeError(value[@"error"]);
+                if (NSNumber *status = webImportStatus(command[@"op"], value[@"status"])) {
+                    reply[@"status"] = status;
+                }
             } else if ([command[@"op"] isEqual:@"loginBegin"] || [command[@"op"] isEqual:@"account"]) {
                 NSDictionary *account = value[@"value"];
                 BOOL authorized =
@@ -265,6 +308,9 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
         [self.window orderOut:nil];
     } else if ([event isEqual:@"renew"] && !self.running && !self.popup && self.ready) {
         [self loadPage];
+        if ([body[@"generation"] isKindOfClass:NSNumber.class]) {
+            writeFrame(@{@"v" : @1, @"event" : @"renewPaused", @"generation" : body[@"generation"]});
+        }
     } else if ([event isEqual:@"revoked"]) {
         writeFrame(@{@"v" : @1, @"event" : @"revoked"});
     } else if ([event isEqual:@"fatal"]) {
@@ -340,13 +386,20 @@ static void writeFrame(NSDictionary *frame, BOOL allowParts = NO) {
     self.popup.releasedWhenClosed = NO;
     self.popup.delegate = self;
     self.popup.title = @"Apple Music 授权";
+    // 登录窗属于独立的辅助进程。即使 macOS 未授予激活请求，也应显示在主窗口上方。
+    self.popup.level = NSFloatingWindowLevel;
+    self.popup.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
+                                    NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                    NSWindowCollectionBehaviorCanJoinAllApplications;
     WKWebView *child = [[WKWebView alloc] initWithFrame:frame configuration:config];
     child.navigationDelegate = self;
     child.UIDelegate = self;
     self.popup.contentView = child;
     [self.popup center];
-    [self.popup makeKeyAndOrderFront:nil];
     [NSApp activate];
+    [self.popup makeKeyAndOrderFront:nil];
+    [self.popup makeFirstResponder:child];
+    [self.popup orderFrontRegardless];
     return child;
 }
 

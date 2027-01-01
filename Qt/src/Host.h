@@ -126,6 +126,9 @@ class Host : public QObject {
 #endif
     }
     Q_INVOKABLE bool systemDark() const;
+#ifdef RHINE_APPLE_MUSIC_LIVE
+    void invalidateAppleCatalog();
+#endif
     Q_INVOKABLE void invalidateMetadata();
     Q_INVOKABLE void clearCache();
     QJsonObject clearNetworkImages();
@@ -158,6 +161,7 @@ class Host : public QObject {
 #endif
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     void clearWebSongInfo();
+    QJsonObject webCacheCounters() const;
 #endif
     void enablePlaybackDiagnostics(bool enabled);
     QJsonObject playbackSnapshot() const;
@@ -187,7 +191,6 @@ class Host : public QObject {
 #endif
 #ifdef RHINE_MUSICKIT
     void appleSubscriptionChanged();
-    void appleLibraryChanged();
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     void appleTransitionCommitted();

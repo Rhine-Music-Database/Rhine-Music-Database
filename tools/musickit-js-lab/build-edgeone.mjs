@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { checkIngress } from './check-ingress.mjs';
 
 const dir = new URL('../../output/music-lab/', import.meta.url);
-const name = 'Rhine-MusicKit-EdgeOne-Node-v5.zip';
+const name = 'Rhine-MusicKit-EdgeOne-Node-v6.zip';
 // Do not prepare the deployment archive while the public endpoint accepts HTTP.
 try {
     await checkIngress();

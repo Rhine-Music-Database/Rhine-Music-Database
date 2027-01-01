@@ -208,6 +208,33 @@ void MusicLibrary::refreshAccountFeatures() {
     }
 }
 
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+/** 只重试只读的账号核验。切源、退出或发起下一次登录后，不允许旧定时器接管新会话。 */
+bool MusicLibrary::retryWebAccount(bool confirmingLogin) {
+    static constexpr std::array delays{1500, 5000, 30000, 120000};
+    const auto limit = confirmingLogin ? 2 : int(delays.size());
+    if (provider != WebMusic::Id || m_webRestoreAttempt >= limit ||
+        host->preference("account-id-" + WebMusic::Id).isEmpty()) {
+        return false;
+    }
+    const int delay = delays[m_webRestoreAttempt++];
+    QTimer::singleShot(delay, this,
+                       [this, alive = validAccountSource(m_accountGeneration), login = m_loginGeneration,
+                        attempt = m_webRestoreAttempt, confirmingLogin] {
+                           if (!alive() || login != m_loginGeneration || attempt != m_webRestoreAttempt ||
+                               restoringAccount || accountLoading != confirmingLogin ||
+                               host->preference("account-id-" + WebMusic::Id).isEmpty()) {
+                               return;
+                           }
+                           if (confirmingLogin) {
+                               confirmLogin(login);
+                           } else {
+                               restoreAccount({}, true);
+                           }
+                       });
+    return true;
+}
+#endif
 void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
     if (isLocal() || isSiren()) {
         if (done) {
@@ -219,6 +246,9 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     const bool restoreWebSession =
         isAppleMusic() && (!uid.isEmpty() || !host->preference("account-id-" + provider).isEmpty());
+    if (restoreWebSession && !m_accountError.isEmpty() && status == m_accountError) {
+        status.clear();
+    }
     if (!restoreWebSession && !host->authenticated()) {
 #else
     if (!host->authenticated()) {
@@ -286,6 +316,13 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
             }
             m_accountError = result.ok() ? QString() : status;
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            if (provider == WebMusic::Id) {
+                if (!result.ok() && !expired && result.failure["retryable"].toBool()) {
+                    retryWebAccount(false);
+                } else {
+                    m_webRestoreAttempt = 0;
+                }
+            }
             if (result.ok() && m_resumeWebSession) {
                 std::exchange(m_resumeWebSession, {})();
             }
@@ -376,6 +413,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     api.provider = source;
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     m_resumeWebSession = {};
+    m_webRestoreAttempt = 0;
 #endif
     player.refreshQualityPreference();
     accountExpired = false;
@@ -644,6 +682,14 @@ void MusicLibrary::confirmLogin(quint64 token, bool captcha) {
         "account", {},
         [this, captcha](MusicReply result) {
             if (!result.ok()) {
+#ifdef RHINE_COMMUNITY_MUSICKIT_JS
+                if (provider == WebMusic::Id && result.failure["retryable"].toBool() &&
+                    retryWebAccount(true)) {
+                    loginStatus = status = QStringLiteral("正在重新核验 Apple Music 授权…");
+                    changed();
+                    return;
+                }
+#endif
                 if (captcha) {
                     loginStatus = result.error;
                     accountLoading = false;
@@ -691,6 +737,7 @@ void MusicLibrary::confirmLogin(quint64 token, bool captcha) {
             personalLoading = false;
             m_pendingLane = -1;
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
+            m_webRestoreAttempt = 0;
             if (m_resumeWebSession) {
                 std::exchange(m_resumeWebSession, {})();
             }
@@ -740,12 +787,16 @@ void MusicLibrary::startLogin() {
         loginStatus = status = QStringLiteral("请在 Apple Music 窗口中继续登录");
         changed();
         const auto token = ++m_loginGeneration;
+        WebMusic::prepareLoginWindow();
         api.call("loginBegin", {}, [this, token](MusicReply reply) {
             if (!reply.ok()) {
                 status = reply.error;
                 failLogin({{}, reply.error, {}});
                 return;
             }
+            // Apple 已完成授权，先保存 WebKit 档案号。即使随后断网或退出，也能复用该档案。
+            host->setPreference("account-id-" + WebMusic::Id, reply.value.toObject()["uid"].toString());
+            m_webRestoreAttempt = 0;
             confirmLogin(token);
         }, valid(token, &m_loginGeneration));
         return;
@@ -867,6 +918,7 @@ void MusicLibrary::logout() {
     player.stop();
 #ifdef RHINE_COMMUNITY_MUSICKIT_JS
     m_resumeWebSession = {};
+    m_webRestoreAttempt = 0;
     if (provider == WebMusic::Id) {
         // A connected playback service owns the history and filters its latest copy on logout.
         if (!host->playbackConnection()) {

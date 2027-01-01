@@ -12,8 +12,6 @@ export function problem(error) {
         'NO_CATALOG',
         'UNAVAILABLE',
         'PLAYBACK',
-        'UNCONFIRMED',
-        'PARTIAL',
         'INVALID_RESPONSE',
     ];
     if (known.includes(error?.message)) {
@@ -54,6 +52,44 @@ export function problem(error) {
     return code === 'MEDIA_PLAYBACK' ? 'PLAYBACK' : 'NETWORK';
 }
 
+// MusicKit 可能同时返回 REQUEST_ERROR 和 HTTP 状态；检查 SDK 包装及 Error.cause。
+// 只传递白名单中的数值，绝不把异常对象或响应正文送到宿主。
+export function requestFailure(operation, error) {
+    // 只对幂等的喜爱状态核验透传可退避错误。歌单和详情仍只需认证和权限状态。
+    const importing = operation === 'importTracks';
+    const causes = new Set([error]);
+    let code = 'NETWORK';
+    let status;
+    for (const cause of causes) {
+        const detail = problem(cause);
+        if (code === 'NETWORK' || detail === 'AUTH') {
+            code = detail;
+        }
+        const raw = cause?.response?.status ?? cause?.status ?? cause?.statusCode;
+        const http = typeof raw === 'string' ? Number(raw) : raw;
+        // 包装层可能给出可重试的状态。明确的凭证错误或权限拒绝优先，禁止重发写入。
+        const importStatus = importing && [400, 404, 422, 429, 500, 502, 503].includes(http);
+        const retryStatus = operation === 'likedState' && [429, 500, 502, 503].includes(http);
+        if (http === 401 || http === 403 || (!status && (importStatus || retryStatus || http === 429))) {
+            status = http;
+        }
+        if (cause?.error) {
+            causes.add(cause.error);
+        }
+        if (cause?.cause) {
+            causes.add(cause.cause);
+        }
+    }
+    if (status === 401 && code !== 'AUTH') {
+        code = 'DEVELOPER';
+    } else if (status === 403 && code !== 'AUTH' && code !== 'SUBSCRIPTION') {
+        code = 'DENIED';
+    } else if (status === 429 && code === 'NETWORK') {
+        code = 'RATE';
+    }
+    return status ? { error: code, status } : { error: code };
+}
+
 // 一次只安装一首。Qt 持有完整队列，WebKit 只报告当前代的播放状态和一次自然结束。
 export class WebPlayer {
     constructor(music, states, publish, interact) {
@@ -74,11 +110,17 @@ export class WebPlayer {
         }
         music.addEventListener('playbackTimeDidChange', () => this.sample(true));
         music.addEventListener('drmUnsupported', () => this.fail('DRM'));
-        music.addEventListener('mediaPlaybackError', (event) => this.fail(problem(event)));
+        music.addEventListener('mediaPlaybackError', (event) =>
+            this.fail(requestFailure('playback', event).error),
+        );
     }
 
     get active() {
         return this.current !== null;
+    }
+
+    get paused() {
+        return this.active && !this.current.requested && this.music.isPlaying !== true;
     }
 
     // 先作废旧代，再串行触发 SDK 的异步调用。清队只影响未来项，须单独停止当前音频。

@@ -1,7 +1,8 @@
-#include "WebSongFormats.h"
+#include "SongDetails.h"
+#include "Recording.h"
 #include <QSet>
 
-namespace WebSongFormats {
+namespace AppleMusic::Song {
 namespace {
 QString title(const QJsonObject &row) {
     return row["uiElement"].toObject()["mainTitle"].toObject()["title"].toString().trimmed();
@@ -22,7 +23,7 @@ QJsonObject comment(const QJsonObject &row) {
 }
 }
 
-QString wiki(const QJsonArray &blocks) {
+QString wiki(const QJsonArray &blocks, const QString &source) {
     static const QSet<QString> fields{"songTag",   "songBizTag",    "language",  "bpm",
                                       "songAward", "entertainment", "songAuthor"};
     QStringList lines;
@@ -58,7 +59,7 @@ QString wiki(const QJsonArray &blocks) {
         break;
     }
     return lines.isEmpty() ? QStringLiteral("暂无歌曲百科。基础歌曲信息仍可查看。")
-                           : lines.join('\n') + QStringLiteral("\n来源：网易云音乐百科");
+                           : lines.join('\n') + '\n' + source;
 }
 
 QJsonObject comments(const QJsonObject &page, bool replies, const QString &previous) {

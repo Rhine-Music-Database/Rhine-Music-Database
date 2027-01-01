@@ -185,6 +185,25 @@ enum Catalog {
         return song
     }
 
+    struct HTTPFailure: LocalizedError {
+        let status: Int
+        var errorDescription: String? {
+            if status == 401 || status == 403 {
+                return "请检查 Apple Music 授权、订阅和应用签名配置。"
+            }
+            if status == 429 {
+                return "Apple Music 请求过于频繁，请稍后重试。"
+            }
+            return "Apple Music 请求失败（\(status)）"
+        }
+    }
+
+    static func validate(_ status: Int) throws {
+        guard (200...299).contains(status) else {
+            throw HTTPFailure(status: status)
+        }
+    }
+
     static func fetch(_ path: String, _ params: [String: String] = [:], post: Bool = false,
                       cacheSongs: Bool = true, body: Object? = nil) async throws -> Object {
         try Task.checkCancellation()
@@ -213,12 +232,7 @@ enum Catalog {
             response = try await MusicDataRequest(urlRequest: request).response()
         }
         try Task.checkCancellation()
-        switch response.urlResponse.statusCode {
-        case 200...299: break
-        case 401, 403: throw MusicFailure.message("请检查 Apple Music 授权、订阅和应用签名配置。")
-        case 429: throw MusicFailure.message("Apple Music 请求过于频繁，请稍后重试。")
-        default: throw MusicFailure.message("Apple Music 请求失败（\(response.urlResponse.statusCode)）")
-        }
+        try validate(response.urlResponse.statusCode)
         if response.data.isEmpty && post { return [:] }
         guard let result = try JSONSerialization.jsonObject(with: response.data) as? Object else {
             throw MusicFailure.invalid
@@ -244,16 +258,7 @@ enum Catalog {
         request.httpMethod = "DELETE"
         let response = try await MusicDataRequest(urlRequest: request).response()
         try Task.checkCancellation()
-        switch response.urlResponse.statusCode {
-        case 200...299:
-            return
-        case 401, 403:
-            throw MusicFailure.message("请检查 Apple Music 授权、订阅和应用签名配置。")
-        case 429:
-            throw MusicFailure.message("Apple Music 请求过于频繁，请稍后重试。")
-        default:
-            throw MusicFailure.message("Apple Music 请求失败（\(response.urlResponse.statusCode)）")
-        }
+        try validate(response.urlResponse.statusCode)
     }
 
     private static func rememberSongs(_ rows: [Object]) {
@@ -278,37 +283,64 @@ enum Catalog {
         }
     }
 
-    static func all(_ path: String, _ params: [String: String] = [:]) async throws -> [Object] {
+    typealias Read = (String, [String: String]) async throws -> Object
+
+    static func all(_ path: String, _ params: [String: String] = [:],
+                    read: Read = { try await fetch($0, $1) }) async throws -> [Object] {
         var result = [Object]()
         var seen = Set<String>()
         var next = path
-        while !next.isEmpty {
-            guard seen.insert(next).inserted else { throw MusicFailure.invalid }
-            let response = try await fetch(next, next == path ? params : [:])
-            guard response["data"] is [Object] else { throw MusicFailure.invalid }
-            result += response.rows
+        var query = params
+        var total: Int?
+        while true {
+            try Task.checkCancellation()
+            // next 是 Apple 提供的相对 URL。没有游标时才按原始条数补 offset，保留初始查询参数。
+            let key = next == path ? path + "?offset=" + (query["offset"] ?? "0") : next
+            guard seen.insert(key).inserted else { throw MusicFailure.invalid }
+            let response = try await read(next, query)
+            guard let rows = response["data"] as? [Object] else { throw MusicFailure.invalid }
+            let offset = result.count
+            total = response.object("meta")["total"] as? Int ?? total
             next = response.text("next")
+            if rows.isEmpty && (!next.isEmpty || (total ?? 0) > offset) {
+                // 不把截断的详情存入缓存或交给歌单编辑。
+                throw MusicFailure.invalid
+            }
+            result += rows
+            guard rhineHasMoreCatalogRows(Int64(offset), Int64(rows.count), Int64(total ?? 0), !next.isEmpty)
+            else { return result }
+            if next.isEmpty {
+                next = path
+                query = params
+                query["offset"] = String(result.count)
+            } else {
+                query = [:]
+            }
         }
-        return result
     }
 
-    static func detail(_ ref: Object, _ catalog: String) async throws -> [Any] {
+    static func detail(_ ref: Object, _ catalog: String,
+                       read: Read = { try await fetch($0, $1) }) async throws -> [Any] {
         let kind = ref.text("kind")
         let path = try Resources.location(kind, ref.text("id"), catalog: catalog)
-        let response = try await fetch(path, kind == "song" ? ["include": "artists,albums"] : [:])
-        guard let row = response.rows.first, var item = Resources.item(row) else { throw MusicFailure.invalid }
+        let response = try await read(path, kind == "song" ? ["include": "artists,albums"] : [:])
+        guard let row = response.rows.first, let item = Resources.item(row) else { throw MusicFailure.invalid }
         var songs: [Object] = []
         if kind == "playlist" || kind == "album" {
-            let favorites = ref["appleFavorites"] as? Bool == true || item["appleFavorites"] as? Bool == true
-            if favorites {
-                item["appleFavorites"] = true
-                item["title"] = "喜爱歌曲"
-            }
-            let rows = try await all(path + "/tracks", favorites ? ["include": "catalog"] : [:])
+            // 仅喜爱歌单需要目录关联。普通歌单和专辑沿用原有请求量与歌曲身份。
+            let title = item.text("title")
+            let confirmed = ref["appleFavorites"] as? Bool == true && ref.text("id") == item.text("id")
+            let favorites = kind == "playlist" && item.text("id").hasPrefix("library-") &&
+                (confirmed || rhineIsFavoritePlaylist(
+                    title, title.utf8.count, item["canEdit"] as? Bool == false,
+                    item["isPublic"] as? Bool == false, item["hasCatalog"] as? Bool == true,
+                    item["hasGlobalId"] as? Bool == true
+                ))
+            let params = favorites ? ["include": "catalog"] : [:]
+            let rows = try await all(path + "/tracks", params, read: read)
             songs = rows.filter { $0.text("type").hasSuffix("songs") }.compactMap(Resources.item)
-            item["trackCount"] = songs.count
         }
-        return [item, songs, songs.map { $0.text("id") }]
+        return [item, songs]
     }
 
     static func favorites(_ kind: String, _ ids: [String], _ catalog: String) async throws -> Object {
@@ -343,6 +375,8 @@ enum Catalog {
                 "canBecomeSubscriber": status.canBecomeSubscriber,
                 "cloudLibrary": status.hasCloudLibraryEnabled,
             ] as Object
+        case "importTracks":
+            return try await AppleMusicImportBackend.perform(first, second as? Object ?? [:])
         case "userPlaylists":
             let rows = try await all("/v1/me/library/playlists", ["limit": "100"])
             return try Resources.page(["data": rows])
@@ -362,8 +396,6 @@ enum Catalog {
                 }
             }
             return page
-        case "resolveLink":
-            return try Resources.resolveLink(first)
         default: break
         }
         let catalog = op == "search" ? "" : "/v1/catalog/" + (try await countryCode())
@@ -457,37 +489,6 @@ enum Catalog {
         case "subscriptionStatus":
             let id = second as? String ?? ""
             return try await favorites(first, [id], catalog)[id] ?? "unknown"
-        case "mutate":
-            return try await LibraryWrites.perform(first, second as? Object ?? [:], catalog)
-        case "importAddTrack":
-            let catalogId = ref.text("catalogId")
-            let title = ref.text("title")
-            let targetKind = ref.text("target")
-            let existingPlaylistID = ref.text("playlistID")
-            let playlistName = ref.text("playlistName")
-            let target: ImportTarget
-            if targetKind == "favorites" {
-                target = .favorites
-            } else {
-                let finalName = playlistName.isEmpty ? "导入歌单" : playlistName
-                target = .newPlaylist(
-                    name: finalName,
-                    description: "由外部歌单分享链接导入（PlaylistOut）"
-                )
-            }
-            let addFavoriteToLibrary = ref["addFavoriteToLibrary"] as? Bool ?? false
-            let addPlaylistToLibrary = ref["addPlaylistToLibrary"] as? Bool ?? false
-            let result = try await PlaylistImporter.addSingleTrack(
-                catalogId: catalogId,
-                title: title,
-                target: target,
-                existingPlaylistID: existingPlaylistID.isEmpty ? nil : existingPlaylistID,
-                backend: AppleMusicImportBackend(
-                    addFavoriteSongsToLibrary: addFavoriteToLibrary,
-                    addPlaylistSongsToLibrary: addPlaylistToLibrary
-                )
-            )
-            return ["createdPlaylistID": result.createdPlaylistID ?? ""]
         default: throw MusicFailure.message("Apple Music 未提供此操作。")
         }
     }

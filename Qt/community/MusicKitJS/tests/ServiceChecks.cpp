@@ -1,4 +1,7 @@
 #include "AppStorage.h"
+#include "AppleImportSession.h"
+#include "../../../tests/apple-music/CacheProbe.h"
+#include "../../../tests/apple-music/HudProbe.h"
 #include "Glyphs.h"
 #include "NativeHud.h"
 #include "MusicLibrary.h"
@@ -15,11 +18,21 @@
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QPointer>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
+#include <algorithm>
 
 namespace {
+bool hasLabel(const NativeHud &hud, const QString &label) {
+    return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &value) {
+        const auto command = value.toArray();
+        return command.at(0) == "text" && command.at(1) == label;
+    });
+}
+
 bool until(const std::function<bool()> &condition) {
     return QTest::qWaitFor(condition, 5000);
 }
@@ -51,6 +64,7 @@ int checkTransport() {
     WebMusic service(WebMusic::executable(), "invalid", [&] { ++changes; });
     CHECK(request(service, "account")["code"] == 401);
     CHECK(request(service, "playback", {"101"})["code"] == 401);
+    CHECK(request(service, "importTracks", {"cloud", QJsonObject{}})["code"] == 401);
     CHECK(request(service, "control", {"resume"})["code"] == 503);
     CHECK(request(service, "search", {QString(1024 * 1024, 'x')})["code"] == 503);
     CHECK(request(service, "search", {"jazz"})["code"] == 200);
@@ -66,6 +80,27 @@ int checkTransport() {
     CHECK(request(service, "loginBegin")["code"] == 200 && !service.authorized());
     const auto identity = request(service, "account")["value"].toObject();
     CHECK(!QUuid(identity["uid"].toString()).isNull() && service.authorized());
+    const auto waiting = request(service, "search", {"unverified"});
+    CHECK(!service.authorized() && waiting["code"] == 503 && !waiting["authExpired"].toBool());
+    CHECK(service.verifiedProfile().isEmpty());
+    const auto blocked = request(service, "likedSongs");
+    CHECK(blocked["code"] == 503 && !blocked["authExpired"].toBool());
+    CHECK(request(service, "account")["value"].toObject()["uid"] == identity["uid"]);
+    CHECK(service.authorized());
+    CHECK(request(service, "importTracks", {"cloud", QJsonObject{}})["value"] == true);
+    const auto rejected = request(service, "importTracks", {"append", QJsonObject{}});
+    CHECK(rejected["status"] == 422 && rejected["rejected"] == true && service.authorized());
+    const auto denied = request(service, "importTracks", {"favorite", QJsonObject{{"id", "403"}}});
+    CHECK(denied["status"] == 403 && !denied["authExpired"].toBool() && service.authorized());
+    const auto expired = request(service, "importTracks", {"favorite", QJsonObject{{"id", "401"}}});
+    CHECK(expired["status"] == 401 && !expired["authExpired"].toBool() && service.authorized());
+    const auto subscription =
+        request(service, "importTracks", {"library", QJsonObject{{"ids", QJsonArray{"101"}}}});
+    CHECK(subscription["status"] == 403 && !subscription["rejected"].toBool() && service.authorized());
+    const auto blockedRead =
+        request(service, "detail",
+                {QJsonObject{{"kind", "playlist"}, {"id", "library-p.denied"}, {"libraryId", "p.denied"}}});
+    CHECK(blockedRead["status"] == 403 && !blockedRead.contains("rejected") && service.authorized());
     const auto large = [&](QString suffix) {
         return request(service, "detail",
                        {QJsonObject{{"kind", "playlist"},
@@ -75,11 +110,49 @@ int checkTransport() {
     CHECK(large("-bad")["code"] == 503);
     const auto complete = large("")["value"].toArray();
     const auto tracks = complete.at(1).toArray();
+    CHECK(complete.size() == 3 && complete.at(0).toObject()["provider"] == WebMusic::Id);
+    CHECK(complete.at(0).toObject()["key"] == "apple.web:playlist:library-large");
+    CHECK(tracks.at(50).toObject()["provider"] == WebMusic::Id &&
+          tracks.at(50).toObject()["key"] == "apple.web:song:51");
     CHECK(tracks.size() == 1800 && tracks.at(50).toObject()["id"] == "51");
     CHECK(tracks.last().toObject()["title"].toString() == QString(240, QChar(0x6D4B)));
     CHECK(complete.at(2).toArray().size() == 1800 && complete.at(2).toArray().last() == "1800");
-    CHECK(request(service, "search", {"token"})["code"] == 503 && service.authorized());
-    CHECK(request(service, "mutate", {"/unsupported"})["verification"] == "unconfirmed");
+    const auto tokenExpired = request(service, "search", {"token"});
+    CHECK(tokenExpired["code"] == 503 && tokenExpired["status"] == 401 &&
+          !tokenExpired["authExpired"].toBool() && service.authorized());
+    CHECK(request(service, "mutate", {"/unsupported"})["code"] != 200);
+    const auto pending = request(service, "mutate", {"/like", QJsonObject{{"id", "999"}, {"like", true}}});
+    CHECK(pending["verification"] == "unconfirmed" && pending["retryable"] == false &&
+          pending["writeAttempted"] == true);
+    const auto limited = request(service, "likedState", {QJsonValue(QJsonArray{"429"})});
+    CHECK(limited["status"] == 429 && !limited.contains("rejected") && service.authorized());
+    CHECK(request(service, "playback", {"4711", 0, true, .8})["code"] == 200);
+    service.control("seek", 3210);
+    service.control("volume", .4);
+    CHECK(until([&] { return service.state()["volume"].toDouble() == .4; }));
+    CHECK(request(service, "search", {"renew-paused"})["code"] == 200);
+    CHECK(until([&] { return service.state()["duration"] == 120001; }));
+    CHECK(!service.state()["playing"].toBool() && !service.state()["requested"].toBool() &&
+          service.state()["position"] == 3210 && service.state()["volume"].toDouble() == .4);
+    CHECK(request(service, "search", {"stale-renew"})["code"] == 200);
+    CHECK(request(service, "account", {})["code"] == 200 && service.state()["duration"] == 120001);
+    // 新页面已开始装载，Qt 收到换签帧前用户修改了音量、位置和播放意图。
+    CHECK(request(service, "search", {"hold-controls"})["code"] == 200);
+    service.control("seek", 3456);
+    service.control("volume", .8);
+    service.control("manual-resume");
+    service.control("manual-pause");
+    service.control("seek", 4800);
+    service.control("volume", .35);
+    service.control("manual-resume");
+    CHECK(request(service, "search", {"renew-with-controls"})["code"] == 200);
+    CHECK(until([&] { return service.state()["duration"] == 120000; }));
+    CHECK(service.state()["playing"].toBool() && service.state()["position"] == 4800 &&
+          service.state()["volume"].toDouble() == .35);
+    service.control("manual-pause");
+    CHECK(until([&] { return !service.state()["playing"].toBool(); }));
+    service.control("manual-resume");
+    CHECK(until([&] { return service.state()["playing"].toBool(); }));
     int stale = 0;
     service.request("playback", {"999"}, [&](QJsonObject reply, QString) {
         if (reply["body"].toObject()["code"] == 503) {
@@ -150,6 +223,13 @@ int checkRemote(const QString &directory) {
     MusicLibrary music(&host, {});
     music.switchProvider(WebMusic::Id);
     CHECK(music.isAppleMusic() && !host.authenticated());
+    int resets = 0;
+    AppleMusic::ImportSession importer(music, [&] { ++resets; });
+    QJsonObject imported;
+    const auto receive = [&](QJsonObject event) { imported = event; };
+    const QJsonObject manual{{"catalogId", "101"}, {"playlistName", "Manual"}};
+    importer.start(manual, receive);
+    CHECK(imported["phase"] == "failed" && !importer.running());
     music.startLogin();
     CHECK(until([&] {
         return host.authenticated() && !music.uid.isEmpty() && !music.accountLoading &&
@@ -157,12 +237,30 @@ int checkRemote(const QString &directory) {
     }));
     const auto profile = music.uid;
     CHECK(!QUuid(profile).isNull() && host.preference("account-id-" + WebMusic::Id) == profile);
+    imported = {};
+    importer.start(manual, receive);
+    CHECK(until([&] { return !importer.running() && !music.personalLoading; }));
+    CHECK(imported["phase"] == "completed" && imported["writtenCount"] == 1 &&
+          imported["createdPlaylistID"] == "library-p.manual");
+    bool mismatched = false;
+    host.requestJson("/native/apple.web/importTracks",
+                     {{"args", QJsonArray{"cloud", QJsonObject{}}}, {"_appleProfile", "expired"}},
+                     [&](QJsonObject result, QString error) {
+                         mismatched = !error.isEmpty() && result["body"].toObject()["code"] != 200;
+                     });
+    CHECK(until([&] { return mismatched; }));
     music.search("fixture", "song");
     CHECK(until([&] { return !music.searchLoading && music.lists[0].size() == 2; }));
-    music.player.play(music.lists[0].first().toObject(), music.lists[0]);
+    auto available = music.lists[0].first().toObject();
+    available["audioVariants"] = QJsonArray{"lossless", "hi-res-lossless"};
+    music.player.play(available, music.lists[0]);
     CHECK(until([&] {
         return service.snapshot()["current"].toObject()["id"] == "101" &&
                service.snapshot()["state"].toObject()["playing"].toBool();
+    }));
+    CHECK(until([&] {
+        return music.player.actualQuality == "system" &&
+               music.player.state["audioVariant"] == "最高支持高解析度无损";
     }));
     const auto lyrics = [&] { return service.snapshot()["lyrics"].toObject(); };
     CHECK(until([&] { return lyrics()["document"].toObject()["source"] == "amll"; }));
@@ -176,8 +274,14 @@ int checkRemote(const QString &directory) {
     CHECK(lyrics()["document"].toObject()["lines"].toArray().first().toObject()["translation"] == "译文");
     const auto diagnostics = host.playbackSnapshot();
     CHECK(diagnostics["outputBackend"] == WebMusicDiagnostics::Backend);
+    const auto counters = diagnostics["appleResponseCache"].toObject();
+    CHECK(counters["metadata"].toObject()["misses"].toInteger() > 0);
+    CHECK(counters["playlists"].toObject()["misses"].toInteger() > 0);
+    CHECK(counters["lyrics"].toObject()["misses"].toInteger() > 0);
     CHECK(diagnostics["webMusicPhase"] == int(WebMusicDiagnostics::Phase::Playing));
     CHECK(!diagnostics.contains("sampleRateHz") && !diagnostics.contains("dspRequested"));
+    CHECK(!diagnostics.contains("audioVariant") && !diagnostics.contains("audioVariants"));
+    CHECK(service.snapshot()["state"].toObject()["audioVariant"] == "最高支持高解析度无损");
     const auto details = WebMusicDiagnostics::details(diagnostics.toVariantMap());
     CHECK(details.contains("音频输出链路 · 播放中"));
     CHECK(details.contains("\nMusicKit JS → WKWebView → macOS 系统输出\n"));
@@ -200,9 +304,17 @@ int checkRemote(const QString &directory) {
     recorder.stop();
     const auto snapshot = QJsonDocument(service.snapshot()).toJson();
     CHECK(!snapshot.contains("developerToken") && !snapshot.contains("musicUserToken"));
+    importer.start(manual, receive);
+    CHECK(importer.running());
     music.switchProvider("local");
+    CHECK(until([&] { return resets == 1 && !importer.running(); }));
+    imported = {};
+    importer.start(manual, receive);
+    CHECK(imported["phase"] == "failed" && !importer.running());
     CHECK(!host.hasCredential(WebMusic::Id) && !service.snapshot()["state"].toObject()["playing"].toBool());
     CHECK(until([&] { return !host.playbackSnapshot().contains("webMusicPhase"); }));
+    CHECK(!host.playbackSnapshot().contains("appleResponseCache"));
+    const auto baseline = host.webCacheCounters();
     music.switchProvider(WebMusic::Id);
     CHECK(until([&] { return host.authenticated() && !music.restoringAccount && music.uid == profile; }));
     const auto playWeb = [&] {
@@ -217,6 +329,7 @@ int checkRemote(const QString &directory) {
         });
     };
     CHECK(playWeb());
+    const auto recorded = host.webCacheCounters();
     music.search("expired", "song");
     CHECK(until([&] { return !host.authenticated(); }));
     CHECK(until([&] { return service.snapshot()["current"].toObject().isEmpty(); }));
@@ -233,6 +346,86 @@ int checkRemote(const QString &directory) {
     service.call("quit");
     CHECK(child.waitForFinished(5000) && child.exitCode() == 0 && child.exitStatus() == QProcess::NormalExit);
     CHECK(history.size() == 1 && history.first().toObject()["provider"] == "local");
+    CHECK(baseline["metadata"].toObject()["misses"].toInteger() >=
+          counters["metadata"].toObject()["misses"].toInteger());
+    const auto delta = WebMusicDiagnostics::cacheReport(recorded, baseline);
+    CHECK(delta["metadata"].toObject()["misses"].toInteger() > 0);
+    CHECK(delta["metadata"].toObject()["misses"].toInteger() ==
+          recorded["metadata"].toObject()["misses"].toInteger() -
+              baseline["metadata"].toObject()["misses"].toInteger());
+    return 0;
+}
+
+QRectF settingsButton(const NativeHud &hud, const QString &action) {
+    for (const auto &value : hud.hits) {
+        const auto hit = value.toObject();
+        if (hit["action"] == action) {
+            return {hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(),
+                    hit["height"].toDouble()};
+        }
+    }
+    return {};
+}
+
+double hiddenHeading(const NativeHud &hud) {
+    for (const auto &value : hud.commands) {
+        const auto op = value.toArray();
+        if (op.at(0) == "text" && op.at(1) == "管理已隐藏歌单") {
+            return op.at(3).toDouble();
+        }
+    }
+    return -1.;
+}
+
+bool captureSettings(const NativeHud &hud, Glyphs &glyphs, Host &host, const QString &name) {
+    const auto root = qEnvironmentVariable("RHINE_APPLE_P0_OUTPUT");
+    if (root.isEmpty()) {
+        return true;
+    }
+    QImage image(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+    image.fill(hud.dark ? QColor("#171717") : QColor("#faf9f2"));
+    QPainter painter(&image);
+    glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+    painter.end();
+    return image.save(root + "/" + name);
+}
+
+int checkPendingProfile(const QString &directory) {
+    Host host(directory, true, nullptr, false, nullptr, {}, Host::CredentialStorage::MemoryOnly);
+    WebMusicTestAccess::install(host);
+    host.offline = false;
+    host.setPreference("provider", WebMusic::Id);
+    const auto key = "account-id-" + WebMusic::Id;
+    host.setPreference(key, "");
+    MusicLibrary music(&host, {});
+    qputenv("RHINE_TEST_WEB_DENIED", "1");
+    music.startLogin();
+    const bool rejected = until([&] { return !music.accountLoading && music.loginPhase == "failed"; });
+    qunsetenv("RHINE_TEST_WEB_DENIED");
+    CHECK(rejected && music.uid.isEmpty() && !host.authenticated());
+    const auto pending = host.preference(key);
+    CHECK(!QUuid(pending).isNull());
+    Glyphs glyphs(qEnvironmentVariable("RHINE_RESOURCES"));
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    hud.openModal("settings");
+    hud.draw({{"mode", "archive"}}, 1920., 1.);
+    hud.action("settings:category:sources");
+    hud.draw({{"mode", "archive"}}, 1920., 2.);
+    const auto connect = settingsButton(hud, "music:login");
+    const auto disconnect = settingsButton(hud, "music:logout");
+    CHECK(!connect.isEmpty() && !disconnect.isEmpty() && hasLabel(hud, "断开 Apple Music"));
+    CHECK(connect.bottom() <= disconnect.top() && disconnect.bottom() <= hiddenHeading(hud));
+    CHECK(settingsButton(hud, "music:apple-import-netease").isEmpty());
+    CHECK(captureSettings(hud, glyphs, host, "web.pending.png"));
+    hud.action("music:logout");
+    CHECK(host.preference(key).isEmpty() && music.uid.isEmpty());
+    hud.draw({{"mode", "archive"}}, 1920., 3.);
+    CHECK(settingsButton(hud, "music:logout").isEmpty());
+    music.startLogin();
+    CHECK(until([&] { return !music.accountLoading && !music.uid.isEmpty(); }));
+    CHECK(music.uid != pending);
+    music.logout();
     return 0;
 }
 
@@ -253,9 +446,28 @@ int checkReconnect(const QString &directory) {
     CHECK(until([&] { return !music.restoringAccount; }));
     qunsetenv("RHINE_TEST_WEB_OFFLINE");
     CHECK(music.uid.isEmpty() && music.keyword.isEmpty() && music.webSessionPending());
-    music.startLogin();
-    CHECK(until([&] { return !music.accountLoading && music.uid == id; }));
+    // 首次核验断网后自动重试，仅使用原档案。测试宿主会拒绝任何新登录。
+    CHECK(until([&] { return !music.restoringAccount && music.uid == id; }));
     CHECK(!music.webSessionPending() && music.keyword == "before disconnect");
+
+    // 权限拒绝不是临时网络中断，不应按断网的节奏自动重复访问资料库。
+    qputenv("RHINE_TEST_WEB_DENIED", "1");
+    WebMusic rejected(WebMusic::executable(), id, [] {});
+    const auto rejection = request(rejected, "account");
+    qunsetenv("RHINE_TEST_WEB_DENIED");
+    CHECK(rejection["status"] == 403 && rejection["retryable"] == false &&
+          !rejection["authExpired"].toBool());
+    CHECK(!rejected.authorized() && request(rejected, "account")["value"].toObject()["uid"] == id);
+
+    // 首次弹窗成功，核验前断网。立刻绑定新档案，核验成功前不能开放个人资料。
+    music.logout();
+    qputenv("RHINE_TEST_WEB_FIRST_OFFLINE", "1");
+    music.startLogin();
+    CHECK(until([&] { return music.accountLoading && music.loginStatus.contains("重新核验"); }));
+    qunsetenv("RHINE_TEST_WEB_FIRST_OFFLINE");
+    const auto newProfile = host.preference("account-id-" + WebMusic::Id);
+    CHECK(!QUuid(newProfile).isNull() && newProfile != id && music.uid.isEmpty() && !host.authenticated());
+    CHECK(until([&] { return !music.accountLoading && music.uid == newProfile && host.authenticated(); }));
     return 0;
 }
 
@@ -289,10 +501,24 @@ int checkReview(const QString &directory) {
     verify(QTest::qWaitFor(
                [&] {
                    const auto p = music.searchIndexProgress();
-                   return p["total"].toInt() == 52 && !p["discovering"].toBool();
+                   return p["total"].toInt() == 104 && !p["discovering"].toBool();
                },
                18000),
-           "background playlist offsets 0 and 50");
+           "background index: 101 playlists and 3 albums");
+    CHECK(until([&] { return !music.personalLoading; }));
+    // 首屏、继续加载、后台索引取用同一份账号数据，但各自独立推进原始游标。
+    for (int lane : {1, 3, 4}) {
+        for (int count = 0; count < 3 && music.hasMore[lane]; ++count) {
+            music.loadMoreSource(lane);
+            CHECK(until([&] { return !music.personalLoading; }));
+        }
+    }
+    verify(music.playlistCursor == 101 && music.lists[3].size() == 101 && !music.hasMore[3],
+           "personal playlists: missing last page");
+    verify(music.likedCursor == 3 && music.lists[1].size() == 3 && !music.hasMore[1],
+           "personal songs: missing last page");
+    verify(music.albumCursor == 3 && music.lists[4].size() == 3 && !music.hasMore[4],
+           "personal albums: missing last page");
     qunsetenv("RHINE_TEST_WEB_INDEX");
     const auto url = QStringLiteral("https://music.apple.com/us/artist/example/32");
     QJsonObject artist{{"provider", WebMusic::Id}, {"kind", "artist"}, {"id", "32"}, {"sourceUrl", url}};
@@ -331,6 +557,272 @@ int checkReview(const QString &directory) {
     return failures;
 }
 
+// 在登录后的实际桌面设置中同时核对绘制命令与点击区域。未连接时不应留有空行。
+int checkImportSettings(Host &host, MusicLibrary &music) {
+    Glyphs glyphs(qEnvironmentVariable("RHINE_RESOURCES"));
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "archive"}};
+    hud.openModal("settings");
+    hud.draw(frame, 1920., 1.);
+    hud.action("settings:category:sources");
+    hud.draw(frame, 1920., 2.);
+    CHECK(captureSettings(hud, glyphs, host, "web.settings.png"));
+    const auto button = settingsButton(hud, "music:apple-import-netease");
+    const auto connectedY = hiddenHeading(hud);
+    qInfo() << "Import button" << button << "hidden playlists heading" << connectedY;
+    CHECK(!button.isEmpty() && connectedY >= button.bottom());
+    music.accountExpired = true;
+    hud.draw(frame, 1920., 3.);
+    music.accountExpired = false;
+    CHECK(settingsButton(hud, "music:apple-import-netease").isEmpty() && hiddenHeading(hud) >= 0 &&
+          hiddenHeading(hud) <= connectedY - button.height());
+    const auto original = music.lists[2];
+    const QJsonArray ids{QJsonObject{{"id", "777"}, {"name", ""}}, QJsonObject{{"id", "888"}, {"name", ""}}};
+    music.lists[2] = {QJsonObject{
+        {"provider", WebMusic::Id}, {"kind", "song"}, {"artist", "Example Band, Guest"}, {"artists", ids}}};
+    hud.groupBy = "artist";
+    const auto groups = hud.rows(2);
+    music.lists[2] = original;
+    CHECK(groups.size() == 1 && groups[0].value["title"] == "Example Band, Guest");
+    return 0;
+}
+
+// 让真实导入会话完成一次写入，确认只有 Apple 的目录失效。
+int checkImportRefresh(Host &host, MusicLibrary &music) {
+    auto *cache = host.cacheManager();
+    CHECK(cache);
+    const CacheKey other{"metadata", "fixture", "service", "1", "lookup"};
+    const auto otherGeneration = cache->generation(other.nameSpace);
+    const auto catalog = cache->generation(WebResponseCache::Metadata);
+    const auto lyrics = cache->generation(WebResponseCache::Lyrics);
+#if RHINE_SQL_CACHE
+    const QJsonObject marker{{"number", 27}};
+    bool stored = false;
+    cache->store(other, otherGeneration, marker, 60000, [&](bool ok) { stored = ok; });
+    CHECK(until([&] { return stored; }));
+#endif
+    host.setPreference("apple-add-playlist-songs", "on");
+    AppleMusic::ImportSession importer(music, [] {});
+    QJsonObject result;
+    importer.start({{"catalogId", "101"}, {"playlistName", "Manual"}},
+                   [&](QJsonObject event) { result = event; });
+    CHECK(until([&] { return !importer.running() && !music.personalLoading; }));
+    CHECK(result["phase"] == "completed" && result["writtenCount"] == 1);
+    CHECK(!result["libraryWarning"].toString().isEmpty() && host.authenticated());
+    host.setPreference("apple-add-playlist-songs", "off");
+    CHECK(cache->generation(WebResponseCache::Metadata) > catalog);
+    CHECK(cache->generation(WebResponseCache::Lyrics) == lyrics);
+    CHECK(cache->generation(other.nameSpace) == otherGeneration);
+#if RHINE_SQL_CACHE
+    bool loaded = false;
+    std::optional<QJsonObject> found;
+    cache->lookup(other, cache->generation(other.nameSpace), [&](auto data) {
+        found = data;
+        loaded = true;
+    });
+    CHECK(until([&] { return loaded; }));
+    qInfo() << "Other source metadata generation" << otherGeneration << cache->generation(other.nameSpace)
+            << "disk entry survived" << found.has_value();
+    CHECK(found == marker);
+#endif
+    CHECK(!music.lists[1].isEmpty() && !music.lists[2].isEmpty());
+
+    // 模拟导入完成时另有一笔普通写入和一页个人库读取。旧读取先返回也不能消费待刷新的歌单。
+    const auto track = music.lists[1].first().toObject();
+    music.lists[1] = {};
+    music.lists[2] = {};
+    music.loadMoreSource(4);
+    bool unliked = false;
+    music.like(track, MusicLibrary::LikeAction::Remove, [&](bool ok) { unliked = ok; });
+    CHECK(music.personalLoading && music.writeLoading);
+    music.refreshAfterAppleImport();
+    CHECK(until([&] { return unliked && !music.writeLoading && !music.personalLoading; }));
+    CHECK(!music.lists[1].isEmpty() && music.lists[1].first().toObject()["id"] == "101");
+    CHECK(!music.lists[2].isEmpty() && music.lists[2].first().toObject()["id"] == "library-p.1");
+    CHECK(cache->generation(other.nameSpace) == otherGeneration);
+    CHECK(cache->generation(WebResponseCache::Lyrics) == lyrics);
+    return 0;
+}
+
+int checkLateImport(Host &host, MusicLibrary &music) {
+    AppleMusic::ImportSession importer(music, [] {});
+    auto &web = WebMusicTestAccess::web(host);
+    importer.start({{"catalogId", "101"}, {"playlistName", "Delayed"}}, [](auto) {});
+    CHECK(until([&] { return request(web, "search", {"pending-create"})["code"] == 200; }));
+    importer.cancel();
+    CHECK(until([&] { return !music.personalLoading; }));
+    const auto generation = [&] { return host.cacheManager()->generation(WebResponseCache::Metadata); };
+    const auto before = generation();
+    // 第二个任务只解析，不写入。第一个请求的回执可在这期间抵达。
+    const auto gate = std::make_shared<QSemaphore>();
+    importer.start(
+        {{"shareText", "fixture"}}, [](auto) {},
+        [gate](const auto &) {
+            gate->tryAcquire(1, 5000);
+            return QByteArray();
+        });
+    const auto receipt = request(web, "search", {"finish-create"});
+    CHECK(receipt["code"] == 200 && importer.running());
+    importer.cancel();
+    gate->release();
+    CHECK(until([&] { return !music.personalLoading; }));
+    CHECK(generation() > before);
+    return 0;
+}
+
+int checkLostImportSession(Host &host, MusicLibrary &music) {
+    AppleMusic::ImportSession importer(music, [] {});
+    const auto profile = music.uid;
+    const auto gate = std::make_shared<QSemaphore>();
+    QJsonObject result;
+    importer.start(
+        {{"shareText", "fixture"}}, [&](auto event) { result = event; },
+        [gate](const auto &) {
+            gate->tryAcquire(1, 5000);
+            return QByteArray(R"({"name":"Test","tracks":[{"title":"Song","artist":"Artist"}]})");
+        });
+    CHECK(request(WebMusicTestAccess::web(host), "search", {"exit"})["code"] != 200);
+    CHECK(!host.authenticated() && music.uid == profile);
+    gate->release();
+    CHECK(until([&] { return !importer.running(); }));
+    qInfo() << "Interrupted import" << result["phase"] << result["message"];
+    CHECK(result["phase"] == "failed" && result["message"].toString().contains("Apple Music"));
+    CHECK(host.preference("account-id-" + WebMusic::Id) == profile);
+    return 0;
+}
+
+// 只有歌单包含新曲，资料库歌曲接口始终为空。等旧索引完成，分别验证新建和追加。
+int checkImportIndex(const QString &directory) {
+    qputenv("RHINE_TEST_WEB_IMPORT_INDEX", "1");
+    Host host(directory, true, nullptr, false, nullptr, {}, Host::CredentialStorage::MemoryOnly);
+    WebMusicTestAccess::install(host);
+    host.offline = false;
+    host.setPreference("provider", WebMusic::Id);
+    host.setPreference("apple-add-playlist-songs", "off");
+    MusicLibrary music(&host, {});
+    music.startLogin();
+    const auto indexed = [&](int count) {
+        const auto progress = music.searchIndexProgress();
+        return !progress["active"].toBool() && progress["done"].toInt() == count;
+    };
+    CHECK(QTest::qWaitFor([&] { return indexed(1); }, 20000));
+    const auto found = [&](const QString &id) {
+        music.searchAll("Fixture " + id, false);
+        const auto row = music.lists[0].at(0).toObject();
+        return row["searchLibrary"] == true && row["id"] == id;
+    };
+    CHECK(found("8680") && !found("8681"));
+    AppleMusic::ImportSession importer(music, [] {});
+    for (const auto &id : {QStringLiteral("8681"), QStringLiteral("8682")}) {
+        QJsonObject options{{"catalogId", id}, {"playlistName", "Manual"}};
+        if (id == "8682") {
+            options["playlistID"] = "library-p.manual";
+        }
+        QJsonObject result;
+        importer.start(options, [&](QJsonObject event) { result = event; });
+        CHECK(until([&] { return !importer.running() && !music.personalLoading; }));
+        CHECK(result["writtenCount"] == 1 && result["phase"] == "completed");
+        CHECK(music.lists[1].isEmpty());
+        const bool visible = until([&] {
+            return std::any_of(music.lists[2].cbegin(), music.lists[2].cend(), [](const QJsonValue &row) {
+                return row.toObject()["id"] == "library-p.manual";
+            });
+        });
+        qInfo() << "Imported playlist visible" << visible << music.searchIndexProgress();
+        CHECK(visible);
+        CHECK(QTest::qWaitFor([&] { return indexed(2); }, 12000));
+        CHECK(found(id) && found("8680") && found("8681"));
+    }
+    music.logout();
+    return 0;
+}
+
+int checkImportUiAndCache(const QString &directory) {
+    Host host(directory, true, nullptr, false, nullptr, directory + "/import-test.sqlite",
+              Host::CredentialStorage::MemoryOnly);
+    WebMusicTestAccess::install(host);
+    host.offline = false;
+    host.setPreference("provider", WebMusic::Id);
+    host.setPreference("account-id-" + WebMusic::Id, "");
+    MusicLibrary music(&host, {});
+    music.startLogin();
+    CHECK(until([&] {
+        return host.authenticated() && !music.uid.isEmpty() && !music.accountLoading &&
+               !music.personalLoading;
+    }));
+    const auto layout = checkImportSettings(host, music);
+    const auto refresh = checkImportRefresh(host, music);
+    const auto late = checkLateImport(host, music);
+    const auto missing = checkLostImportSession(host, music);
+    music.logout();
+    host.offline = true;
+    return layout + refresh + late + missing;
+}
+
+int checkQualityHud(Host &host, MusicLibrary &music, NativeHud &hud, const QJsonObject &track) {
+    // 在 Qt 播放器边界模拟已知的当前档位，不能被同曲更高的目录规格覆盖。
+    const auto previousSelection = music.current;
+    music.current = track;
+    music.current["audioVariants"] = QJsonArray{"hi-res-lossless"};
+    const auto fallback = music.player.state["audioVariant"].toString();
+    music.player.state["audioVariant"] = "立体声";
+    hud.draw({{"mode", "detail"}}, 1600., .34, 1600.);
+    CHECK(hasLabel(hud, "立体声") && !hasLabel(hud, "最高支持高解析度无损"));
+    hud.action("quality:open");
+    hud.draw({{"mode", "detail"}}, 1600., .35, 1600.);
+    CHECK(hasLabel(hud, "当前播放 · 立体声") && hasLabel(hud, "曲目最高支持高解析度无损"));
+    hud.closeModal();
+    const auto oldBar = host.preference("modern-player-bar");
+    host.setPreference("modern-player-bar", "on");
+    hud.draw({}, 1920., .36, 1920.);
+    CHECK(hasLabel(hud, "立体声") && !hasLabel(hud, "跟随 Apple Music"));
+    music.player.state["audioVariant"] = fallback;
+    hud.draw({}, 1920., .37, 1920.);
+    CHECK(hasLabel(hud, fallback) && !hasLabel(hud, "立体声"));
+    host.setPreference("modern-player-bar", oldBar);
+    // 边听边查看另一首歌时，播放项和所选项各自读取音质。
+    music.current = music.lists[0].last().toObject();
+    music.current["audioVariants"] = QJsonArray{"lossy-stereo"};
+    hud.action("quality:open");
+    hud.draw({}, 1600., .4, 1600.);
+    CHECK(hasLabel(hud, "当前播放 · 最高支持无损"));
+    CHECK(hasLabel(hud, "曲目支持立体声") && !hasLabel(hud, "曲目最高支持无损"));
+    hud.closeModal();
+    hud.action("settings");
+    hud.action("quality:open");
+    hud.draw({}, 1600., .45, 1600.);
+    CHECK(hasLabel(hud, "当前播放 · 最高支持无损") && hasLabel(hud, "由 Apple Music 控制"));
+    CHECK(!hasLabel(hud, "曲目最高支持无损") && !hasLabel(hud, "曲目支持立体声"));
+    hud.closeModal();
+    music.current = previousSelection;
+    return 0;
+}
+
+int checkLateCatalogQuality(Host &host, MusicPlayer &player, const QJsonObject &track) {
+    // 先订阅同一笔歌曲查询，让测试上报先于播放器的补查回调执行，无须依靠延时。
+    const auto report = QObject::connect(&player, &MusicPlayer::loadingChanged, &player, [&] {
+        if (player.loading) {
+            return;
+        }
+        const QJsonArray ids{track["id"]};
+        host.requestJson("/native/apple.web/songs", {{"args", QJsonArray{ids}}, {"_bypassCache", true}},
+                         [owner = QPointer(&player)](QJsonObject reply, QString) {
+                             if (owner && reply["body"].toObject()["code"] == 200) {
+                                 owner->state["audioVariant"] = "立体声";
+                             }
+                         });
+    });
+    player.play(track, QJsonArray{track});
+    const bool ready = until([&] {
+        return host.mediaState()["playing"].toBool() && !player.loading &&
+               !player.state["audioVariant"].toString().isEmpty();
+    });
+    QObject::disconnect(report);
+    CHECK(ready && player.state["audioVariant"] == "立体声");
+    return 0;
+}
+
 int checkLibrary(const QString &directory) {
     Host host(directory, true, nullptr, false, nullptr, directory + "/web-test.sqlite",
               Host::CredentialStorage::MemoryOnly);
@@ -340,6 +832,15 @@ int checkLibrary(const QString &directory) {
     forged["display"] = QJsonObject{{"name", "Plugin"}};
     registry.load(directory, {QJsonObject{{"manifest", forged}}});
     CHECK(registry.contains(WebMusic::Id) && !registry.contains("apple"));
+    CHECK(registry.qualityLabel(WebMusic::Id, "system") == "跟随 Apple Music");
+    const QJsonObject systemAudio{{"qualityId", "system"}};
+    CHECK(MusicPlayer::sourceQuality(WebMusic::Id, systemAudio) == "system");
+    CHECK(MusicPlayer::sourceQuality(WebMusic::Id, systemAudio, true).isEmpty());
+    CHECK(MusicPlayer::sourceQuality(WebMusic::Id, {{"qualityId", "lossless"}}).isEmpty());
+    CHECK(MusicPlayer::sourceQuality("fixture", systemAudio).isEmpty());
+    CHECK(WebMusic::catalogQuality({{"audioVariants", QJsonArray{"unknown"}}}).isEmpty());
+    CHECK(WebMusic::catalogQuality({{"audioVariants", QJsonArray{"lossy-stereo", "dolby-atmos"}}}) ==
+          "支持杜比全景声");
     CHECK(registry.manifest(WebMusic::Id).isEmpty() && registry.name(WebMusic::Id) == "Apple Music");
     CHECK(!host.pluginEnabled(WebMusic::Id) && !host.pluginSupportsLogin(WebMusic::Id));
     CHECK(MusicProviders::routeProvider("/native/apple.web/search") == WebMusic::Id);
@@ -400,12 +901,20 @@ int checkLibrary(const QString &directory) {
         CHECK(host.preference("dsp-eq") == preset);
     }
     CHECK(host.playbackSnapshot()["webMusicPhase"] == int(WebMusicDiagnostics::Phase::Idle));
+    QElapsedTimer latency;
+    latency.start();
+    hud.action("music:apple-import-netease");
+    CHECK(!hud.playlistImportVisible());
     hud.action("music:login");
     CHECK(hud.modal.isEmpty() && music.qr.isEmpty() && music.accountLoading);
     CHECK(until([&] { return !music.accountLoading && !music.personalLoading; }));
+    CHECK(AppleProbe::elapsed("web.login", latency));
     CHECK(!QUuid(music.uid).isNull() && host.authenticated() && music.nickname == "Apple Music");
     const auto profile = music.uid;
     CHECK(host.preference("account-id-" + WebMusic::Id) == profile && music.canCreatePlaylist());
+    hud.action("music:apple-import-netease");
+    CHECK(hud.playlistImportVisible());
+    hud.setPlaylistImportVisible(false);
     CHECK(music.lists[2].size() == 1 && music.lists[2].first().toObject()["creatorID"] == profile);
     CHECK(!music.canRenamePlaylist(music.lists[2].first().toObject()));
     CHECK(!music.canRemovePlaylistTrack(music.lists[2].first().toObject()));
@@ -454,6 +963,11 @@ int checkLibrary(const QString &directory) {
 #endif
     CHECK(readWeb("lyrics", lyricArgs, true)["_metadataCacheHit"] != true);
     CHECK(WebMusicTestAccess::count(path) == baseline + 2);
+    const auto usage = host.playbackSnapshot()["appleResponseCache"].toObject()["lyrics"].toObject();
+    CHECK(usage["memoryHits"].toInteger() > 0 && usage["bypasses"].toInteger() > 0);
+#if RHINE_SQL_CACHE
+    CHECK(usage["diskHits"].toInteger() > 0);
+#endif
     CHECK(readWeb("lyrics", {track, "lrclib", false})["body"].toObject()["value"].toObject()["source"] ==
           "lrclib");
     host.clearWebSongInfo();
@@ -511,9 +1025,18 @@ int checkLibrary(const QString &directory) {
     bool added = false;
     music.playlistTrack("library-p.1", track, false, [&](bool ok) { added = ok; });
     CHECK(until([&] { return added && !music.writeLoading; }));
-    music.player.play(track, music.lists[0]);
+    latency.restart();
+    auto legacy = track;
+    legacy["audioVariants"] = QJsonArray{};
+    music.player.play(legacy, music.lists[0]);
     CHECK(until([&] { return !music.player.loading && host.mediaState()["playing"].toBool(); }));
+    CHECK(AppleProbe::elapsed("web.play", latency));
     CHECK(!music.player.cachedPlayback && music.player.analysisBlocked);
+    // 旧列表缺少规格时仅补查当前曲目。目录上限不能写成实际解码档位。
+    CHECK(music.player.actualQuality == "system");
+    CHECK(until([&] { return music.player.state["audioVariant"] == "最高支持无损"; }));
+    CHECK(music.player.playbackSnapshot()["state"].toObject()["audioVariant"] == "最高支持无损");
+    CHECK(checkQualityHud(host, music, hud, track) == 0);
     auto &lyrics = music.player.lyrics;
     CHECK(until([&] { return lyrics.document()["source"] == "amll"; }));
     CHECK(lyrics.document()["timing"] == "word");
@@ -600,6 +1123,12 @@ int checkLibrary(const QString &directory) {
     CHECK(host.playbackSnapshot()["webMusicPhase"] == int(WebMusicDiagnostics::Phase::Ended));
     music.player.tick(4., true);
     CHECK(until([&] { return !music.player.loading && music.player.current["id"] == "102"; }));
+    CHECK(music.player.actualQuality == "system" && music.player.state["audioVariant"].toString().isEmpty());
+    hud.action("settings");
+    hud.action("quality:open");
+    hud.draw({}, 1600., 4.1, 1600.);
+    CHECK(hasLabel(hud, "当前播放 · 跟随 Apple Music") && !hasLabel(hud, "当前播放 · 最高支持无损"));
+    hud.closeModal();
     music.player.setMode("off");
     host.mediaControl("seek", 120000);
     CHECK(until([&] { return host.mediaState()["ended"].toInt() == 2; }));
@@ -611,11 +1140,18 @@ int checkLibrary(const QString &directory) {
         qCritical() << "regression: queue replay";
     }
     music.player.stop();
+    CHECK(!music.player.state.contains("audioVariant") && music.player.actualQuality.isEmpty());
     CHECK(!host.mediaState()["playing"].toBool());
+    hud.action("music:apple-import-netease");
+    CHECK(hud.playlistImportVisible());
     host.offline = true;
     music.switchProvider("local");
+    const bool closedOnSwitch = !hud.playlistImportVisible();
+    hud.setPlaylistImportVisible(false);
     CHECK(!music.isAppleMusic() && !host.authenticated());
+    CHECK(!music.player.state.contains("audioVariant"));
     CHECK(!host.playbackSnapshot().contains("webMusicPhase"));
+    CHECK(!host.playbackSnapshot().contains("appleResponseCache"));
     CHECK(SettingsSchema::visible(*transition, settings));
     CHECK(host.preference("apple-smart-transition") == originalTransition);
     if (PlaybackCapabilities::tuningAvailable()) {
@@ -633,11 +1169,16 @@ int checkLibrary(const QString &directory) {
     CHECK(hud.modal.isEmpty());
     music.reloadPluginState();
     CHECK(music.isAppleMusic() && music.uid == profile);
-    music.player.play(track, QJsonArray{track});
-    CHECK(until([&] { return host.mediaState()["playing"].toBool() && !music.player.loading; }));
+    CHECK(checkLateCatalogQuality(host, music.player, legacy) == 0);
     music.discover->items = {track};
+    hud.action("music:apple-import-netease");
+    CHECK(hud.playlistImportVisible());
     music.search("expired", "song");
     CHECK(until([&] { return music.accountExpired && music.uid.isEmpty() && !music.restoringAccount; }));
+    if (!closedOnSwitch || hud.playlistImportVisible()) {
+        qCritical() << "apple import page still visible" << !closedOnSwitch << hud.playlistImportVisible();
+        return 1;
+    }
     CHECK(!host.authenticated() && host.preference("account-id-" + WebMusic::Id).isEmpty());
     hud.action("music:login");
     CHECK(until([&] { return host.authenticated() && !music.uid.isEmpty() && !music.personalLoading; }));
@@ -647,6 +1188,31 @@ int checkLibrary(const QString &directory) {
     CHECK(replay);
     CHECK(readWeb("search", searchArgs)["_metadataCacheHit"] != true);
     CHECK(readWeb("lyrics", lyricArgs)["_metadataCacheHit"] != true);
+    latency.restart();
+    music.choose(
+        {{"kind", "song"}, {"provider", WebMusic::Id}, {"id", "9001"}, {"key", "apple.web:song:9001"}}, false,
+        true);
+    CHECK(until([&] { return !music.detailLoading && music.current["albumID"] == "9002"; }));
+    CHECK(AppleProbe::elapsed("web.detail", latency));
+    hud.closeModal();
+    hud.draw({{"mode", "detail"}}, 1600., 6., 1600.);
+    const auto tabs = QJsonDocument(hud.hits).toJson();
+    CHECK(tabs.contains("tab:history") && tabs.contains("tab:comments"));
+    CHECK(AppleProbe::measure("web.hud", 1, [&] {
+        hud.draw({{"mode", "detail"}}, 1600., 6., 1600.);
+        return !hud.hits.isEmpty();
+    }));
+    CHECK(AppleProbe::capturePage(hud, glyphs, host, "web.detail"));
+    // 未播放的歌曲详情也可以展示目录支持的规格。
+    CHECK(hasLabel(hud, "最高支持高解析度无损"));
+    hud.action("tab:history");
+    CHECK(until([&] { return music.albumLoaded && music.tracks.size() == 2; }));
+    CHECK(music.current["albumDescription"].toString() == "Album notes" ||
+          music.current["description"] == "Album notes");
+    CHECK(music.tracks.last().toObject()["id"] == "9003");
+    CHECK(hud.tab == "history" && AppleProbe::capturePage(hud, glyphs, host, "web.album"));
+    hud.action("tab:overview");
+    CHECK(hud.tab == "overview");
     // 走真实的资料库合并、游标更新和列表选择，覆盖宿主到界面之间的第二次 ID 重建。
     const QJsonObject largeFavorite{
         {"kind", "playlist"},   {"id", "library-large"},   {"key", "apple.web:playlist:library-large"},
@@ -695,11 +1261,16 @@ int checkLibrary(const QString &directory) {
 }
 }
 
+bool checkWebMusicFrames();
+
 int main(int argc, char **argv) {
     qputenv("RHINE_DISABLE_PLATFORM_CREDENTIALS", "1");
     QGuiApplication app(argc, argv);
     QTemporaryDir root;
     CHECK(root.isValid() && AppStorage::initializePortable(root.path()).isEmpty());
+    if (app.arguments().contains("--import-index")) {
+        return checkImportIndex(root.path());
+    }
     if (app.arguments().contains("--fixture-service")) {
         // 自己创建的便携目录有独立套接字，不连接或清理用户日常的播放服务。
         PlaybackService service(root.path(), {}, false);
@@ -710,12 +1281,19 @@ int main(int argc, char **argv) {
         fflush(stdout);
         return app.exec();
     }
+    CHECK(AppleProbe::cacheChecks());
     const auto transport = checkTransport();
     const auto library = checkLibrary(root.path());
     const auto reconnect = checkReconnect(root.path());
     const auto review = checkReview(root.path());
     const auto remote = checkRemote(root.path());
+    const auto pending = checkPendingProfile(root.path());
+    const auto imports = checkImportUiAndCache(root.path());
+    const bool frames = checkWebMusicFrames();
+    CHECK(frames);
     CHECK(transport == 0 && library == 0 && reconnect == 0 && review == 0 && remote == 0);
+    CHECK(pending == 0 && imports == 0);
+    CHECK(AppleProbe::processUsage("web"));
     qInfo() << "Community WebMusic transport, credentials, controls and library passed";
     return 0;
 }

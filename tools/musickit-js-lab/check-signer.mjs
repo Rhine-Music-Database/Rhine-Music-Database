@@ -12,7 +12,7 @@ function verifyHeaders(response, status) {
     const headers = response.headers;
     if (
         response.status !== status ||
-        headers.get('X-Rhine-Signer') !== 'node-v5' ||
+        headers.get('X-Rhine-Signer') !== 'node-v6' ||
         headers.get('Access-Control-Allow-Origin') !== origin ||
         headers.has('Access-Control-Allow-Credentials') ||
         !headers.get('Cache-Control')?.includes('no-store')
@@ -24,12 +24,12 @@ function verifyHeaders(response, status) {
 async function issueAndVerify(round) {
     stage = '第 ' + round + ' 次签发';
     const { token, expiresAt } = await fetchDeveloperToken(origin, timeout(), async (url, options) => {
-        const response = await fetch(url, { ...options, headers: { Origin: origin } });
+        const response = await fetch(url, { ...options, headers: { ...options.headers, Origin: origin } });
         verifyHeaders(response, 200);
         return response;
     });
     const claims = checkToken(token, origin);
-    if (expiresAt - claims.iat !== 3600) {
+    if (expiresAt - claims.iat !== 3 * 24 * 3600) {
         throw new Error('TOKEN_LIFETIME');
     }
     stage = '第 ' + round + ' 次 Apple 验签';
@@ -42,7 +42,7 @@ async function issueAndVerify(round) {
     if (response.status !== 200) {
         throw new Error('APPLE_RESPONSE');
     }
-    console.log('第 ' + round + ' 次签发与 Apple 验签通过，有效期 3600 秒。');
+    console.log('第 ' + round + ' 次签发与 Apple 验签通过，有效期 72 小时。');
     return { token, expiresAt, issuer: claims.iss };
 }
 
@@ -59,7 +59,7 @@ try {
     if (preflight.headers.get('Access-Control-Allow-Methods') !== 'POST') {
         throw new Error('PREFLIGHT_METHOD');
     }
-    console.log('HTTPS 强制跳转、node-v5 版本及跨域预检通过。');
+    console.log('HTTPS 强制跳转、node-v6 版本及跨域预检通过。');
     const first = await issueAndVerify(1);
     await delay(1100); // The signer uses whole Unix seconds.
     const second = await issueAndVerify(2);

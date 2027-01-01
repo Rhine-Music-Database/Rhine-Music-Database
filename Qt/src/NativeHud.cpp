@@ -1794,8 +1794,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["resultRows"] = entries;
     } else if (modal == "saved" && m_responsive.savedOverview()) {
         prepareSavedIndex(mobile);
-#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
-        mobile["canImportPlaylists"] = m_music->provider == "apple";
+#ifdef RHINE_APPLE_MUSIC_LIVE
+        mobile["canImportPlaylists"] =
+            m_music->isAppleMusic() && !m_music->uid.isEmpty() && !m_music->accountExpired;
 #endif
     } else if ((modal == "search" && !compactSearchOpen()) || modal == "saved") {
         QJsonArray entries;

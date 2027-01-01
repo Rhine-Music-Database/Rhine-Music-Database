@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../apple-music/CacheDiagnostics.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QVariantMap>
@@ -7,6 +8,9 @@
 namespace WebMusicDiagnostics {
 inline constexpr int Backend = 4;
 enum class Phase { Idle, Starting, Playing, Buffering, Paused, Ended, Failed };
+
+using AppleMusic::cacheReport;
+using AppleMusic::cacheSummary;
 
 inline Phase phase(const QVariantMap &state) {
     if (!state.value("error").toString().isEmpty()) {
